@@ -20,10 +20,10 @@
 //! scrolls it as the wheel does, and flings it on when it lifts moving. Icons move to any cell of
 //! the grid (`home::place`): a mouse drags one past 4 px; a finger held on one for 500 ms picks
 //! it up, then moving it 8 px drags it, and lifting it unmoved opens its menu instead; a tile
-//! kept on the dock moves so along it, and an icon dropped on the bottom row puts its app on the
-//! dock and goes back to its place. A mouse dragged on the bare desktop draws a box that selects
-//! the icons it touches; dragging a selected icon carries them all. Bindings, pointer rules and
-//! motion are those of `DESIGN.md`.
+//! kept on the dock moves so along it, and an icon dropped on the bottom row puts its app (or
+//! folder) on the dock and goes back to its place. A mouse dragged on the bare desktop draws a
+//! box that selects the icons it touches; dragging a selected icon carries them all. Bindings,
+//! pointer rules and motion are those of `DESIGN.md`.
 //! While anything moves (or a held finger waits to long-press), [`Shell::draw`] asks for the
 //! next frame; otherwise none, but for the living grain's and an app's timer's
 //! ([`Shell::frame_in`]). Above the windows lies the overlay, the Assistant that uses the
@@ -65,12 +65,12 @@ pub const GRAIN_MS: f64 = 125.0;
 type Widget = (WinId, WidgetId);
 
 /// What the page keeps for the shell between visits: the theme's name (else the default, Mono
-/// Dark), the dock's favorites, where the home screen's icons sit and which folder holds which
-/// apps, as stored (the `dock`, `home.order` and `folders` preferences; `None` for none, the
-/// first folders for `folders`), whether Welcome was shown on a first visit (the `seen`
-/// preference) and whether the grain is still (the `grain` preference `"off"`); and whether the
-/// page is cross-origin isolated, which programs need: the kernel knows before Welcome, a
-/// program, opens.
+/// Dark), the dock's favorites (apps and folders), where the home screen's icons sit and which
+/// folder holds which apps, as stored (the `dock`, `home.order` and `folders` preferences;
+/// `None` for none, the first folders for `folders`), whether Welcome was shown on a first visit
+/// (the `seen` preference) and whether the grain is still (the `grain` preference `"off"`); and
+/// whether the page is cross-origin isolated, which programs need: the kernel knows before
+/// Welcome, a program, opens.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Prefs {
     pub theme: String,
@@ -448,7 +448,9 @@ impl Shell {
     /// window that shows, what Show desktop would bring back.
     fn settle(&mut self, out: &mut Response) {
         self.host.settle(out);
-        self.tiles = self.host.dock_apps(&self.dock.favs);
+        // The folders as listed now, so a folder's tile shows as its icon does.
+        self.list_icons();
+        self.tiles = self.dock_items();
         let favs = &self.dock.favs;
         let kept: Vec<usize> =
             self.tiles.iter().map_while(|d| favs.iter().position(|f| *f == d.0)).collect();
@@ -460,6 +462,11 @@ impl Shell {
             home::dock::shift(&mut self.tiles, from, to);
         }
         self.marks = self.tiles.iter().map(|d| self.host.mark(&d.0)).collect();
+        // A folder risen out of its tile stays over it as the row moves.
+        if let Some(k) = self.risen() {
+            let i = self.tiles.iter().position(|d| home::folders::index(&d.0) == Some(k));
+            self.grid.rise = i.map(|i| self.dock_tile(i)).or(self.grid.rise);
+        }
         self.place_overlay(out);
         if self.host.wm().focused().is_some() {
             self.bare.clear();
@@ -471,7 +478,6 @@ impl Shell {
         let keep = |w: &Widget| self.host.live(w.0) || w.0 == host::OVERLAY && self.overlay.open;
         (self.app_hover, self.app_press) =
             (self.app_hover.filter(keep), self.app_press.filter(keep));
-        self.list_icons();
         self.sync();
     }
 

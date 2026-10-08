@@ -1,9 +1,10 @@
 //! Folders on the home screen: three ([`NAMES`]), each holding the apps the person moved into it
-//! (an app's menu: Move to). One that holds any shows as an icon, its tile a plate of its first
-//! four apps' tiles, and opens as a panel over the screen: its name over its apps, four across.
-//! Which folder each app is in is kept as [`PREF`]: a line an app, the folder's number, a space,
-//! the app. Before any move, System holds the OS's own apps and Productivity the Editor and
-//! Files.
+//! (an app's menu: Move to). One that holds any shows as an icon ([`name`]), its tile a plate of
+//! its first four apps' tiles, and opens as a panel: its name over its apps, four across;
+//! centered over the dimmed screen, or, opened from its dock tile, rising out of it (nothing
+//! dimmed, as a menu). Which folder each app is in is kept as [`PREF`]: a line an app, the
+//! folder's number, a space, the app. Before any move, System holds the OS's own apps and
+//! Productivity the Editor and Files.
 
 use gfx::{DrawList, RectF};
 use host::paint::{cap_baseline, px};
@@ -20,10 +21,14 @@ pub const NAMES: [&str; 3] = ["System", "Games", "Productivity"];
 /// The folders before any move.
 const FIRST: &str = "0 activity\n0 settings\n0 feedback\n0 about\n0 welcome\n2 editor\n2 files\n\
     1 monitor\n1 wyrm\n1 wandfall\n1 battlestation\n1 shop\n1 grandfather\n1 clock";
-/// The panel's padding, the band its name takes, and its corner radius.
+/// The panel's padding, the band its name takes, and its corner radius; risen from a dock tile,
+/// the gap it keeps above the tile (the overlay's above the Assistant's) and from the screen's
+/// sides.
 const PAD: f32 = 21.0;
 const HEAD: f32 = 55.0;
 const RADIUS: f32 = 21.0;
+const RISE_GAP: f32 = 8.0;
+const GUTTER: f32 = 16.0;
 
 /// Which folder each app is in, and how many times that changed.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -69,14 +74,21 @@ impl Folders {
             }
         }
         for (k, apps) in inside.iter().enumerate().filter(|f| !f.1.is_empty()) {
-            let mut name = String::from("folder:");
-            name.push(char::from(b'0' + k as u8));
             let icon = AppIcon { glyph: Glyph::Folder, hue: apps[0].icon.hue };
             let label = NAMES[k].to_string();
-            top.push(Entry { name, label, icon, mark: None });
+            top.push(Entry { name: name(k), label, icon, mark: None });
         }
         (top, inside)
     }
+}
+
+/// The name of folder `k`'s icon, `folder:<k>`, which the home screen's order and the dock keep
+/// it by: no app's (a registry name, or a `.app` path), and one an older build's registry knows
+/// no app by, so it shows nothing for it.
+pub fn name(k: usize) -> String {
+    let mut name = String::from("folder:");
+    name.push(char::from(b'0' + (k % 10) as u8));
+    name
 }
 
 /// The folder an icon named `name` opens, if it is a folder's.
@@ -102,13 +114,23 @@ pub fn tile(list: &mut DrawList, text: &mut TextSystem, r: RectF, apps: &[Entry]
     }
 }
 
-/// The panel of a folder of `n` apps on a screen of `size`: centered, four across (fewer if it
-/// holds fewer, and narrower cells on a narrow screen), its name's band over them.
-pub fn panel(size: (f32, f32), n: usize) -> RectF {
+/// The panel of a folder of `n` apps on a screen of `size`: four across (fewer if it holds
+/// fewer, and narrower cells on a narrow screen), its name's band over them; centered, or risen
+/// from the dock tile `from`: centered over it, 8 px above it, inside 16 px gutters and below
+/// the top bar.
+pub fn panel(size: (f32, f32), n: usize, from: Option<RectF>) -> RectF {
     let cols = n.clamp(1, 4) as f32;
-    let cell = ((size.0 - 32.0 - 2.0 * PAD) / cols).min(CELL.0).floor();
+    let cell = ((size.0 - 2.0 * GUTTER - 2.0 * PAD) / cols).min(CELL.0).floor();
     let (w, h) = (cols * cell + 2.0 * PAD, n.div_ceil(4).max(1) as f32 * CELL.1 + HEAD + PAD);
-    RectF::new(((size.0 - w) / 2.0).round(), ((size.1 - h) / 2.0).round(), w, h)
+    let (x, y) = match from {
+        None => ((size.0 - w) / 2.0, (size.1 - h) / 2.0),
+        // Not `clamp`: its panic path links in float formatting.
+        Some(t) => (
+            (t.x + (t.w - w) / 2.0).min(size.0 - GUTTER - w).max(GUTTER),
+            (t.y - RISE_GAP - h).max(bar::H + RISE_GAP),
+        ),
+    };
+    RectF::new(x.round(), y.round(), w, h)
 }
 
 /// App `i`'s cell in the panel `p` of `n` apps.
@@ -118,27 +140,29 @@ pub fn cell(p: RectF, n: usize, i: usize) -> RectF {
     RectF::new(p.x + PAD + col * w, p.y + HEAD + row * CELL.1, w, CELL.1)
 }
 
-/// What of a folder of `n` apps' panel is at `(x, y)`: app `i`'s cell (`Some(Some(i))`), the
-/// rest of the panel (`Some(None)`), or nothing.
-pub fn at(size: (f32, f32), n: usize, x: f32, y: f32) -> Option<Option<usize>> {
-    let p = panel(size, n);
+/// What of the panel `p` of a folder of `n` apps is at `(x, y)`: app `i`'s cell
+/// (`Some(Some(i))`), the rest of the panel (`Some(None)`), or nothing.
+pub fn at(p: RectF, n: usize, x: f32, y: f32) -> Option<Option<usize>> {
     p.contains(x, y).then(|| (0..n).find(|&i| cell(p, n, i).contains(x, y)))
 }
 
-/// Folder `k` of `apps` open on a screen of `size`: the screen dimmed but the top bar's mark,
-/// which answers above it (`bar`: the bar's button under the pointer), the panel raised over
-/// it, its name, its apps (`hover`: the one under the pointer, and whether held).
+/// Folder `k` of `apps` open on a screen of `size`, centered or risen from the dock tile `from`
+/// ([`panel`]): centered, the screen dimmed but the top bar's mark, which answers above it
+/// (`bar`: the bar's button under the pointer); then the panel raised over it, its name, its
+/// apps (`hover`: the one under the pointer, and whether held).
 pub fn draw(
     list: &mut DrawList,
     text: &mut TextSystem,
     theme: &Theme,
-    (size, k, apps): ((f32, f32), usize, &[Entry]),
+    (size, k, apps, from): ((f32, f32), usize, &[Entry], Option<RectF>),
     (hover, bar): (Option<(usize, bool)>, bar::Hover),
 ) {
     let (n, base) = (apps.len(), theme.base);
-    list.fill(RectF::new(0.0, 0.0, size.0, size.1), 0.0, Rgba(base.0, base.1, base.2, 153));
-    bar::button(list, text, theme, bar::buttons(size.0)[0], bar);
-    let p = panel(size, n);
+    if from.is_none() {
+        list.fill(RectF::new(0.0, 0.0, size.0, size.1), 0.0, Rgba(base.0, base.1, base.2, 153));
+        bar::button(list, text, theme, bar::buttons(size.0)[0], bar);
+    }
+    let p = panel(size, n, from);
     list.shadow_offset(p, RADIUS, 34.0, 8.0, theme.shadow);
     list.fill(p, RADIUS, theme.surface);
     list.border(p, RADIUS, px(text, 1.0), theme.border);

@@ -1,6 +1,8 @@
-//! The bottom row (see `home::dock`): the dock's tiles (favorites, then the other running apps)
-//! and the Assistant's in the corner, kept tiles carried along the dock, and their tooltips (and
-//! the top bar's buttons').
+//! The bottom row (see `home::dock`): the dock's tiles (favorites, apps and folders, then the
+//! other running apps) and the Assistant's in the corner, kept tiles carried along the dock, and
+//! their tooltips (and the top bar's buttons'). A kept folder shows while its icon does (emptied,
+//! it stays kept); no running dot (its running apps show past the hairline), the accent's while
+//! its panel shows risen out of it, as the Assistant's while the overlay does.
 
 use gfx::{DrawList, RectF};
 use home::dock::{Look, Spot};
@@ -20,10 +22,42 @@ const TIP_BELOW: f32 = 6.0;
 /// How long a working Assistant's dot takes to beat once.
 const BEAT_MS: f64 = 1200.0;
 
-/// One app on the dock: its registry name, icon and open windows.
+/// One app or folder on the dock: its registry name (a folder's icon's: `folder:<k>`), icon and
+/// open windows (a folder's: none).
 pub(crate) type Item = (String, AppIcon, Vec<WinId>);
 
+/// What a dock tile named `name` is called: its folder's name, or its app's.
+pub(crate) fn label(name: &str) -> String {
+    match home::folders::index(name) {
+        Some(k) => home::folders::NAMES[k].into(),
+        None => app_label(name),
+    }
+}
+
 impl Shell {
+    /// The dock's tiles: the favorites that show (an app the registry knows, a folder that holds
+    /// any: one its home screen icon shows), then the other running apps.
+    pub(crate) fn dock_items(&mut self) -> Vec<Item> {
+        let mut apps = self.host.dock_apps(&self.dock.favs).into_iter().peekable();
+        let mut tiles = Vec::new();
+        for fav in &self.dock.favs {
+            match home::folders::index(fav) {
+                Some(_) => {
+                    let icon = self.grid.icons.iter().find(|e| e.name == *fav);
+                    tiles.extend(icon.map(|e| (fav.clone(), e.icon, Vec::new())));
+                }
+                None => tiles.extend(apps.next_if(|a| a.0 == *fav)),
+            }
+        }
+        tiles.extend(apps);
+        tiles
+    }
+
+    /// The folder whose panel shows risen out of its dock tile, if one does.
+    pub(crate) fn risen(&self) -> Option<usize> {
+        self.grid.open.filter(|_| self.grid.rise.is_some())
+    }
+
     /// Where a window with no tile of its own minimizes to: the Assistant's.
     pub(crate) fn dock_rect(&self) -> RectF {
         self.dock.strip.assistant
@@ -50,22 +84,18 @@ impl Shell {
         self.carried().is_some_and(|c| c.lifted)
     }
 
-    /// The dock's tile `i` as it shows now.
-    fn look(&self, i: usize, (name, icon, wins): &Item) -> Look {
+    /// The dock's tile `i` as it shows now: a folder's dot the accent's while its panel shows
+    /// risen out of it.
+    pub(crate) fn look(&self, i: usize, (name, icon, wins): &Item) -> Look {
         let (focused, now) = (self.key_target(), self.host.now_ms);
         let r = self.dock_tile(i);
         let (lift, x) = self.motion.tile(name, now).unwrap_or((0.0, r.x));
         let r = RectF { x, ..r };
-        let (mark, dot) =
-            (self.marks.get(i).copied().flatten(), if wins.is_empty() { 0.0 } else { 1.0 });
-        Look {
-            icon: *icon,
-            mark,
-            r,
-            lift,
-            dot,
-            focused: focused.is_some_and(|f| wins.contains(&f)),
-        }
+        let folder = home::folders::index(name);
+        let open = folder.is_some() && self.risen() == folder;
+        let (mark, dot) = (self.marks.get(i).copied().flatten(), !wins.is_empty() || open);
+        let focused = open || focused.is_some_and(|f| wins.contains(&f));
+        Look { icon: *icon, mark, folder, r, lift, dot: f32::from(u8::from(dot)), focused }
     }
 
     /// The row: the dock's tiles (lifted while hovered, sliding to their places, none where one
@@ -85,8 +115,9 @@ impl Shell {
         let dot = if working { beat } else { f32::from(u8::from(o.open || o.unread)) };
         let (icon, r) = (self.host.icon(ASSISTANT).unwrap_or_default(), self.dock.strip.assistant);
         let (lift, focused) = (self.motion.ai.value(now), working || o.open && o.focus || o.unread);
-        looks.push(Look { icon, mark: None, r, lift, dot, focused });
-        self.dock.strip.draw(list, &mut self.host.text, theme, &looks);
+        looks.push(Look { icon, mark: None, folder: None, r, lift, dot, focused });
+        let inside = &self.grid.inside[..];
+        self.dock.strip.draw(list, &mut self.host.text, theme, (&looks, inside));
     }
 
     /// The tile carried, over everything but menus.
@@ -94,7 +125,7 @@ impl Shell {
         let Some((i, r)) = self.dock.carried(self.pointer) else { return };
         let Some(item) = self.tiles.get(i) else { return };
         let look = Look { r, ..self.look(i, item) };
-        look.draw_carried(list, &mut self.host.text, theme);
+        look.draw_carried(list, &mut self.host.text, theme, &self.grid.inside);
     }
 
     /// The hovered tile's name above it (the Assistant's while the overlay hides), or the top
@@ -108,7 +139,7 @@ impl Shell {
             Some(Target::Dock(i)) if i < self.tiles.len() => {
                 let name = &self.tiles[i].0;
                 let lift = self.motion.tile(name, now).map_or(0.0, |t| t.0);
-                (self.dock_tile(i), lift, app_label(name))
+                (self.dock_tile(i), lift, label(name))
             }
             Some(Target::Assistant) if !self.overlay.open => {
                 (self.dock.strip.assistant, self.motion.ai.value(now), app_label(ASSISTANT))

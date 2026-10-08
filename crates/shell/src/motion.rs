@@ -21,7 +21,8 @@ const PREVIEW_MS: f32 = 160.0;
 const OPEN_SCALE: f32 = 0.96;
 
 /// The tweens of every window (closing and minimized too), each dock tile's lift (0 to 1) and
-/// place (by app name), the Assistant's lift and the top bar's tooltip, and the snap preview.
+/// place (by app name), the Assistant's lift and the top bar's tooltip, the snap preview, and a
+/// folder rising out of its dock tile (0 to 1).
 #[derive(Default)]
 pub(crate) struct Motion {
     pub wins: Vec<(WinId, Tween<Vis>)>,
@@ -29,6 +30,7 @@ pub(crate) struct Motion {
     pub ai: Tween<f32>,
     pub bar: Tween<f32>,
     pub preview: Tween<Vis>,
+    pub folder: Tween<f32>,
 }
 
 impl Motion {
@@ -136,6 +138,7 @@ impl Shell {
         m.ai.arm(now);
         m.bar.arm(now);
         m.preview.arm(now);
+        m.folder.arm(now);
         self.host.theme.arm(now);
     }
 
@@ -156,6 +159,7 @@ impl Shell {
             || m.ai.is_running(now)
             || m.bar.is_running(now)
             || m.preview.is_running(now)
+            || m.folder.is_running(now)
             || self.host.theme.is_running(now)
             || self.touch.is_some_and(|t| !t.0.done)
             || self.fling.is_some()

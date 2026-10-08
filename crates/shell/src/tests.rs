@@ -478,6 +478,77 @@ fn kept_tiles_move_along_the_dock_by_a_mouse_or_a_held_finger() {
 }
 
 #[test]
+fn folders_go_in_the_dock_as_apps_do_and_rise_out_of_their_tiles() {
+    let folders = Some("0 about\n0 settings".into());
+    let prefs = Prefs { dock: Some("terminal".into()), folders, seen: true, ..Prefs::default() };
+    let (mut s, _) = desk_with(1280.0, 800.0, prefs);
+    let shown = |s: &Shell| s.tiles.iter().map(|d| d.0.clone()).collect::<Vec<_>>().join(",");
+    let pref = |v: &str| vec![Effect::Pref { key: "dock".into(), value: v.into() }];
+    // A folder's menu adds it (System: About and Settings), its tile named as its icon is.
+    s.right(cell(6));
+    assert_eq!(s.labels(), ["Open", "Add to dock"]);
+    assert_eq!(s.click(s.item("Add to dock")).effects, pref("terminal,folder:0"));
+    assert_eq!(
+        (shown(&s), dock::label(&s.tiles[1].0)),
+        ("terminal,folder:0".into(), "System".into())
+    );
+    // A click opens its panel risen out of its tile (grown from it), the tile's dot the accent's;
+    // a click on an app opens it and closes the panel.
+    s.click(s.tile_at(1));
+    let (p, tile, look) = (s.grid.panel(s.size).unwrap().0, s.dock_tile(1), s.look(1, &s.tiles[1]));
+    assert!(s.grid.open == Some(0) && s.grid.rise == Some(tile) && s.animating());
+    assert_eq!((p.y + p.h, look.dot, look.focused), (tile.y - 8.0, 1.0, true));
+    let about = home::folders::cell(p, 2, 1);
+    s.click((about.x + about.w / 2.0, about.y + 30.0));
+    assert_eq!((s.names(), s.grid.open), (vec!["about"], None));
+    // Running, not kept itself, it shows past the hairline; the folder shows no running dot.
+    let dots: Vec<f32> = s.tiles.iter().enumerate().map(|(i, d)| s.look(i, d).dot).collect();
+    assert_eq!((shown(&s), dots), ("terminal,folder:0,about".into(), vec![0.0, 0.0, 1.0]));
+    // Escape, or a press anywhere else, closes it (and does nothing more).
+    let _ = (s.click(s.tile_at(1)), s.k(Escape, ""));
+    assert!(s.grid.open.is_none());
+    let _ = (s.click(s.tile_at(1)), s.click((600.0, 60.0)));
+    assert!(s.grid.open.is_none() && s.names() == ["about"]);
+    // Its tile's menu: Open (risen), Remove from dock; dragged, it moves as the others do; its
+    // icon carried onto the row is kept where the gap opens.
+    s.right(s.tile_at(1));
+    assert_eq!(s.labels(), ["Open", "Remove from dock"]);
+    s.click(s.item("Open"));
+    assert!(s.grid.rise == Some(s.dock_tile(1)) && s.k(Escape, "").consumed);
+    assert_eq!(s.drag(s.tile_at(1), s.tile_at(0)).effects, pref("folder:0,terminal"));
+    s.right(s.tile_at(0));
+    assert_eq!(s.click(s.item("Remove from dock")).effects, pref("terminal"));
+    assert_eq!(s.drag(cell(6), s.tile_at(1)).effects, pref("terminal,folder:0"));
+    // Emptied, it leaves the row but stays kept, back in its place once an app moves in.
+    let mut fx = Vec::new();
+    for app in ["about", "settings"] {
+        s.grid.folders.put(app, 3, &mut fx);
+    }
+    s.input(Input::PointerLeave);
+    assert_eq!((shown(&s), s.dock.favs.len()), ("terminal,about".into(), 2));
+    s.grid.folders.put("settings", 0, &mut fx);
+    s.input(Input::PointerLeave);
+    assert_eq!(shown(&s), "terminal,folder:0,about");
+    // The Assistant's scene names the apps (those in folders too), never a folder.
+    let apps = &s.host.agent.apps;
+    assert!(apps.contains(&"settings".into()) && !apps.iter().any(|a| a.starts_with("folder:")));
+    // A phone: a kept folder this build does not know (`folder:9`) shows nothing and stays, as
+    // every folder does on an older build; a tap opens one risen inside the screen, and a finger
+    // held on it opens its menu.
+    let dock = Some("folder:0,terminal,folder:9".into());
+    let prefs = Prefs { dock, folders: Some("0 about".into()), seen: true, ..Prefs::default() };
+    let (mut s, _) = desk_with(411.0, 794.0, prefs);
+    assert_eq!((shown(&s), s.dock.favs.len()), ("folder:0,terminal".into(), 3));
+    let _ = (s.push(s.tile_at(0), 0, true), s.up(s.tile_at(0)));
+    let (p, tile) = (s.grid.panel(s.size).unwrap().0, s.dock_tile(0));
+    assert!(s.grid.open == Some(0) && p.x >= 16.0 && p.x + p.w <= 395.0);
+    assert_eq!(p.y + p.h, tile.y - 8.0);
+    let _ = (s.k(Escape, ""), s.set_now(5000.0), s.push(s.tile_at(0), 0, true));
+    let _ = (s.held(5600.0), s.up(s.tile_at(0)));
+    assert_eq!(s.labels(), ["Open", "Remove from dock"]);
+}
+
+#[test]
 fn the_assistant_opens_the_overlay_which_only_escape_or_its_stop_halts() {
     let (mut s, log) = desk();
     // Its tile in the bottom-right corner, under no window; named while hovered.

@@ -67,8 +67,8 @@ impl Shell {
         if let Some((m, ..)) = &self.menu {
             return Some(m.at(x, y).map_or(off, |i| i.map_or(Target::MenuPanel, Target::Menu)));
         }
-        if let Some(k) = self.grid.open {
-            let at = home::folders::at(self.size, self.grid.inside[k].len(), x, y);
+        if let Some((p, n)) = self.grid.panel(self.size) {
+            let at = home::folders::at(p, n, x, y);
             return Some(at.map_or(off, |i| i.map_or(Target::Folder, Target::Inside)));
         }
         if (0.0..BAR_H).contains(&y) {
@@ -295,7 +295,10 @@ impl Shell {
                 Some(app) => self.host.show(app, out),
                 None => self.show_desktop(),
             },
-            Target::Dock(i) => self.host.toggle(&name(self, i), out),
+            Target::Dock(i) => match home::folders::index(&name(self, i)) {
+                Some(k) => self.open_folder(k, true),
+                None => self.host.toggle(&name(self, i), out),
+            },
             Target::Assistant => self.toggle_overlay(false),
             Target::Ctl(w, i) => {
                 self.host.apply([Cmd::Minimize, Cmd::ToggleMaximize, Cmd::Close][i](w))

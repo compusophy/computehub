@@ -78,13 +78,15 @@ pub enum Press {
 /// listed, by the icons' order; before, as stored) and where each shows (a cell's position in
 /// reading order: [`place::resolve`]), the files' generation they were listed at,
 /// the icons selected, carried, the selection box's corner, where each icon slides, and the
-/// area it lays out in (whether a phone's); the folders, each one's apps, and the one open.
+/// area it lays out in (whether a phone's); the folders, each one's apps, the one open, and the
+/// dock tile it rose from (none: it opened centered).
 #[derive(Default)]
 pub struct Grid {
     pub icons: Vec<Entry>,
     pub folders: Folders,
     pub inside: [Vec<Entry>; 3],
     pub open: Option<usize>,
+    pub rise: Option<RectF>,
     pub places: Vec<Place>,
     pub spots: Vec<usize>,
     listed: Option<u64>,
@@ -316,6 +318,13 @@ impl Grid {
         folders::index(name).map_or(&[], |k| &self.inside[k])
     }
 
+    /// The open folder's panel on a screen of `size` (centered, or risen from its dock tile) and
+    /// how many apps it holds, if one is open.
+    pub fn panel(&self, size: (f32, f32)) -> Option<(RectF, usize)> {
+        let n = self.inside.get(self.open?)?.len();
+        Some((folders::panel(size, n, self.rise), n))
+    }
+
     /// The open folder over a screen of `size` (`hover`: the app under the pointer, and whether
     /// held; and the top bar's button), if one is open.
     pub fn draw_open(
@@ -327,7 +336,7 @@ impl Grid {
         hover: (Option<(usize, bool)>, crate::bar::Hover),
     ) {
         if let Some(k) = self.open {
-            folders::draw(list, text, theme, (size, k, &self.inside[k]), hover);
+            folders::draw(list, text, theme, (size, k, &self.inside[k], self.rise), hover);
         }
     }
 

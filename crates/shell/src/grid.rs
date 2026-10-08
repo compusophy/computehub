@@ -1,12 +1,16 @@
 //! The home screen's grid (see `home::grid`) wired to the pointer, the keys, the files and the
-//! frame.
+//! frame; its folders opened from it or from the dock.
 
 use gfx::DrawList;
 use home::grid::{APPS, Press};
+use host::motion::{Lerp, Tween, Vis, docked, replay};
 use ui::{Key, Mods, Theme};
 
 use crate::desktop::Target;
 use crate::{Response, Shell};
+
+/// How long a folder takes to rise out of its dock tile (as a window opens).
+const RISE_MS: f32 = 180.0;
 
 impl Shell {
     /// Lists the apps again if the files or the folders changed; the overlay learns them (those
@@ -21,11 +25,24 @@ impl Shell {
         }
     }
 
-    /// Opens the app `name`, or the folder it names.
+    /// Opens the app `name`, or the folder it names (centered).
     pub(crate) fn launch(&mut self, name: &str, out: &mut Response) {
         match home::folders::index(name) {
-            Some(k) => self.grid.open = Some(k),
+            Some(k) => self.open_folder(k, false),
             None => self.host.show(name, out),
+        }
+    }
+
+    /// Opens folder `k`: centered over the dimmed screen, or (`from_dock`) rising out of its dock
+    /// tile, if it shows there: grown from the tile ([`host::motion::docked`]), as a window
+    /// comes back from its tile.
+    pub(crate) fn open_folder(&mut self, k: usize, from_dock: bool) {
+        let tile = self.tiles.iter().position(|d| home::folders::index(&d.0) == Some(k));
+        let rise = tile.filter(|_| from_dock).map(|i| self.dock_tile(i));
+        (self.grid.open, self.grid.rise) = (Some(k), rise);
+        if rise.is_some() {
+            self.motion.folder = Tween::new(0.0);
+            self.motion.folder.to(1.0, self.host.now_ms, RISE_MS);
         }
     }
 
@@ -84,14 +101,24 @@ impl Shell {
     }
 
     /// The open folder, over everything but menus and the mark (which answers above it); the app
-    /// or the mark under the pointer washed (more while pressed).
+    /// or the mark under the pointer washed (more while pressed). One rising out of its dock tile
+    /// grows from it.
     pub(crate) fn draw_folder(&mut self, list: &mut DrawList, theme: &Theme) {
         let hover = match self.hover {
             Some(Target::Inside(i)) => Some((i, self.armed == self.hover)),
             _ => None,
         };
         let hover = (hover, self.bar_hover());
-        self.grid.draw_open(list, &mut self.host.text, theme, self.size, hover);
+        let (t, from) = (self.motion.folder.value(self.host.now_ms), self.grid.rise);
+        let rising = self.grid.panel(self.size).zip(from).filter(|_| t < 1.0);
+        let Some(((p, _), tile)) = rising else {
+            return self.grid.draw_open(list, &mut self.host.text, theme, self.size, hover);
+        };
+        let mut layer = std::mem::take(&mut self.scratch);
+        layer.clear();
+        self.grid.draw_open(&mut layer, &mut self.host.text, theme, self.size, hover);
+        replay(list, &layer, docked(p, tile).lerp(Vis::at(p), t));
+        self.scratch = layer;
     }
 
     /// The icons or dock tile carried, over everything but menus.

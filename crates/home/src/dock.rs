@@ -1,22 +1,26 @@
 //! The bottom row, one tile high along the screen's bottom: at its left, left-aligned, the dock,
-//! the person's own: the apps they keep there ([`PREF`]; none at first), in their order, then
-//! the other running apps past a hairline, a dot under each running one; at the bottom-right
-//! corner, alone, the Assistant's tile, as the home grid shows it, which shows and hides the
-//! overlay ([`Strip::overlay`], anchored to it). A kept tile moves as a home screen icon does
-//! (a mouse drags it past 4 px; a finger held on it picks it up, then drags it past 8 px, or
-//! lifted unmoved opens its menu); icons carried onto the row open a gap under the pointer,
-//! where the dock keeps their apps when they drop. On a narrow screen the dock's tiles shrink
-//! evenly to fit beside the Assistant. The work area leaves the row free ([`ROW`]).
+//! the person's own: the apps and folders they keep there ([`PREF`]; none at first), in their
+//! order, then the other running apps past a hairline, a dot under each running one; at the
+//! bottom-right corner, alone, the Assistant's tile, as the home grid shows it, which shows and
+//! hides the overlay ([`Strip::overlay`], anchored to it). A kept tile moves as a home screen
+//! icon does (a mouse drags it past 4 px; a finger held on it picks it up, then drags it past
+//! 8 px, or lifted unmoved opens its menu); icons carried onto the row open a gap under the
+//! pointer, where the dock keeps their apps (or folders) when they drop. A folder's tile is its
+//! home screen icon's tile, which opens its panel risen out of it ([`crate::folders::panel`]).
+//! On a narrow screen the dock's tiles shrink evenly to fit beside the Assistant. The work area
+//! leaves the row free ([`ROW`]).
 
 use gfx::{DrawList, RectF};
 use host::paint::{faded, px};
-use host::{ASSISTANT, Effect};
+use host::{ASSISTANT, Effect, Entry};
 use ui::icon::Mark;
 use ui::{AppIcon, TextSystem, Theme};
 
 use crate::grid::Carry;
 
-/// The preference that keeps the favorites (the registry names, joined by commas).
+/// The preference that keeps the favorites, joined by commas: an app by its registry name (or
+/// `.app` path), a folder by its icon's name (`folder:<k>`: [`crate::folders::name`]), which an
+/// older build's registry knows no app by, so it shows nothing for it and keeps it.
 pub const PREF: &str = "dock";
 /// A tile's side; the space above the row's tiles, below them (the dots'), and beside its ends;
 /// the row's height, which the work area leaves free.
@@ -64,24 +68,29 @@ pub fn pin(favs: &mut Vec<String>, name: &str, keep: bool) -> bool {
     true
 }
 
-/// A tile as drawn: its icon (a `.app` file's mark, if one), where it shows (sliding to its
-/// place), how lifted it is (0 to 1, while hovered), its dot's opacity (0: none; a working
-/// Assistant's beats) and whether the dot is the focus's.
+/// A tile as drawn: its icon (a `.app` file's mark, if one; a folder's, if folder `k`'s), where
+/// it shows (sliding to its place), how lifted it is (0 to 1, while hovered), its dot's opacity
+/// (0: none; a working Assistant's beats) and whether the dot is the focus's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     pub icon: AppIcon,
     pub mark: Option<Mark>,
+    pub folder: Option<usize>,
     pub r: RectF,
     pub lift: f32,
     pub dot: f32,
     pub focused: bool,
 }
 
+/// What a folder's tile shows: each folder's apps.
+pub type Inside<'a> = &'a [Vec<Entry>];
+
 impl Look {
-    /// The tile, raised as it lifts, over its dot: the accent's if focused, else dim.
-    pub fn draw(&self, list: &mut DrawList, text: &mut TextSystem, theme: &Theme) {
-        let (r, icon) = (self.r, (self.icon, self.mark.as_ref()));
-        crate::tile(list, text, RectF { y: r.y - 2.0 * self.lift, ..r }, icon, theme);
+    /// The tile, raised as it lifts, over its dot: the accent's if focused, else dim. A folder's
+    /// shows its first four apps (of `inside`).
+    pub fn draw(&self, list: &mut DrawList, text: &mut TextSystem, theme: &Theme, inside: Inside) {
+        let r = self.r;
+        self.face(list, text, theme, (RectF { y: r.y - 2.0 * self.lift, ..r }, inside));
         if self.dot > 0.0 {
             let (x, y) = (text.snap(r.x + (r.w - DOT) / 2.0), text.snap(r.y + r.h + 3.0));
             let ink = if self.focused { theme.accent } else { theme.text_dim };
@@ -90,10 +99,24 @@ impl Look {
     }
 
     /// The tile carried: larger, shadowed, at its rect.
-    pub fn draw_carried(&self, list: &mut DrawList, text: &mut TextSystem, theme: &Theme) {
+    pub fn draw_carried(
+        &self,
+        list: &mut DrawList,
+        text: &mut TextSystem,
+        theme: &Theme,
+        inside: Inside,
+    ) {
         let r = self.r.inset(-self.r.w * LIFT / 2.0);
         list.shadow_offset(r, r.w / 6.0, 21.0, 8.0, theme.shadow);
-        crate::tile(list, text, r, (self.icon, self.mark.as_ref()), theme);
+        self.face(list, text, theme, (r, inside));
+    }
+
+    /// Its tile at `r`: its folder's plate of apps (of `inside`), else its app's.
+    fn face(&self, list: &mut DrawList, text: &mut TextSystem, theme: &Theme, at: (RectF, Inside)) {
+        match self.folder.and_then(|k| at.1.get(k)) {
+            Some(apps) => crate::folders::tile(list, text, at.0, apps, theme),
+            None => crate::tile(list, text, at.0, (self.icon, self.mark.as_ref()), theme),
+        }
     }
 }
 
@@ -185,15 +208,22 @@ impl Strip {
         i.min(kept.saturating_sub(1))
     }
 
-    /// The hairline between the groups, then the tiles `looks` (the Assistant's among them).
-    pub fn draw(&self, list: &mut DrawList, text: &mut TextSystem, theme: &Theme, looks: &[Look]) {
+    /// The hairline between the groups, then the tiles `looks` (the Assistant's among them; a
+    /// folder's showing its apps, of `inside`).
+    pub fn draw(
+        &self,
+        list: &mut DrawList,
+        text: &mut TextSystem,
+        theme: &Theme,
+        (looks, inside): (&[Look], Inside),
+    ) {
         if let Some(x) = self.sep {
             let k = (self.tile / 4.0).round();
             let hair = RectF::new(text.snap(x), self.y + k, px(text, 1.0), self.tile - 2.0 * k);
             list.fill(hair, 0.0, theme.border);
         }
         for look in looks {
-            look.draw(list, text, theme);
+            look.draw(list, text, theme, inside);
         }
     }
 }
@@ -213,10 +243,10 @@ pub fn shift<T>(items: &mut [T], from: usize, to: usize) {
 }
 
 /// The dock as it behaves: the person's favorites (kept as [`PREF`]), the places in them of
-/// those that show (the registry knows them), where the row's parts sit, a kept tile pressed
-/// or carried, as a home screen icon is ([`Carry`]: its place among those shown, and its
-/// slot), and the apps whose icons are carried in over the row that it would keep (its gap
-/// open for them).
+/// those that show (an app the registry knows, a folder that holds any), where the row's parts
+/// sit, a kept tile pressed or carried, as a home screen icon is ([`Carry`]: its place among
+/// those shown, and its slot), and the apps (or folders) whose icons are carried in over the
+/// row that it would keep (its gap open for them).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Dock {
     pub favs: Vec<String>,

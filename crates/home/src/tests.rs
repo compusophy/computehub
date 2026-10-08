@@ -98,7 +98,7 @@ fn the_row_holds_the_dock_at_the_left_and_the_assistant_alone_at_the_right() {
     let want = [Some(Spot::Assistant), Some(Spot::Assistant), None, None];
     assert_eq!(hits.map(|(x, y)| alone.at(x, y)), want);
     let (mut list, mut text, t) = (DrawList::new(), text(), &THEMES[0]);
-    alone.draw(&mut list, &mut text, t, &[]);
+    alone.draw(&mut list, &mut text, t, (&[], &[]));
     assert!(list.instances().is_empty());
     // Two kept, then one running: left-aligned from 10 px, 8 px apart, a hairline between the
     // groups; a tile takes half the space beside it, the hairline's gap none; past the last,
@@ -129,20 +129,17 @@ fn the_row_holds_the_dock_at_the_left_and_the_assistant_alone_at_the_right() {
     let look = |i, dot, focused| Look {
         icon: AppIcon::default(),
         mark: None,
+        folder: None,
         r: s.tile(i),
         lift: 0.0,
         dot,
         focused,
     };
-    s.draw(
-        &mut list,
-        &mut text,
-        t,
-        &[look(0, 1.0, true), look(1, 1.0, false), look(2, 0.0, false)],
-    );
+    let looks = [look(0, 1.0, true), look(1, 1.0, false), look(2, 0.0, false)];
+    s.draw(&mut list, &mut text, t, (&looks, &[]));
     assert!(fills(&list, t.accent) && fills(&list, t.text_dim) && fills(&list, t.border));
     let n = list.instances().len();
-    look(3, 0.0, false).draw_carried(&mut list, &mut text, t);
+    look(3, 0.0, false).draw_carried(&mut list, &mut text, t, &[]);
     assert!(list.instances().len() > n);
 }
 
@@ -761,13 +758,14 @@ fn folders_hold_their_apps_show_as_one_icon_and_open_as_a_panel() {
     assert_eq!(Folders::new(Some(kept)).of, g.folders.of, "it reads back");
     assert_eq!(Folders::new(Some("9 x\n0\n1 studio")).of, [("studio".to_string(), 1)]);
     // The panel: centered, four across (fewer if fewer), its name's band over them.
-    let p = folders::panel((1280.0, 800.0), 5);
+    let p = folders::panel((1280.0, 800.0), 5, None);
     assert_eq!((p.w, p.x + p.w / 2.0, p.y + p.h / 2.0), (4.0 * 89.0 + 42.0, 640.0, 400.0));
     let c = folders::cell(p, 5, 4);
-    assert_eq!(folders::at((1280.0, 800.0), 5, c.x + 1.0, c.y + 1.0), Some(Some(4)));
-    assert_eq!(folders::at((1280.0, 800.0), 5, p.x + 2.0, p.y + 2.0), Some(None));
-    assert_eq!(folders::at((1280.0, 800.0), 5, 4.0, 4.0), None);
-    assert!(folders::panel((375.0, 800.0), 9).w <= 375.0 - 32.0, "on a phone, inside the screen");
+    assert_eq!(folders::at(p, 5, c.x + 1.0, c.y + 1.0), Some(Some(4)));
+    assert_eq!(folders::at(p, 5, p.x + 2.0, p.y + 2.0), Some(None));
+    assert_eq!(folders::at(p, 5, 4.0, 4.0), None);
+    let phone = folders::panel((375.0, 800.0), 9, None);
+    assert!(phone.w <= 375.0 - 32.0, "on a phone, inside the screen");
     // Drawn: the folder's tile holds its apps' tiles; open, its name and its apps over the dim,
     // and the top bar's mark (washed, hovered), which still answers.
     let (mut list, mut t) = (DrawList::new(), text());
@@ -780,4 +778,46 @@ fn folders_hold_their_apps_show_as_one_icon_and_open_as_a_panel() {
     let (f, l) = (Kind::Fill as u8 as f32, list.instances());
     let fill = |c: Rgba| l.iter().position(|i| i.kind == f && i.color == c);
     assert!(fill(THEMES[0].base.with_alpha(153)) < fill(THEMES[0].wash(true)));
+}
+
+#[test]
+fn a_folder_goes_in_the_dock_by_its_icons_name_and_rises_out_of_its_tile() {
+    use super::folders::{self, name};
+    let names = |s: &[&str]| s.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let pref = |v: &str| Effect::Pref { key: "dock".into(), value: v.into() };
+    // Kept by its icon's name (the home screen's order keeps it so): added by its menu, or
+    // carried in over the row as an app is, its gap opening there.
+    assert_eq!([0, 1, 2].map(|k| folders::index(&name(k))), [Some(0), Some(1), Some(2)]);
+    let (mut d, mut fx, size) = (Dock::new(Some("terminal,files")), Vec::new(), (1280.0, 800.0));
+    d.keep(&name(2), true, &mut fx);
+    d.layout(vec![0, 1, 2], 3, size, (&names(&["folder:0"]), 32.0));
+    assert_eq!((&d.incoming[..], d.strip.gap), (&names(&["folder:0"])[..], (0, 1)));
+    d.take_in(&mut fx);
+    assert_eq!(fx, [pref("terminal,files,folder:2"), pref("folder:0,terminal,files,folder:2")]);
+    assert_eq!(Dock::new(Some("folder:0,terminal,files,folder:2")).favs, d.favs, "it reads back");
+    // Its panel rises out of its tile: centered over it, 8 px above it, inside 16 px gutters
+    // and below the bar.
+    let tile = |x: f32, y: f32| RectF::new(x, y, 44.0, 44.0);
+    let p = |x: f32| folders::panel(size, 5, Some(tile(x, 746.0)));
+    assert_eq!([10.0, 500.0, 1200.0].map(|x| p(x).x), [16.0, 323.0, 866.0]);
+    assert_eq!((p(10.0).y + p(10.0).h, p(10.0).w), (738.0, 398.0));
+    assert_eq!(folders::panel((1280.0, 300.0), 5, Some(tile(10.0, 238.0))).y, 52.0);
+    let (mut g, mut t) = (Grid::new(None, None), text());
+    (g.area, g.narrow) = (AREA, false);
+    g.list(1, || entries(&APPS), &mut fx);
+    (g.open, g.rise) = (Some(0), Some(tile(10.0, 746.0)));
+    assert_eq!(g.panel(size), Some((p(10.0), 5)));
+    // Drawn so, nothing dimmed (as a menu); its tile is its icon's, a plate of its apps' tiles.
+    let mut list = DrawList::new();
+    g.draw_open(&mut list, &mut t, &THEMES[0], size, (None, None));
+    assert!(!list.instances().is_empty() && !fills(&list, THEMES[0].base.with_alpha(153)));
+    let r = tile(10.0, 746.0);
+    let (icon, mark) = (AppIcon::default(), None);
+    let look = |folder| Look { icon, mark, folder, r, lift: 0.0, dot: 0.0, focused: false };
+    let mut drawn = |l: Look| {
+        let mut list = DrawList::new();
+        l.draw(&mut list, &mut t, &THEMES[0], &g.inside);
+        list.instances().len()
+    };
+    assert!(drawn(look(Some(0))) > drawn(look(None)) + 4);
 }

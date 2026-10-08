@@ -6,9 +6,10 @@
 //! - [`place`]: where each icon sits, in the cell the person put it in, empty cells staying
 //!   empty; a phone's grid and a wide screen's each arranged on its own;
 //! - [`grid`]: the grid as it behaves: listed, carried to a cell, selected by a box;
-//! - [`dock`]: the bottom row, one tile high: the dock at its left (the person's favorites, kept
-//!   as the `dock` preference and moved as icons are, then the others running) and the
-//!   Assistant alone at the bottom-right corner;
+//! - [`dock`]: the bottom row, one tile high: the dock at its left (the person's favorites, apps
+//!   and folders, kept as the `dock` preference and moved as icons are, then the others
+//!   running) and the Assistant alone at the bottom-right corner;
+//! - [`folders`]: folders of apps, as icons and in the dock, opening as panels;
 //! - [`menu`]: context menus, for right clicks and long presses;
 //! - [`touch`]: a finger scrolling what it holds, flinging it on, or long-pressing.
 //!

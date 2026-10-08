@@ -1,5 +1,6 @@
-//! Context menus: which one a secondary press opens, what their items do (the dock's favorites
-//! they change: `home::dock::Dock::keep`; the person's own apps they delete, asked again first).
+//! Context menus: which one a secondary press opens, what their items do (the dock's favorites,
+//! apps and folders, they change: `home::dock::Dock::keep`; the person's own apps they delete,
+//! asked again first).
 
 use gfx::DrawList;
 use home::menu::{Item, Menu};
@@ -13,12 +14,14 @@ use crate::{Response, Shell};
 /// What a menu item does to the menu's app: open a new window of it, show it (its window, else a
 /// new one), add it to the dock (or remove it), move it (asking where: a folder, or the home
 /// screen), close its windows, delete it (asking again first; then its windows close, the dock
-/// lets it go and its file goes); or show the Assistant, show a built-in app, open a terminal,
-/// command the menu's window (minimize, toggle maximize, close), or sign out.
+/// lets it go and its file goes); to the menu's folder: open it (out of its dock tile, if
+/// `true`), add it to the dock (or remove it); or show the Assistant, show a built-in app, open
+/// a terminal, command the menu's window (minimize, toggle maximize, close), or sign out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Act {
     Open,
     Show,
+    Folder(bool),
     Keep(bool),
     Move,
     To(usize),
@@ -57,9 +60,11 @@ impl Shell {
         out.redraw |= self.menu.is_some();
     }
 
-    /// The menu for `hit` at `at` (the desktop's, the Assistant's tile's, an app's for an icon or
-    /// a dock tile, or a window's), with its app and window. The Assistant is no dock's: its
-    /// icon's menu only opens it. Only the person's own apps (`~/apps/*.app`) can be deleted.
+    /// The menu for `hit` at `at` (the desktop's, the Assistant's tile's, an app's or a folder's
+    /// for an icon or a dock tile, or a window's), with its app (or folder) and window. The
+    /// Assistant is no dock's: its icon's menu only opens it. Only the person's own apps
+    /// (`~/apps/*.app`) can be deleted. A folder's opens it (out of its dock tile, from there)
+    /// and adds it to the dock or removes it.
     fn menu_for(&mut self, hit: Target, at: (f32, f32), touch: bool) -> Option<Open> {
         let menu = |s: &mut Shell, items: &[Item<Act>]| {
             Menu::new(items, at, s.size, touch, &mut s.host.text)
@@ -87,20 +92,21 @@ impl Shell {
             Target::Dock(i) => self.tiles.get(i).map(|d| (d.0.clone(), !d.2.is_empty()))?,
             _ => return None,
         };
+        let keep = match self.dock.favs.contains(&name) {
+            true => ("Remove from dock", "", Some(Act::Keep(false))),
+            false => ("Add to dock", "", Some(Act::Keep(true))),
+        };
         if home::folders::index(&name).is_some() {
-            return None;
+            let open = ("Open", "", Some(Act::Folder(matches!(hit, Target::Dock(_)))));
+            return Some((menu(self, &[open, keep]), name, None));
         }
-        let kept = self.dock.favs.contains(&name);
         let mine = name.strip_prefix(Vfs::HOME).is_some_and(|p| p.starts_with("/apps/"));
         let items = [
             match running {
                 true => ("New window", "", Some(Act::Open)),
                 false => ("Open", "", Some(Act::Show)),
             },
-            match kept {
-                true => ("Remove from dock", "", Some(Act::Keep(false))),
-                false => ("Add to dock", "", Some(Act::Keep(true))),
-            },
+            keep,
             ("Move to\u{2026}", "", Some(Act::Move)),
             ("Close", "", Some(Act::Close)),
             ("", "", None),
@@ -124,6 +130,11 @@ impl Shell {
         match act {
             Act::Open => self.host.open(&name, None, out),
             Act::Show => self.host.show(&name, out),
+            Act::Folder(from_dock) => {
+                if let Some(k) = home::folders::index(&name) {
+                    self.open_folder(k, from_dock);
+                }
+            }
             Act::Keep(keep) => self.dock.keep(&name, keep, &mut self.pending),
             // Asked again where it was: a press anywhere else keeps it.
             Act::Delete(false) | Act::Move => {

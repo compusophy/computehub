@@ -118,7 +118,7 @@ frame: os → shell::draw → gfx::DrawList → platform::Renderer: one draw cal
 | `uiwire`, `uiview` | the remote UI protocol GUI programs speak; the desktop's half, which draws their trees |
 | `canvas` | a program's `Canvas` as the desktop draws it (its shapes and pixels in the theme, on device pixels, its texts on it kept inside it) and lists it for the AI |
 | `host` | the wm plus one app per window, the home screen's apps, windows held by the pointer, the keyboard's squeeze; motion, frame geometry |
-| `home` | the top bar, the home grid in the person's order (icons carried, the selection box), the bottom row (the person's dock at the left, the Assistant at the right), menus, touch |
+| `home` | the top bar, the home grid in the person's order (icons carried, the selection box), folders, the bottom row (the person's dock of apps and folders at the left, the Assistant at the right), menus, touch |
 | `shell` | the desktop around `host`: chrome, keys, the overlay; wires the home screen to the pointer |
 | `platform` | the browser boundary: canvas, WebGL2, input, textarea, fetch, storage, cursor |
 | `os` | the wasm entry: fonts, VFS, the app registry, theme storage, event glue |
@@ -237,7 +237,8 @@ one. Forked crates keep their Apache-2.0 license and note their origin.
   folder that holds any is an icon of its first four apps' tiles, and opens
   as a panel over the dimmed screen (all but the top bar's mark, which
   still answers), its apps four across: a click opens one, and anywhere
-  else (or Escape) closes it. Each icon sits in a cell of
+  else (or Escape) closes it. Its menu opens it and adds it to the dock
+  (see Dock). Each icon sits in a cell of
   a grid: down the columns from the top
   left on a wide screen, in rows of four on a phone; there is no other
   list. A `.app` file's icon is the one its header draws (`// icon:` under
@@ -328,20 +329,36 @@ one. Forked crates keep their Apache-2.0 license and note their origin.
   window they closed fails as gone. A program that failed starts again at
   the next summon. Later it listens.
 - **Dock**: the person's own, left-aligned from the bottom-left corner:
-  nothing in it at first ("Add to dock" from any app's menu, or its icon
-  dragged onto the row, which opens a gap under the pointer, the icon
-  going back to its place; "Remove from dock" from its tile's), then the
-  other running apps, so a phone can still switch windows, past a
-  hairline; a dot under each running one (the accent's while it has the
+  nothing in it at first ("Add to dock" from any app's or folder's menu,
+  or its icon dragged onto the row, which opens a gap under the pointer,
+  the icon going back to its place; "Remove from dock" from its tile's),
+  then the other running apps, so a phone can still switch windows, past
+  a hairline; a dot under each running one (the accent's while it has the
   keys), a lift and a tooltip on hover. Kept tiles move as icons do: a
   mouse drags one past 4 px, a finger held on one picks it up (moved 8 px
   it drags; lifted unmoved, its menu); the others slide aside and the
-  order is kept (`dock`). Tiles shrink evenly to fit beside the Assistant
-  (8 apps get 34 px on a 411 px phone; never off the screen). A click
-  opens, focuses or minimizes; windows minimize into their tile. The
-  person's own apps (`~/apps/*.app`) also offer **Delete** in their menu,
-  asked again in place ("Delete for good"): their windows close, the dock
-  lets them go and the file goes, with /home as kept.
+  order is kept (`dock`: names joined by commas, a folder as its icon's
+  `folder:<k>`, as `home.order` keeps it; no app is named so, and an
+  older build, whose registry knows no such app, shows nothing for it and
+  keeps it). Tiles shrink evenly to fit beside the Assistant (8 apps get
+  34 px on a 411 px phone; never off the screen). A click opens, focuses
+  or minimizes; windows minimize into their tile. A **folder**'s tile is
+  its icon's, the same size, its name the tooltip; a click (a tap) opens
+  its panel risen out of the tile, as macOS's Stacks do: grown from it
+  (180 ms), centered over it 8 px above the row, inside the screen,
+  nothing dimmed (it reads as the tile's own, as a menu is its press's);
+  its dot is the accent's while it shows, as the Assistant's while the
+  overlay does. An app clicked opens and the panel closes; Escape or a
+  press anywhere else closes it. Its menu: Open, Remove from dock. It
+  shows no running dot: its apps that run, if not kept themselves, show
+  past the hairline with their own, and minimize there. Emptied, a folder
+  leaves the row as its icon leaves the home screen, but stays kept, back
+  in its place once an app moves in again. The Assistant's screen names
+  no dock tiles: it lists the home screen's apps, those in folders among
+  them, never a folder. The person's own apps (`~/apps/*.app`) also offer
+  **Delete** in their menu, asked again in place ("Delete for good"):
+  their windows close, the dock lets them go and the file goes, with
+  /home as kept.
 - **Keys** (`mod` is Alt or Meta, without Ctrl):
 
   | keys | action |
@@ -359,8 +376,8 @@ one. Forked crates keep their Apache-2.0 license and note their origin.
   Windows open (fade and grow from 96%, 180 ms), close (140 ms), minimize
   and come back (220 ms), and glide when they maximize, restore or snap
   (200 ms); dock tiles lift (120 ms), icons and dock tiles slide aside
-  (180 ms), themes crossfade (200 ms). Drags and resizes follow the pointer
-  exactly.
+  (180 ms), a folder rises out of its dock tile (180 ms), themes crossfade
+  (200 ms). Drags and resizes follow the pointer exactly.
 - **Themes**: Dusk (near-black `#07080C` with violet, cyan and magenta
   light), Dawn (warm paper with peach, lilac and sky light), Mono Dark
   (black, white and grays, no light; the default, which a first visit and
