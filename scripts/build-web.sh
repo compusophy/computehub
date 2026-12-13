@@ -52,9 +52,12 @@ export CARGO_ENCODED_RUSTFLAGS
 
 # The build id reports and About show (option_env! in report and system): the
 # short commit, with -dirty when the tree has uncommitted changes; dev outside git.
-COMPUSOPHY_BUILD=$(git rev-parse --short HEAD 2>/dev/null || echo dev)
-if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
-  COMPUSOPHY_BUILD="$COMPUSOPHY_BUILD-dirty"
+# One already set is kept: scripts/vercel-build.sh sets the commit Vercel built.
+if [ -z "${COMPUSOPHY_BUILD:-}" ]; then
+  COMPUSOPHY_BUILD=$(git rev-parse --short HEAD 2>/dev/null || echo dev)
+  if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+    COMPUSOPHY_BUILD="$COMPUSOPHY_BUILD-dirty"
+  fi
 fi
 export COMPUSOPHY_BUILD
 

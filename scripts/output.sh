@@ -56,7 +56,12 @@ done
 # any origin to fetch it. /embed isolates itself (Document-Isolation-Policy,
 # Chrome), so framed by any page its programs run; elsewhere, and in a
 # null-origin frame (no worker of this origin starts there), they wait for the
-# page opened on its own.
+# page opened on its own. A program worker's two scripts (cpu/worker.js and the
+# cpu.js it imports) are never stored: Vercel answers a revalidation with a bare
+# 304, none of the headers above, and Safari checks a worker script's COEP on
+# that 304, so every program after the page's first failed to load there
+# (Terminal and Files on an iPhone, feedback #24 and #25). Fetched whole each
+# time, 5 KB gzipped; cpu_bg.wasm is a plain fetch and stays cached.
 cat > .vercel/output/config.json <<'EOF2'
 {
   "version": 3,
@@ -90,6 +95,13 @@ cat > .vercel/output/config.json <<'EOF2'
         "Cross-Origin-Resource-Policy": "cross-origin",
         "Document-Isolation-Policy": "isolate-and-require-corp",
         "Cache-Control": "private, no-cache, no-store, max-age=0, must-revalidate"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/cpu/(worker|cpu)\\.js$",
+      "headers": {
+        "Cache-Control": "no-store"
       },
       "continue": true
     },
