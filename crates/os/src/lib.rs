@@ -19,8 +19,8 @@
 //! through the platform's textarea.
 //!
 //! The meters Activity watches ([`uiwire::stat`]): each frame is counted under its cause (the
-//! person's input, motion, programs, the watcher's own, a timer's such as the grain's, else
-//! other), the time spent in events and frames adds up, and while a watcher is set a sample is
+//! person's input, motion, programs, the watcher's own, an app's timer's, else other; the living
+//! grain's are the page's, the app not asked), the time spent in events and frames adds up, and while a watcher is set a sample is
 //! taken as the desktop flushes, when its [`stat::Pace`] says (by the one-shot timer, at most
 //! once a second), and posted to it if it changed. Nothing samples, wakes or posts on a still
 //! desktop.
@@ -117,7 +117,7 @@ struct Desktop {
     home: home::Home,
     list: DrawList,
     /// Why the next frame is drawn (bit `i` the cause frames are counted under at `i`: input,
-    /// motion, programs, the watcher's own, a timer's (the grain's, an app's); none, other), the
+    /// motion, programs, the watcher's own, an app's timer's; none, other), the
     /// frames by cause, the ms spent in events and frames, the watcher as last seen, and when to
     /// sample the meters.
     why: u8,
@@ -382,7 +382,7 @@ impl Desktop {
         let (Some(shell), Some(watcher)) = (&mut self.shell, watch) else { return };
         let now = ctl.monotonic_ms() as u64;
         if self.pace.due(now) {
-            let (f, home, grain) = (self.frames, &self.home, shell.grain_in().is_some());
+            let (f, home, grain) = (self.frames, &self.home, shell.shimmer());
             let k = shell.kernel_mut();
             // As uiwire's Event::Stats: its code, the sample's length (set last), the sample.
             let mut v = vec![16, 0, 0, 0, 0, stat::VERSION];
@@ -449,7 +449,7 @@ impl Desktop {
     }
 
     /// After a frame: the next when the shell or the welcome wants it (at once while anything
-    /// moves, else by timer: the living grain's, an app's timer's), the deferred fonts after the
+    /// moves, else by timer: an app's timer's), the deferred fonts after the
     /// first (when the start's record reads its timings), what the shell queued.
     fn drawn(&mut self, ctl: &mut Ctl) {
         let shell = self.shell.as_ref().and_then(Shell::frame_in);
@@ -532,6 +532,15 @@ impl App for Desktop {
         }
         self.drawn(ctl);
         self.busy += ctl.monotonic_ms() - t;
+    }
+
+    /// Whether the living grain shows: the welcome's while it shows alone, else the desktop's.
+    fn shimmer(&self) -> bool {
+        match (&self.logon, &self.shell) {
+            (Some(l), None) => l.shimmer(),
+            (_, Some(shell)) => shell.shimmer(),
+            (None, None) => false,
+        }
     }
 }
 

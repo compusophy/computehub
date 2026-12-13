@@ -18,15 +18,16 @@
 //!
 //! Loud is what a person or another program did: a change there posts a sample. Quiet is
 //! carried, never a reason to post: the meter's own costs (sampling, the watcher's frames and
-//! time), the clock, timers (the grain's). So a still desktop sends nothing, its grain living or
-//! not.
+//! time), the clock, timers (an app's). So a still desktop sends nothing, its grain living or
+//! not (the page moves a living grain itself: no frame of the desktop's is drawn for it).
 
 use crate::{Out, Reader};
 
 /// The format's version, a sample's first byte.
 pub const VERSION: u8 = 1;
 /// Loud counts: frames drawn for the person's input, for something moving and for programs (their
-/// frames and timers); 1 while the living grain lives; the bytes of /home as kept, and 1 while
+/// frames and timers); 1 while the living grain moves (the page redraws it, up to 60 a second, the
+/// desktop's frames uncounted); the bytes of /home as kept, and 1 while
 /// files go unkept; AI requests, those that failed, those that ended with no [`receipt`], and
 /// what the receipts said: tokens in and out, and µ$ (millionths of a dollar) spent.
 pub const INPUT: usize = 0;
@@ -43,8 +44,8 @@ pub const TOKENS_OUT: usize = 10;
 pub const MICROUSD: usize = 11;
 /// How many loud counts this version writes.
 pub const LOUD: usize = 12;
-/// Quiet counts: frames drawn for the watcher's own frames, by a timer (the living grain's, an
-/// app's, whose program's frames count as programs), for anything else (the clock, fonts); µs the
+/// Quiet counts: frames drawn for the watcher's own frames, by a timer (an app's, whose
+/// program's frames count as programs), for anything else (the clock, fonts); µs the
 /// desktop spent handling events and drawing; KB of its memory.
 pub const SELF: usize = 0;
 pub const TIMER: usize = 1;

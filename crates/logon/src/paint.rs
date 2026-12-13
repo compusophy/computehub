@@ -33,13 +33,12 @@ const PROSE_H: f32 = 20.0;
 const LABEL: f32 = 8.0 + LINE_H;
 const DOT: f32 = 13.0;
 /// A fade in; sign-in's flight, the welcome's content and backdrop fading off the desktop
-/// within it, the mark crossfading into the bar's at its end; the living grain's step (ms).
+/// within it, the mark crossfading into the bar's at its end (ms).
 pub(crate) const FADE: f64 = 233.0;
 pub(crate) const FLIGHT: f64 = 220.0;
 const CONTENT_OUT: f64 = 140.0;
 const BACKDROP_OUT: f64 = 180.0;
 const CROSS: f64 = 55.0;
-const GRAIN_MS: f64 = 125.0;
 
 const NAME: &str = "compusophy";
 const CARD_TITLE: &str = "How this start went";
@@ -180,19 +179,16 @@ be undone.",
         }
     }
 
-    /// The living grain's pattern at `now` (a new one each [`GRAIN_MS`] while it lives: the
-    /// profile's `grain` on, motion not reduced, a theme with grain), and when the next is due.
-    fn grain(&self, now: f64) -> (u32, Option<u32>) {
-        if !self.grain || self.reduced || self.theme().grain == 0 {
-            return (0, None);
-        }
-        let next = GRAIN_MS * (now / GRAIN_MS).floor() + GRAIN_MS - now;
-        ((now / GRAIN_MS) as u32 % 4096 + 1, Some((next.ceil() as u32).max(1)))
+    /// Whether the grain lives (the profile's `grain` on, motion not reduced, a theme with
+    /// grain): seed 1, which the renderer moves at each frame it draws, with no frame of the
+    /// welcome's; else seed 0, still.
+    pub fn shimmer(&self) -> bool {
+        self.grain && !self.reduced && self.theme().grain > 0
     }
 
     /// The welcome on the whole screen at `now` (motion `reduced`), `rec` the start as known:
-    /// when it wants its next frame (0: at once) if ever, only while something moves (and by
-    /// the grain's timer, or to judge a held circle). A circle held 500 ms opens its menu.
+    /// when it wants its next frame (0: at once) if ever, only while something moves (or to
+    /// judge a held circle). A circle held 500 ms opens its menu.
     pub fn draw(
         &mut self,
         list: &mut DrawList,
@@ -219,9 +215,9 @@ be undone.",
         }
         list.clear();
         self.hits.clear();
-        let (seed, grain) = self.grain(now);
+        let seed = f32::from(u8::from(self.shimmer()));
         let screen = RectF::new(0.0, 0.0, self.size.0, self.size.1);
-        self.theme().draw_backdrop(list, screen, seed as f32);
+        self.theme().draw_backdrop(list, screen, seed);
         let ms = if reduced { f64::NAN } else { now - start };
         if let Some(m) = self.paint(list, text, rec, now) {
             mark_dots(list, m, text.dpr(), ms, self.theme().text);
@@ -239,7 +235,7 @@ be undone.",
         let moving = !reduced && (now - start < REVEAL_MS || name || stage || shaking);
         let hold =
             held.filter(|h| now - h.1 < HOLD_MS).map(|h| (HOLD_MS - (now - h.1)).ceil() as u32);
-        if moving { Some(0) } else { [grain, hold].into_iter().flatten().min() }
+        if moving { Some(0) } else { hold }
     }
 
     /// Over the desktop: the card that files could not be kept; or, once someone signed in,

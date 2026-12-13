@@ -10,7 +10,9 @@
 //! Frames are on demand, with no render loop: a redraw or [`Ctl::request_frame`] requests one
 //! `requestAnimationFrame` unless one is pending. The flag clears before [`App::frame`] runs, so an
 //! animation asks on every frame and the first that does not ask is the last; a slow one asks for
-//! its next by [`Ctl::frame_in`]. The timers are the minute tick behind [`Event::Tick`], the
+//! its next by [`Ctl::frame_in`]. While the app's grain lives ([`App::shimmer`]) and nothing else
+//! draws, each animation frame (at most one each 15 ms) the renderer draws the last list again,
+//! its grain moved, the app not asked. The timers are the minute tick behind [`Event::Tick`], the
 //! one-shot [`Ctl::wake_in`] and that frame timer. While the WebGL context is
 //! lost frames are skipped; on restore the renderer is rebuilt. Program workers ([`Ctl::spawn`])
 //! and streams ([`Ctl::stream`]) are heard like DOM events.
@@ -136,6 +138,11 @@ pub trait App {
     fn event(&mut self, ev: Event, ctl: &mut Ctl) -> Handled;
     /// Draws one frame, normally with one [`Renderer::draw`].
     fn frame(&mut self, r: &mut Renderer, ctl: &mut Ctl);
+    /// Whether the last frame's grain lives and shows: then the frames between the app's move it
+    /// (no new list, the app not asked), till this says no.
+    fn shimmer(&self) -> bool {
+        false
+    }
 }
 
 /// Starts `app` on `<canvas id="os">`: sends the first [`Event::Resize`] and [`Event::Tick`], draws
@@ -162,6 +169,7 @@ pub fn run<A: App + 'static>(app: A) -> Result<(), JsValue> {
     tick(&s, true);
     s.frame_pending.set(false);
     frame(&s);
+    shimmer(&s);
     mark(&s.window, "first-frame");
     install(&s)?;
     watch_dpr(&s);
@@ -202,8 +210,15 @@ fn shared(
         lock_wish: Cell::new(false),
         raf: handler(me, 0, |s, _, _| {
             s.frame_pending.set(false);
-            frame(s);
+            if s.regrain.take() {
+                grain(s)
+            } else {
+                frame(s)
+            }
+            shimmer(s);
         }),
+        regrain: Cell::new(false),
+        grained: Cell::new(0.0),
         tick_fn: handler(me, 0, |s, _, _| tick(s, false)),
         tick_timer: Cell::new(None),
         time: Cell::new(None),
@@ -257,6 +272,9 @@ struct Shared {
     locked: Cell<bool>,
     lock_wish: Cell<bool>,
     raf: Function,
+    /// Whether the frame requested only moves the grain ([`App::shimmer`]), and when it last did.
+    regrain: Cell<bool>,
+    grained: Cell<f64>,
     /// The minute timer: its callback, its handle, and the time last sent.
     tick_fn: Function,
     tick_timer: Cell<Option<i32>>,
@@ -501,10 +519,34 @@ fn restore(s: &Shared) {
     }
 }
 
-/// Requests one animation frame unless one is pending.
+/// Requests one animation frame unless one is pending; the app draws it.
 fn request_frame(s: &Shared) {
+    s.regrain.set(false);
     if !s.frame_pending.get() && s.window.request_animation_frame(&s.raf).is_ok() {
         s.frame_pending.set(true);
+    }
+}
+
+/// While the app's grain lives and no frame is requested, requests one that only moves it.
+fn shimmer(s: &Shared) {
+    let lives = s.app.try_borrow().is_ok_and(|a| a.shimmer());
+    if lives && !s.frame_pending.get() && s.window.request_animation_frame(&s.raf).is_ok() {
+        s.frame_pending.set(true);
+        s.regrain.set(true);
+    }
+}
+
+/// The last frame again, its grain moved, if 15 ms have passed since it last moved (a faster
+/// screen's frames between pass): [`Renderer::regrain`], counted as a frame drawn.
+fn grain(s: &Shared) {
+    let now = js_sys::Date::now();
+    if now - s.grained.get() < 15.0 {
+        return;
+    }
+    s.grained.set(now);
+    if s.renderer.borrow_mut().as_mut().is_some_and(Renderer::regrain) {
+        s.frames.set(s.frames.get().wrapping_add(1));
+        mark_debug(s, "grain", &[]);
     }
 }
 

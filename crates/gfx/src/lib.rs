@@ -106,7 +106,9 @@ pub enum Kind {
     /// An elliptical light: alpha times `(1 - d^2)^2`, `d` 1 on the inscribed ellipse.
     Glow = 6,
     /// Film grain fixed to the screen: per pixel, white or black noise from
-    /// seed `p0`, up to the color's alpha.
+    /// seed `p0`, up to the color's alpha. Seed 0 is still; any other lives, its pattern new
+    /// at each count of the renderer's `u_grain` (the frames it has drawn), so the GPU alone
+    /// moves it.
     Grain = 7,
     /// A segment `p0` wide with round ends across the rect, its bounding box grown by `p0 / 2`:
     /// from the top-left to the bottom-right, or with `p1` 1 from the bottom-left to the top-right.
@@ -293,7 +295,8 @@ impl DrawList {
         self.push(r, 0.0, Kind::Glow, [0.0; 2], [color, CLEAR], [0.0; 4]);
     }
 
-    /// Film grain of at most `strength / 255` alpha; each seed is a pattern.
+    /// Film grain of at most `strength / 255` alpha; each seed is a pattern, still at 0 and
+    /// living at any other (see [`Kind::Grain`]).
     pub fn grain(&mut self, r: RectF, strength: u8, seed: f32) {
         let color = Rgba(255, 255, 255, strength);
         self.push(r, 0.0, Kind::Grain, [seed, 0.0], [color, CLEAR], [0.0; 4]);

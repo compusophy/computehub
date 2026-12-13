@@ -52,7 +52,8 @@ prod) without asking. Never stop work over a size. The night runs from
    ~40 KB (`dist/cpu/`), each program ~256 KB (`dist/bin/`); what can
    load later should. First frame ≤100 ms after the wasm arrives; idle
    draws zero frames (only input or an animation draws; one opt-out
-   exception: the living grain, 8/s).
+   exception: the living grain, which the GPU alone moves, ≤60/s,
+   while it shows: the last list drawn again, none built).
 7. **Every failure is coded and spanned** in the language crates; never a
    wrong-but-clean result. `#![forbid(unsafe_code)]` in every crate.
 8. **Designed for computehub now:** determinism, fuel + receipts, messages
@@ -141,7 +142,7 @@ cargo run -p serve --release -- dist 8080   # preview; --plain: no COOP/COEP
 ```
 
 `?debug` marks each frame (`performance.mark`); idle, only the
-grain's.
+grain's (`grain`).
 
 Fonts: **boot** (Inter Regular, in `os`), **deferred** (`fonts/deferred/*`,
 after the first frame), **lazy** (`fonts/symbols-*.ttf`, when a terminal

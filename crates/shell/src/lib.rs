@@ -25,9 +25,9 @@
 //! box that selects the icons it touches; dragging a selected icon carries them all. Bindings,
 //! pointer rules and motion are those of `DESIGN.md`.
 //! While anything moves (or a held finger waits to long-press), [`Shell::draw`] asks for the
-//! next frame; otherwise none, but for the living grain's and an app's timer's
-//! ([`Shell::frame_in`]). Above the windows lies the overlay, the Assistant that uses the
-//! desktop as a person does.
+//! next frame; otherwise none, but for an app's timer's ([`Shell::frame_in`]); the living grain
+//! moves with no frame of the shell's, the GPU alone ([`Shell::shimmer`]). Above the windows lies
+//! the overlay, the Assistant that uses the desktop as a person does.
 
 #![forbid(unsafe_code)]
 
@@ -54,13 +54,11 @@ use host::{Host, rectf};
 use ui::icon::Mark;
 use ui::{AppEvent, TextSystem, WidgetId};
 use vfs::Vfs;
-use wm::{Rect, WinId, Wm};
+use wm::{Rect, State, WinId, Wm};
 
 /// The top bar's height, and what the work area leaves free at the bottom: the bottom row.
 pub const BAR_H: f32 = home::bar::H;
 pub const DOCK_CLEAR: f32 = home::CLEAR;
-/// How long one pattern of the living grain shows: 8 a second.
-pub const GRAIN_MS: f64 = 125.0;
 
 type Widget = (WinId, WidgetId);
 
@@ -234,26 +232,21 @@ impl Shell {
         self.reduced = reduced;
     }
 
-    /// The grain's pattern now: a new one each [`GRAIN_MS`] while it lives (the `grain`
-    /// preference on, motion not reduced, a theme with grain), else always the first.
+    /// The grain's seed: 1, living, while the `grain` preference is on, motion is not reduced
+    /// and the theme has grain (the renderer then moves it each frame it draws); else 0, still.
     fn grain_seed(&self) -> u32 {
-        match self.grain_lives() {
-            true => (self.host.now_ms / GRAIN_MS) as u32 % 4096 + 1,
-            false => 0,
-        }
+        self.grain_lives().into()
     }
 
-    fn grain_lives(&self) -> bool {
+    /// Whether the grain lives: the `grain` preference on, motion not reduced, a theme with grain.
+    pub fn grain_lives(&self) -> bool {
         self.host.grain && !self.reduced && self.host.theme.current().grain > 0
     }
 
-    /// While the grain lives, the ms until its next pattern: when an idle desktop wants its next
-    /// frame (by a timer, never a frame loop; nothing else redraws for it).
-    pub fn grain_in(&self) -> Option<u32> {
-        // Not `rem_euclid`: its float remainder links in 128-bit integer math.
-        let now = self.host.now_ms;
-        let next = GRAIN_MS * (now / GRAIN_MS).floor() + GRAIN_MS - now;
-        self.grain_lives().then_some((next.ceil() as u32).max(1))
+    /// Whether the living grain shows: no window is maximized over the backdrop. Then the page
+    /// moves it between the shell's frames, the last list drawn again (the os's `App::shimmer`).
+    pub fn shimmer(&self) -> bool {
+        self.grain_lives() && !self.host.wm().layout().iter().any(|p| p.state == State::Maximized)
     }
 
     /// The AI settings apps see (from the page's storage).

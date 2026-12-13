@@ -881,37 +881,42 @@ fn icons_move_and_open_by_the_pointer_and_the_keys() {
 }
 
 #[test]
-fn the_grain_lives_eight_times_a_second_by_timer_unless_told_not_to() {
+fn the_grain_lives_by_the_gpu_alone_while_it_shows_unless_told_not_to() {
     let (mut s, log) = desk();
     s.rest(1000.0);
-    // Each 125 ms a new pattern; the next frame by a timer, never a frame loop.
+    // Living: seed 1 in every frame (the renderer moves it), no frame asked for it; the page
+    // moves it while the backdrop shows.
     let frame = |s: &mut Shell, t: f64| {
         s.set_now(t);
         let mut list = DrawList::new();
         let animating = s.draw(&mut list);
         let grain =
             list.instances().iter().find(|i| i.kind == Kind::Grain as u8 as f32).map(|i| i.p0);
-        (grain.unwrap(), animating, s.grain_in())
+        (grain.unwrap(), animating, s.frame_in(), s.shimmer())
     };
-    let [a, b, c] = [10_000.0, 10_100.0, 10_125.0].map(|t| frame(&mut s, t));
-    assert_eq!((a.1, a.2, b.0 == a.0, b.2), (false, Some(125), true, Some(25)));
-    assert_eq!((c.0 == a.0, c.2), (false, Some(125)));
+    let [a, b] = [10_000.0, 10_125.0].map(|t| frame(&mut s, t));
+    assert_eq!((a, b), ((1.0, false, None, true), (1.0, false, None, true)));
     // Not while the page asks for reduced motion, nor once Settings turned it off: then still.
     s.set_reduced_motion(true);
-    assert_eq!((frame(&mut s, 10_300.0), frame(&mut s, 10_500.0).0), ((0.0, false, None), 0.0));
+    assert_eq!(frame(&mut s, 10_300.0), (0.0, false, None, false));
     s.set_reduced_motion(false);
     s.say(1, "grain off");
-    assert!(!s.host.grain && s.grain_in().is_none());
-    // A shown app's timer wants its frame by timer too; one that animates, every frame, hearing
-    // each.
+    assert!(!s.host.grain && !s.shimmer() && frame(&mut s, 10_500.0).0 == 0.0);
+    s.say(1, "grain on");
+    // A shown app's timer wants its frame by timer; one that animates, every frame, hearing
+    // each. A window maximized over the backdrop hides the grain: nothing moves it.
     s.say(1, "open about");
     s.rest(1000.0);
-    assert_eq!((s.frame_in(), s.animating()), (Some(40), false));
+    assert_eq!((s.frame_in(), s.animating(), s.shimmer()), (Some(40), false, true));
     s.say(1, "open files");
     s.rest(1000.0);
     assert!(s.animating() && log.take().iter().any(|e| matches!(e, ("files", E::Tick { .. }))));
+    s.k(Up, "a");
+    s.rest(1000.0);
+    assert!(s.placement(s.wm().focused().unwrap()).unwrap().state == State::Maximized);
+    assert!(s.host.grain && !s.shimmer());
     let (s, _) = desk_with(1280.0, 800.0, Prefs { grain_off: true, ..Prefs::default() });
-    assert_eq!(s.grain_in(), None);
+    assert!(!s.shimmer());
 }
 
 #[test]

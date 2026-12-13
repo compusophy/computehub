@@ -269,7 +269,8 @@ fn fonts_load_in_groups_and_frames_come_only_while_something_moves() {
         let mut ctl = Ctl::default();
         desk.shell.as_mut().expect("made").set_now(1000.0);
         desk.drawn(&mut ctl);
-        assert_eq!(ctl.effects(), [Fx::FrameIn(125)]); // faded in, the living grain's, by timer
+        // Faded in: no frame asked; the page moves the living grain, the desktop not asked.
+        assert!(ctl.effects().is_empty() && desk.shimmer());
         let (h, fx) = send(&mut desk, fetched(bold, Ok(got)));
         assert_eq!((h.1, fx, has(&mut desk, FontId::SansBold)), (false, vec![], want));
     }

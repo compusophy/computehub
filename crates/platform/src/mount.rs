@@ -20,7 +20,7 @@ use web_sys::{AddEventListenerOptions, OffscreenCanvas};
 use crate::render::Surface;
 use crate::{
     App, Event, Renderer, SHARED, Shared, dispatch, frame, handler, resize, restore, sane_dpr,
-    shared, tick, window,
+    shared, shimmer, tick, window,
 };
 
 /// Where and how big: `w` x `h` CSS px at pixel ratio `dpr`, the OS's files under `base` (a path
@@ -137,6 +137,7 @@ pub fn mount<A: App + 'static>(app: A, m: Mount) -> Result<(), JsValue> {
     tick(&s, true);
     s.frame_pending.set(false);
     frame(&s);
+    shimmer(&s);
     listen(&s)?;
     let _ = SHARED.try_with(|c| c.set(Some(Box::leak(Box::new(s)))));
     Ok(())

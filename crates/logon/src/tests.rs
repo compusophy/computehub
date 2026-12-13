@@ -367,15 +367,18 @@ fn frames_come_only_while_something_moves() {
     let mut at = |l: &mut Logon, rec: &Record, now: f64, reduced: bool| {
         l.draw(&mut list, &mut t, rec, (now, reduced))
     };
-    // The reveal (618 ms from the first frame), then rest: only the living grain's timer.
+    // The reveal (618 ms from the first frame), then rest: no frame asked; the living grain is
+    // the renderer's to move (seed 1), a still one stays (seed 0).
     let rec = started(false, true);
     assert_eq!(at(&mut l, &rec, 1000.0, false), Some(0));
     assert_eq!(at(&mut l, &rec, 1617.0, false), Some(0));
-    assert_eq!(at(&mut l, &rec, 1700.0, false), Some(50));
+    assert_eq!(at(&mut l, &rec, 1700.0, false), None);
+    assert!(l.shimmer());
     // Waiting on the fonts draws nothing more; their landing fades the name and a segment in.
     let mut still = welcome((1280.0, 800.0), &[("compusophy.grain", "off")]);
     assert_eq!(at(&mut still, &rec, 0.0, false), Some(0));
     assert_eq!(at(&mut still, &rec, 5000.0, false), None);
+    assert!(!still.shimmer());
     let mut rec = rec;
     rec.fonts = [Some((true, 6000.0)), Some((true, 6000.0))];
     assert_eq!(at(&mut still, &rec, 6100.0, false), Some(0));
@@ -383,6 +386,7 @@ fn frames_come_only_while_something_moves() {
     // Reduced motion: still from the first frame, the mark whole (no dot clear).
     let mut calm = welcome((1280.0, 800.0), &[]);
     assert_eq!(at(&mut calm, &rec, 0.0, true), None);
+    assert!(!calm.shimmer());
     let mut list = DrawList::new();
     calm.draw(&mut list, &mut text(1.0), &rec, (0.0, true));
     let ink = calm.theme().text;

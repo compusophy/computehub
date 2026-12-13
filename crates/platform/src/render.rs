@@ -1,6 +1,7 @@
 //! The WebGL2 side of the gfx contract: one program, one VAO, one instance
 //! buffer, one R8 atlas texture, one instanced draw per frame, and one more
-//! per image a frame shows (a cartridge's surface, copied as it changes).
+//! per image a frame shows (a cartridge's surface, copied as it changes). A living grain moves
+//! with no new list: [`Renderer::regrain`] draws the last one again, the grain's count moved.
 
 use gfx::{Atlas, DrawList, INSTANCE_BYTES, Rgba};
 use wasm_bindgen::{JsCast, JsValue};
@@ -70,7 +71,13 @@ pub struct Renderer {
     u_atlas: Option<WebGlUniformLocation>,
     u_atlas_size: Option<WebGlUniformLocation>,
     u_image: Option<WebGlUniformLocation>,
+    u_grain: Option<WebGlUniformLocation>,
     images: Vec<Image>,
+    /// The last frame's runs, each its end and the image it ends at, and its clear color; and
+    /// the frames drawn, which a living grain's pattern follows (`u_grain`, below 2^24).
+    runs: Vec<(usize, Option<u32>)>,
+    clear: [f32; 3],
+    grain: u32,
     bytes: Vec<u8>,             // the reused encode buffer
     capacity: usize,            // the GL buffer's size in bytes
     backing: (u32, u32),        // the size last written to the canvas
@@ -101,7 +108,7 @@ impl Renderer {
         let uniform = |name| gl.get_uniform_location(&program, name);
         let (u_viewport, u_dpr) = (uniform("u_viewport"), uniform("u_dpr"));
         let (u_atlas, u_atlas_size) = (uniform("u_atlas"), uniform("u_atlas_size"));
-        let u_image = uniform("u_image");
+        let (u_image, u_grain) = (uniform("u_image"), uniform("u_grain"));
 
         let vao = gl.create_vertex_array().ok_or("createVertexArray failed")?;
         let buffer = gl.create_buffer().ok_or("createBuffer failed")?;
@@ -127,8 +134,9 @@ impl Renderer {
 
         #[rustfmt::skip]
         let r = Renderer { gl, canvas: canvas.clone(), program, vao, buffer, texture, u_viewport,
-            u_dpr, u_atlas, u_atlas_size, u_image, images: Vec::new(), bytes: Vec::new(),
-            capacity: 0, backing: (0, 0), texels: None, css: (0.0, 0.0), dpr: 1.0 };
+            u_dpr, u_atlas, u_atlas_size, u_image, u_grain, images: Vec::new(), runs: Vec::new(),
+            clear: [0.0; 3], grain: 0, bytes: Vec::new(), capacity: 0, backing: (0, 0),
+            texels: None, css: (0.0, 0.0), dpr: 1.0 };
         Ok(r)
     }
 
@@ -188,11 +196,10 @@ impl Renderer {
             self.backing = size;
         }
         gl.viewport(0, 0, gl.drawing_buffer_width(), gl.drawing_buffer_height());
-        let [r, g, b] = clear_rgb(clear);
-        gl.clear_color(r, g, b, 1.0);
-        gl.clear(Gl::COLOR_BUFFER_BIT);
+        self.clear = clear_rgb(clear);
+        self.runs.clear();
         if list.is_empty() {
-            return;
+            return self.paint();
         }
 
         list.encode_into(&mut self.bytes);
@@ -219,12 +226,44 @@ impl Renderer {
         gl.uniform1i(self.u_atlas.as_ref(), 0);
         gl.uniform2f(self.u_atlas_size.as_ref(), aw as f32, ah as f32);
         gl.uniform1i(self.u_image.as_ref(), 1);
-        gl.bind_vertex_array(Some(&self.vao));
         // A run ends at each image, drawn with its texture on unit 1.
+        self.runs.extend(list.images().map(|(i, id)| (i + 1, Some(id))));
+        self.runs.push((list.len(), None));
+        self.paint();
+        let gl = &self.gl;
+        // Textures of cartridges that ended go.
+        for i in self.images.iter().filter(|i| !crate::cart::alive(i.id)) {
+            gl.delete_texture(Some(&i.texture));
+        }
+        self.images.retain(|i| crate::cart::alive(i.id));
+    }
+
+    /// The last frame again, a living grain's pattern the next (the encoded list, the atlas and
+    /// the program's state are as it left them); false before any frame. No list is built.
+    pub(crate) fn regrain(&mut self) -> bool {
+        if self.runs.is_empty() {
+            return false;
+        }
+        self.gl.use_program(Some(&self.program));
+        self.paint();
+        true
+    }
+
+    /// Clears to the last clear color and draws the last frame's runs, the grain's count moved.
+    fn paint(&mut self) {
+        let gl = &self.gl;
+        let [r, g, b] = self.clear;
+        gl.clear_color(r, g, b, 1.0);
+        gl.clear(Gl::COLOR_BUFFER_BIT);
+        if self.runs.is_empty() {
+            return;
+        }
+        self.grain = (self.grain + 1) & 0xFF_FFFF;
+        gl.uniform1f(self.u_grain.as_ref(), self.grain as f32);
+        gl.bind_vertex_array(Some(&self.vao));
         let mut start = 0;
-        let ends: Vec<(usize, Option<u32>)> =
-            list.images().map(|(i, id)| (i + 1, Some(id))).collect();
-        for (end, image) in ends.into_iter().chain([(list.len(), None)]) {
+        for i in 0..self.runs.len() {
+            let (end, image) = self.runs[i];
             if let Some(id) = image {
                 self.image(id);
             }
@@ -232,13 +271,7 @@ impl Renderer {
             start = end;
         }
         self.gl.bind_vertex_array(None);
-        let gl = &self.gl;
-        gl.active_texture(Gl::TEXTURE0);
-        // Textures of cartridges that ended go.
-        for i in self.images.iter().filter(|i| !crate::cart::alive(i.id)) {
-            gl.delete_texture(Some(&i.texture));
-        }
-        self.images.retain(|i| crate::cart::alive(i.id));
+        self.gl.active_texture(Gl::TEXTURE0);
     }
 
     /// Instances `start..end` of the encoded list, in one instanced call.

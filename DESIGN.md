@@ -71,7 +71,7 @@ sources' sizes; `scripts/budget.sh` gauges the download's.
    | each program: `dist/bin/*.wasm`, fetched when it first runs, then cached | 256 KB |
    | licenses: `dist/licenses/`, never fetched by the page | not counted |
    | first frame after the wasm arrives | 100 ms |
-   | idle | zero frames: one only on input or while an animation runs; the one opt-out exception, the living grain, 8 a second by timer |
+   | idle | zero frames: one only on input or while an animation runs; the one opt-out exception, the living grain, which the GPU alone moves (up to 60 a second, the last list drawn again) while it shows |
 
 5. **Deterministic core.** `wm` and `vfs` (and the kernel to come) use
    integer math, no clocks, no hash-ordered collections and no randomness:
@@ -142,11 +142,17 @@ one. Forked crates keep their Apache-2.0 license and note their origin.
   glyph atlas.
 - Frames are on demand: an input that changes the screen asks for one; an
   animation asks for the next from inside each frame and stops asking when
-  it ends. The timers are the minute tick behind the clock, the kernel's
-  wake, and the living grain's: while the desktop is idle the backdrop's
-  grain takes a new pattern 8 times a second, each frame asked for by a
-  timer (never a frame loop). It is still under `prefers-reduced-motion`,
-  on a hidden page, and when Settings → Appearance → Living grain is off.
+  it ends. The timers are the minute tick behind the clock and the
+  kernel's wake. The living grain is the GPU's alone: its seed in the list
+  only says it lives, and the shader takes a new pattern from `u_grain`,
+  the frames the renderer has drawn. While the desktop is idle and the
+  backdrop shows (no window maximized over it), each animation frame, at
+  most one each 15 ms, the renderer draws the last list again, the count
+  moved (`Renderer::regrain`): no list is built and the app is not asked
+  (`App::shimmer` says whether it lives and shows). It was 8 new patterns
+  a second, each a whole frame by timer, which read as a stutter
+  (feedback #21). It is still under `prefers-reduced-motion`, on a hidden
+  page, and when Settings → Appearance → Living grain is off.
 
 ### Text
 

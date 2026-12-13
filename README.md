@@ -38,8 +38,8 @@ install, and no server runs your apps: the tab is the machine.
 - **Rust only.** No dependencies beyond the workspace, except `wasm-bindgen`, `js-sys` and
   `web-sys` at the browser boundary. Its own TrueType rasterizer, text layout, window manager,
   widgets, terminal emulator and shell.
-- **One canvas.** Each frame is one instanced WebGL2 draw call. An idle desktop draws nothing
-  but its living grain, 8 frames a second, which Settings can still.
+- **One canvas.** Each frame is one instanced WebGL2 draw call. An idle desktop builds nothing;
+  its living grain the GPU alone moves, the last frame drawn again, which Settings can still.
 - **Deterministic core.** The window manager, file system and kernel use no floats, clocks or
   randomness, so their state replays bit for bit.
 - **Small by aim.** The boot download aims at 224 KB gzipped; everything else is a program

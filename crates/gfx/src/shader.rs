@@ -34,7 +34,8 @@ void main() {
 /// (antialiased over one physical pixel), the atlas texel's red channel, or the glow falloff; zero outside the
 /// clip; written premultiplied. Shadows, gradients and glows are dithered by under half an 8-bit
 /// step. Uniforms: `u_atlas` (an `R8` `NEAREST` texture on unit 0), `u_atlas_size`, `u_image` (the
-/// image of the run being drawn, on unit 1; straight alpha, top row first).
+/// image of the run being drawn, on unit 1; straight alpha, top row first), `u_grain` (the frames
+/// drawn, a count below 2^24: a living grain's pattern).
 pub const FRAGMENT_SHADER: &str = r"#version 300 es
 precision highp float;
 precision highp int;
@@ -45,6 +46,7 @@ uniform float u_dpr;
 uniform sampler2D u_atlas;
 uniform vec2 u_atlas_size;
 uniform sampler2D u_image;
+uniform float u_grain;
 out vec4 fragColor;
 float rbox(vec2 p, vec2 b, float r) {
   vec2 q = abs(p) - b + r;
@@ -100,7 +102,8 @@ void main() {
     float e = clamp(1.0 - dot(q, q), 0.0, 1.0);
     cov = e * e;
   } else if (kind == 7) {
-    uint h = pixel_hash(floatBitsToUint(v_params.z));
+    uint s = floatBitsToUint(v_params.z);
+    uint h = pixel_hash(s == 0u ? s : s ^ mix32(uint(u_grain) + 1u));
     float n = (float(h & 0xffffu) + float(h >> 16)) / 65535.0 - 1.0;
     float a = abs(n) * v_color.a;
     c = vec4(vec3(n > 0.0 ? a : 0.0), a);

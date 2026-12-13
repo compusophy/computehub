@@ -148,9 +148,9 @@ impl Shell {
         self.frame_in() == Some(0)
     }
 
-    /// When the next frame is wanted, in ms: at once (0) while frames must come; else when the
-    /// living grain's next pattern or a shown app's timer wants one ([`ui::App::frame_in`]);
-    /// `None`, not till an event.
+    /// When the next frame is wanted, in ms: at once (0) while frames must come; else when a
+    /// shown app's timer wants one ([`ui::App::frame_in`]); `None`, not till an event (the living
+    /// grain asks none: [`Shell::shimmer`]).
     pub fn frame_in(&self) -> Option<u32> {
         let (now, m) = (self.host.now_ms, &self.motion);
         if m.wins.iter().any(|w| w.1.is_running(now))
@@ -167,7 +167,7 @@ impl Shell {
         {
             return Some(0);
         }
-        let mut next = self.grain_in();
+        let mut next: Option<u32> = None;
         for p in self.host.wm().layout() {
             if let Some(ms) = self.host.win(p.win).and_then(|w| w.app.frame_in(now)) {
                 next = Some(next.map_or(ms, |n| n.min(ms)));
