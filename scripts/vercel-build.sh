@@ -22,9 +22,9 @@ curl -sSfL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$lock
 curl -sSfL https://github.com/WebAssembly/binaryen/releases/download/version_112/binaryen-version_112-x86_64-linux.tar.gz | tar -xz -C "$tools"
 export PATH="$tools/$bindgen:$tools/binaryen-version_112/bin:$PATH"
 
-# Vercel builds exactly the commit it cloned, yet its clone reads as changed to
-# git (every prod build said eeedd98-dirty): the build id is that commit, and
-# what git sees differ is printed here, for the log.
+# Vercel builds exactly the commit it cloned, but rewrites vercel.json in its
+# clone first, so git calls it changed (every prod build said eeedd98-dirty):
+# the build id is that commit, and what git sees differ is printed for the log.
 if [ -n "${VERCEL_GIT_COMMIT_SHA:-}" ]; then
   export COMPUSOPHY_BUILD="${VERCEL_GIT_COMMIT_SHA:0:7}"
   # sed reads it all (head would end git with SIGPIPE, which pipefail fails on).
