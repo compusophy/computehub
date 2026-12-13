@@ -12,7 +12,9 @@
 //! animation asks on every frame and the first that does not ask is the last; a slow one asks for
 //! its next by [`Ctl::frame_in`]. While the app's grain lives ([`App::shimmer`]) and nothing else
 //! draws, each animation frame (at most one each 15 ms) the renderer draws the last list again,
-//! its grain moved, the app not asked. The timers are the minute tick behind [`Event::Tick`], the
+//! its grain moved, the app not asked; and once after the app's last frame it draws that list
+//! again unchanged, since WebKit can show a canvas's frame only at the next one drawn (a program's
+//! first frame, a Terminal's echo stayed unseen till an input drew). The timers are the minute tick behind [`Event::Tick`], the
 //! one-shot [`Ctl::wake_in`] and that frame timer. While the WebGL context is
 //! lost frames are skipped; on restore the renderer is rebuilt. Program workers ([`Ctl::spawn`])
 //! and streams ([`Ctl::stream`]) are heard like DOM events.
@@ -169,7 +171,7 @@ pub fn run<A: App + 'static>(app: A) -> Result<(), JsValue> {
     tick(&s, true);
     s.frame_pending.set(false);
     frame(&s);
-    shimmer(&s);
+    shimmer(&s, true);
     mark(&s.window, "first-frame");
     install(&s)?;
     watch_dpr(&s);
@@ -210,14 +212,14 @@ fn shared(
         lock_wish: Cell::new(false),
         raf: handler(me, 0, |s, _, _| {
             s.frame_pending.set(false);
-            if s.regrain.take() {
-                grain(s)
-            } else {
-                frame(s)
+            let kind = s.replay.take();
+            match kind {
+                0 => frame(s),
+                r => grain(s, r == SETTLE),
             }
-            shimmer(s);
+            shimmer(s, kind == 0);
         }),
-        regrain: Cell::new(false),
+        replay: Cell::new(0),
         grained: Cell::new(0.0),
         tick_fn: handler(me, 0, |s, _, _| tick(s, false)),
         tick_timer: Cell::new(None),
@@ -272,8 +274,10 @@ struct Shared {
     locked: Cell<bool>,
     lock_wish: Cell<bool>,
     raf: Function,
-    /// Whether the frame requested only moves the grain ([`App::shimmer`]), and when it last did.
-    regrain: Cell<bool>,
+    /// What the frame requested draws: the app's (0), the last list with its grain moved
+    /// ([`SHIMMER`]) or the last list again after the app's last frame ([`SETTLE`]); and when the
+    /// grain last moved.
+    replay: Cell<u8>,
     grained: Cell<f64>,
     /// The minute timer: its callback, its handle, and the time last sent.
     tick_fn: Function,
@@ -521,32 +525,43 @@ fn restore(s: &Shared) {
 
 /// Requests one animation frame unless one is pending; the app draws it.
 fn request_frame(s: &Shared) {
-    s.regrain.set(false);
+    s.replay.set(0);
     if !s.frame_pending.get() && s.window.request_animation_frame(&s.raf).is_ok() {
         s.frame_pending.set(true);
     }
 }
 
-/// While the app's grain lives and no frame is requested, requests one that only moves it.
-fn shimmer(s: &Shared) {
+/// The kinds of frame that draw the last list again ([`Shared::replay`]).
+const SHIMMER: u8 = 1;
+const SETTLE: u8 = 2;
+
+/// When no frame is requested: while the app's grain lives, one that moves it; else, after the
+/// app's own frame (`settled`: none before), one that draws that frame again, for an engine that
+/// shows a canvas's frame only once another is drawn.
+fn shimmer(s: &Shared, settled: bool) {
     let lives = s.app.try_borrow().is_ok_and(|a| a.shimmer());
-    if lives && !s.frame_pending.get() && s.window.request_animation_frame(&s.raf).is_ok() {
+    let kind = if lives { SHIMMER } else { SETTLE };
+    if (lives || settled)
+        && !s.frame_pending.get()
+        && s.window.request_animation_frame(&s.raf).is_ok()
+    {
         s.frame_pending.set(true);
-        s.regrain.set(true);
+        s.replay.set(kind);
     }
 }
 
-/// The last frame again, its grain moved, if 15 ms have passed since it last moved (a faster
-/// screen's frames between pass): [`Renderer::regrain`], counted as a frame drawn.
-fn grain(s: &Shared) {
+/// The last frame again ([`Renderer::regrain`], counted as a frame drawn): `settle`, at once; to
+/// move the grain, if 15 ms have passed since it last moved (a faster screen's frames between
+/// pass).
+fn grain(s: &Shared, settle: bool) {
     let now = js_sys::Date::now();
-    if now - s.grained.get() < 15.0 {
+    if !settle && now - s.grained.get() < 15.0 {
         return;
     }
     s.grained.set(now);
     if s.renderer.borrow_mut().as_mut().is_some_and(Renderer::regrain) {
         s.frames.set(s.frames.get().wrapping_add(1));
-        mark_debug(s, "grain", &[]);
+        mark_debug(s, if settle { "settle" } else { "grain" }, &[]);
     }
 }
 

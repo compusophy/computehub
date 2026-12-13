@@ -152,7 +152,12 @@ one. Forked crates keep their Apache-2.0 license and note their origin.
   (`App::shimmer` says whether it lives and shows). It was 8 new patterns
   a second, each a whole frame by timer, which read as a stutter
   (feedback #21). It is still under `prefers-reduced-motion`, on a hidden
-  page, and when Settings → Appearance → Living grain is off.
+  page, and when Settings → Appearance → Living grain is off. After the
+  app's last frame of a burst the renderer draws that list once more,
+  unchanged: WebKit can show a canvas's frame only once another is drawn,
+  so a program's first frame or a Terminal's echo stayed unseen until an
+  input drew (the 8 a second hid it, but under reduced motion Studio stayed
+  "Starting" in WebKit before this too).
 
 ### Text
 
