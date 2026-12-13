@@ -287,7 +287,7 @@ fn home() -> Vfs {
 
 #[test]
 fn files_walks_folders_and_opens_what_it_finds() {
-    let (mut w, h) = (Win::new("files"), Vfs::HOME);
+    let (mut w, h) = (Win::new("files ~"), Vfs::HOME);
     w.fs = home();
     let f = w.last(&[resize(640)]);
     assert_eq!(f.title, "Files");
@@ -345,6 +345,12 @@ fn files_walks_folders_and_opens_what_it_finds() {
 
 #[test]
 fn files_opens_what_was_shown_and_starts_where_asked() {
+    // Plain files opens at the root (feedback #26): no Up, the crumb `/`, home among its folders.
+    let mut root = Win::new("files");
+    root.fs = home();
+    let f = root.last(&[resize(640)]);
+    let said = texts(&f.nodes);
+    assert!(said[0] == "/" && said.contains(&"home"), "{said:?}");
     // files <dir> opens there; a folder that is not falls back to home; an empty one says so.
     let mut w = Win::new("files ~/apps");
     w.fs = home();
@@ -355,7 +361,7 @@ fn files_opens_what_was_shown_and_starts_where_asked() {
     assert_eq!(texts(&f.nodes), ["\u{2191}", "~", "This folder is empty."]);
     // A click opens the row as framed, though the folder changed since; a row whose entry went
     // opens nothing.
-    let mut w = Win::new("files");
+    let mut w = Win::new("files ~");
     w.fs = home();
     w.send(&[resize(640)]);
     w.fs.mkdir(&[Vfs::HOME, "/b"].concat()).unwrap();
@@ -384,7 +390,7 @@ fn files_opens_what_was_shown_and_starts_where_asked() {
 #[test]
 fn files_keeps_its_bar_up_starts_each_folder_at_the_top_and_counts_what_it_cannot_show() {
     // The bar and its rule stay; the list scrolls below them, a new Scroll for a new folder.
-    let mut w = Win::new("files");
+    let mut w = Win::new("files ~");
     w.fs = home();
     fn scroll(f: &Frame) -> (u32, Vec<&str>) {
         match &f.nodes[..] {

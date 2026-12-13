@@ -136,7 +136,7 @@ pub fn view(argv: &[String]) -> Option<(&'static str, Box<dyn View>)> {
         ("editor", []) => ("editor", Box::new(Editor::new(""))),
         ("editor", [file]) => ("editor", Box::new(Editor::new(file))),
         ("feedback", []) => ("feedback", Box::new(Feedback::default())),
-        ("files", []) => ("files", Box::new(Files::new("~"))),
+        ("files", []) => ("files", Box::new(Files::new("/"))),
         ("files", [dir]) => ("files", Box::new(Files::new(dir))),
         ("welcome", []) => ("welcome", Box::new(Welcome::default())),
         ("activity", []) => ("activity", Box::new(Activity::default())),

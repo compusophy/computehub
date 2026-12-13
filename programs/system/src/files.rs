@@ -39,7 +39,8 @@ pub struct Files {
 }
 
 impl Files {
-    /// Files at `dir` (`~` is home, relative is under home; one that is not a folder shows home).
+    /// Files at `dir` (`~` is home, relative is under home; one that is not a folder shows home);
+    /// opened with no folder, it starts at `/`.
     pub fn new(dir: &str) -> Files {
         let dir = Vfs::normalize(Vfs::HOME, dir).unwrap_or_else(|_| Vfs::HOME.to_string());
         let (entries, shown, framed) = (Vec::new(), Vec::new(), String::new());
