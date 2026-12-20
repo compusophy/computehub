@@ -8,13 +8,16 @@ what comes next.
 compusophyOS: a computer in one browser tab, for serious technical people
 (devs, hackers, creators), never the mainstream. Rust → wasm, one canvas,
 floating windows; futuristic, ultra minimal, fast; apps in applang; the
-only server code is `api/`. Its heart is the mesh: models and devices as
-one mind. Two models hand in hand is the base case (a local fine-tune
-supporting the cloud model: repair, checks, selection); next, N models
-self-organizing (division of labor, the right-sized model per subtask)
-across desktop, laptop, phone and a public pool anyone joins, whose crowd
-compute also trains models. Score the combined system: success per unit of
-cost. Bar: far more useful than today's agents; real users, then paying
+only server code is `api/`. Its heart is the colony (DESIGN.md "The
+colony"): one decentralized supercomputer of whatever devices join, each
+with the model it can hold, as a TRUE swarm: no coordinator, no one assigns
+work, only a shared medium and local rules; the division of labor emerges
+(never call an orchestrator a swarm). Two models hand in hand is the base
+case (a local fine-tune supporting the cloud model: repair, checks,
+selection); next, N models across desktop, laptop, phone and a public pool
+anyone joins, whose crowd compute also trains models. Score Ψ: the colony's
+success per unit of cost over its best member's working alone, serially
+(Ψ > 1 is emergence). Bar: far more useful than today's agents; real users, then paying
 ones. One rule, the fractal: everything composes at any scale, never in
 an iframe. An app hosts apps unmodified (each believes its rect is the
 screen, as localharness's cartridges do), and the OS itself embeds as the

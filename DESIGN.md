@@ -1120,6 +1120,59 @@ The first team night (n20261008, run on 2026-10-09 while compusophy slept, no cl
 - **Next:** that helper, rerun at one sequence a micro-batch; a check writer that writes short,
   closed checks (milestone 3); escalation to the lead for what the helper can't fix (milestone 2).
 
+## The colony: a true swarm
+
+compusophy, 2026-12-20: computehub is one decentralized supercomputer made of whatever devices
+join, each carrying the model it can hold, not the same model everywhere. Its raw output is the
+sum of their compute; what counts is the colony's intelligence, Ψ: whether the many gain over one
+agent working serially. And it must be a TRUE swarm. The word is misused for an orchestrator
+handing work to role-named sub-agents, which is a hierarchy. The team above has a router and a
+lead; the colony replaces both.
+
+**What makes it a swarm** (each one checkable):
+1. No member assigns work to another and none holds the whole state. Coordination happens only
+   through a shared medium (stigmergy) and local rules.
+2. The division of labor emerges. A member takes an open task with probability s²/(s²+θ²): s,
+   the task's stimulus, grows while it waits and with each failed attempt; θ, the member's own
+   threshold for that kind of task, falls when it succeeds and rises when it fails (the
+   response-threshold model of social insects). Small models settle on quick tasks and repairs,
+   large ones are drawn only to what resisted. No router decides.
+3. Only verified work counts. The task's checker (applang's verifier, `iq`'s checkers as data)
+   runs where a result lands, and anyone may rerun it, as the pool's replay checks already do.
+4. Partial work is public. A failed draft with its coded fault is itself a task another member
+   may take: the two-model pairing (draft, then repair) falls out instead of being wired.
+5. Marks evaporate, so the colony forgets stale paths.
+6. No member is special. Remove any device mid-run and the rest finish; add one and it starts at
+   default thresholds. Claude is one member, the costliest, and compusophy's interface: it puts
+   goals in the medium and reads Ψ; it dispatches nothing.
+
+**The medium:** an append-only, content-addressed log of marks (task, claim, attempt, result,
+verdict), replicated to every member over the pool's links and merged by union; no server holds
+it. A claim is a mark, not a lock: two members may race, and the first result that passes stands.
+
+**The members as of 2026-12-20:**
+- This PC (RTX 3090, 128 GB): Qwen4-35B-A3B (2026-12-03, Apache 2.0; 35B parameters, 3B active
+  per token), the strongest open model it runs. Served on demand, never on the night's port or
+  while compusophy games.
+- The laptop co (4-core Haswell, AVX2, 16 GB, its GPU failing): Qwen4's smallest file is 21 GB,
+  so a small model: Qwen3.5 4B or 9B, whichever solves more per hour.
+- The cloud: GLM through `/api/ai` (its daily budget) and Claude through Claude Code.
+- Any tab: wasm compute for checks and replays.
+
+**Ψ, measured rather than felt.** Ψ = the colony's verified solves per unit of cost ÷ those of
+its best member working alone and serially on the same budget (wall clock and dollars), on
+`iq`'s held-out tasks (everyday apps and ambitious games apart). Ψ > 1 is emergence; Ψ < 1 means
+coordination costs more than it brings. It is gated by the family sign-flip test, so noise never
+reads as emergence, and reported as a curve: Ψ with 1, 2, 3 ... members (a real gain grows
+faster than the members do), and Ψ after a member is removed mid-run. tempo-x402's Ψ (the
+geometric mean of intelligence, sync, diversity and learning velocity, as the colony reports
+them) stays a diagnostic; the headline is the external number.
+
+**Order:** 1. the models on the devices, served; 2. the serial baselines (each member alone on
+the held-out tasks); 3. the medium and the rules as one program in every tab (`/bin/colony`, on
+the pool), so a device joins by opening the page; 4. Ψ with two members, then three; 5. the
+crowd.
+
 ## Evolution: prediction, lineage, selection
 
 Designed 2026-10-06 and checked against the code the same day; none of it is built beyond the
