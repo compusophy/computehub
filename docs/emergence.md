@@ -8,13 +8,17 @@ watch? It proposes; nothing here is built or decided.
 
 ## 1. The borg built the creature, not the world
 
-The borg (Farcaster, 2025, as compusophy describes it; its own code is not on GitHub, but its
-organs survive in compusophy's repos: a sponsored signer request with a deep-link handoff, likes
-sent on a timer from stored signers, follow tools). Opened from the feed, the mini app sent the
-person straight to Farcaster's approval screen, where one slide granted it a signer. On approval a
-webhook rewrote their picture, name and bio to the borg's ("resistance is futile") and cast the
-mini app from their account, into their followers' feeds. Every member's signer then liked,
-recast and replied to the newcomer's cast. compusophy measured its k-factor.
+The borg ran on Farcaster in spring 2025; its code is on compusophy's PC.
+- **Joining:** opened from the feed, the mini app sent the person straight to Farcaster's approval
+  screen, where one slide granted it a signer.
+- **Assimilation:** a cloud function watched for the approval. Once it landed, the function set the
+  member's display name to Borg, their bio to "Resistance is futile." and their picture to the
+  borg's. Then it cast "We are the Borg." from their account, with the mini app attached, into
+  their followers' feeds.
+- **The wage:** membership paid in attention. Each member had ten boosts, and each boost had ten
+  randomly chosen members' signers like the member's cast; non-members had none. Scripts could
+  also follow, like, recast and reply from every stored signer at once, and compusophy measured
+  the borg's k-factor.
 
 | The borg | The swarm |
 |---|---|
@@ -29,6 +33,35 @@ compusophy wrote the replicator, not the medium: Farcaster's graph, feed and sig
 alive. Every lasting released system rides a world it did not make. Ants ride chemistry; Bitcoin
 and BitTorrent ride the internet. The objection lands on the colony as designed, which was going
 to build both the world and the creature.
+
+What its files record (k itself is not among them):
+- **Members:** its signer list held 661 accounts by May 16, 2025, not all of whom may have finished
+  approving. That day, 24 of them still went by Borg.
+- **Reach:** the main account's followers grew from 42 to 110 between March 17 and May 30, most of
+  them members.
+- **Reputation:** over those ten weeks, the same 35 followers' median Neynar score rose by 0.11
+  (25 rose, 1 fell). The medium's reputation system did not mark them as spam, though without a
+  control group the rise cannot be credited to the borg.
+- **Blocks:** by May 5, 8 accounts had blocked the main account.
+
+Resistance was not futile: nearly all members took their names back. The identity was the price of
+joining and the boosts its wage, and for most the wage did not cover the price. A colony's
+membership should cost what a member does not miss (an idle device, not a name) and pay every day.
+
+compusophy then built the other half. BorgSwarm (January 2026, deployed on Optimism, then
+restarted) made rules into creatures:
+- Its agents carry 64-byte EVM genomes.
+- They pay a metabolism each step and die of starvation or of old age (a Hayflick limit).
+- They copy exactly (mitosis) or by crossover with 5% mutation (meiosis).
+- They leave what they hold to their fittest child, under a conservation invariant.
+
+Its Diamond's owner can still swap facets: a write path, the interventionist god of section 5.
+metabolite (August 2026) carried the idea on as selection by bankruptcy.
+
+The colony is the union of the two halves:
+- From the borg: a found medium and consent.
+- From BorgSwarm: metabolism and genomes. The genome becomes a coordination rule run by LLM
+  members, and fitness becomes verified solves, not trades.
 
 ## 2. Release is choosing physics you cannot edit
 
