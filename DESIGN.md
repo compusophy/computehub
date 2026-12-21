@@ -1151,16 +1151,19 @@ verdict), replicated to every member over the pool's links and merged by union; 
 it. A claim is a mark, not a lock: two members may race, and the first result that passes stands.
 
 **The members as of 2026-12-20:**
-- This PC (RTX 3090, 128 GB): Qwen4-35B-A3B (2026-12-03, Apache 2.0; 35B parameters, 3B active
-  per token), the strongest open model it runs. Served on demand, never on the night's port or
-  while compusophy games.
-- The laptop co (4-core Haswell, AVX2, 16 GB): Qwen4's smallest file is 21 GB, so a small model:
-  Qwen3.5 4B or 9B, whichever solves more per hour. Two members there, not one: its CPU, and since
+- This PC (RTX 3090, 128 GB): Qwen4-35B-A3B (2026-12-03, Apache 2.0; 57B parameters in all
+  despite the name, 3B active per token), the strongest open model it runs. ggml-org's Q4_K_M
+  (33 GB) under llama.cpp b13559 mostly fits the 3090's 24 GB: 111 t/s writing, about 2,900
+  reading; the MTP draft head adds 4%. Served on demand at 127.0.0.1:8091, never on the night's
+  port or while compusophy games.
+- The laptop co (4-core Haswell, AVX2, 16 GB) is two members, not one: its CPU, and since
   2026-12-20 its Radeon HD 8970M. One memory channel's data line 14 is dead, so a patched amdgpu
   keeps the GPU out of its own VRAM and raises the core to 500 MHz through the VBIOS's tables; it
-  loads at boot. With qwen2.5-3b on both at once, prompt reading nearly doubles (28 + 29 t/s
-  against the CPU's 31 alone) and generation gains 12% (5.1 + 2.5 against 6.8), the two sharing
-  one memory bus: the GPU suits read-heavy work (checks, selection), the CPU writing.
+  loads at boot. Qwen4 has no small model, so Qwen3.5 (Apache 2.0): the 9B on the CPU (:8080,
+  what its node shares with the pool) and the 4B on the GPU (:8090), whose answers match the
+  CPU's. Alone, the 9B writes 3.1 t/s and reads 13; the 4B on the GPU writes 2.9 and reads 25.
+  Together, sharing one memory bus: 4.1 writing, 37 reading. The GPU suits read-heavy work
+  (checks, selection), the CPU writing; which size solves more per hour is step 2's question.
 - The cloud: GLM through `/api/ai` (its daily budget) and Claude through Claude Code.
 - Any tab: wasm compute for checks and replays.
 
