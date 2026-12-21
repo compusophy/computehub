@@ -1233,14 +1233,17 @@ crowd.
 
 - The medium was git: a bare repository on the laptop, content-addressed marks merged by union,
   the maker with no write path after the release. The members are `tools/colony`.
-- On 60 held-out tasks in 20 minutes, the threshold rule beat greedy by 6 solves, both alone
-  (21 vs 15) and as two Qwen4 alters (25 vs 19).
-- The lone member with the rule solved more per token (22.8 per million vs 19.4): Ψ on tokens
-  0.85, as the research predicted.
-- Free coordination by notes was the worst (15, its division of labour only talk).
-- The laptop's slow members finished nothing in 20 minutes.
-- Owed next: the medium-off control, three runs a cell, the laptop on read-heavy work, and the
-  ratchet test over a long stream.
+- On 60 held-out tasks in 20 minutes: Qwen4 alone 15 and 21 solved, two copies 15 to 25. Rechecked
+  the same day, in replay two copies tie with one at the same budget (Ψ = 1.00), and a tie was the
+  most the run could show: copies of one model, one-shot tasks, 97% of failures leaving nothing to build on.
+- The threshold rule is unproven; the runs' spread is larger than its effect.
+- Free coordination by notes was ahead at 5 minutes, then stopped because we showed it failures as
+  `check` and never said that meant failed.
+- The laptop solved nothing: a whole app is too big a job for it, a short one takes it 22 to 40 s.
+- A toy with no model, on the laptop: sharing finds, a weak device adds about two thirds of its speed
+  if the merge can never make a member's own line worse (without that rule it cost the strong one
+  25%), and two different kinds of search sharing finds beat the best kind alone on the same work,
+  on all 280 maps. More machines add speed; different minds sharing finds add the rest.
 
 ## Evolution: prediction, lineage, selection
 
