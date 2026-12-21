@@ -1170,6 +1170,15 @@ parallel workflows and fan-outs of sub-agents are not swarms, however many run a
 - What the colony could be first to show: a released LLM colony that keeps solving, an honest Ψ,
   response thresholds on LLMs, and a dollar Ψ that charges the local hardware's power.
 
+**The objection** (compusophy, 2026-12-21): a log we build ourselves is not emergence, even if we
+cannot edit its course. A proposed answer, not yet decided, is in `docs/emergence.md`:
+- Find the medium rather than build it. compusophy's Farcaster borg built only the replicator and
+  rode a world already alive; git and Farcaster are candidates.
+- Give five laws (hashes, cost, checks, consent, copying) and let every other rule be a creature
+  members fork and copy. The colony is emergent when its rules stop being ours.
+- Read k, the borg's members recruited per member, beside Ψ.
+- Measure with Rosas's Δ whether the whole steers its parts.
+
 **The medium:** an append-only, content-addressed log of marks (task, claim, attempt, result,
 verdict), replicated to every member over the pool's links and merged by union; no server holds
 it. A claim is a mark, not a lock: two members may race, and the first result that passes stands.
