@@ -1,0 +1,17 @@
+[package]
+name = "colony"
+description = "Development-only: one member of compusophyOS's colony, a true swarm (DESIGN.md, \"The colony\"): a model on any machine that coordinates with the others only through a git repository of marks, by local rules, with no coordinator. Never shipped."
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+compusophy-coder.workspace = true
+compusophy-evals.workspace = true
+compusophy-makes.workspace = true
+compusophy-team.workspace = true
+compusophy-iq.workspace = true

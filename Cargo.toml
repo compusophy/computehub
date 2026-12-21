@@ -58,6 +58,7 @@ members = [
     "programs/teach",
     "tools/serve",
     "tools/eval",
+    "tools/colony",
 ]
 
 # Every crate inherits these. The version lives here, once.

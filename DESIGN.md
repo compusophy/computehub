@@ -1229,6 +1229,19 @@ background, holding nothing up); 3. the medium and the rules as one program in e
 the pool), so a device joins by opening the page; 4. Ψ with two members, then three; 5. the
 crowd.
 
+**First runs (2026-12-21, `docs/colony-results.md`):**
+
+- The medium was git: a bare repository on the laptop, content-addressed marks merged by union,
+  the maker with no write path after the release. The members are `tools/colony`.
+- On 60 held-out tasks in 20 minutes, the threshold rule beat greedy by 6 solves, both alone
+  (21 vs 15) and as two Qwen4 alters (25 vs 19).
+- The lone member with the rule solved more per token (22.8 per million vs 19.4): Ψ on tokens
+  0.85, as the research predicted.
+- Free coordination by notes was the worst (15, its division of labour only talk).
+- The laptop's slow members finished nothing in 20 minutes.
+- Owed next: the medium-off control, three runs a cell, the laptop on read-heavy work, and the
+  ratchet test over a long stream.
+
 ## Evolution: prediction, lineage, selection
 
 Designed 2026-10-06 and checked against the code the same day; none of it is built beyond the
