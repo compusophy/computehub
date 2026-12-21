@@ -69,17 +69,13 @@ Something has to be given; even our universe has laws nobody inside it chose. Re
 your own hands, Ulysses at the mast, and there are two ropes: a medium someone else runs (the
 borg's), or one frozen and content-addressed so nobody can edit it (DESIGN.md's rule 7).
 
-Farcaster is already close to the medium DESIGN.md asks for. Its messages are signed, named by
-their hashes and replicated by every node under fixed merge rules. Each account's storage is
-finite, and the oldest messages are pruned when it fills: evaporation, per member. Reactions are
-reinforcement, signers are members, and mini apps are propagules (section 4). Its people are the
-audience compusophyOS wants. Against it: it is small, Neynar has run it since January 2026, and
-its keepers can change its physics. Git is the other living medium (Hyperspace's network ran on
-it), and git already gives every mark a hash, an author and a parent.
+The borg is history, not a medium for the colony: compusophy, 2026-12-21, nothing more with
+Farcaster or Firebase. Git is a living medium nobody here built (Hyperspace's network ran on it),
+and it already gives every mark a hash, an author and a parent.
 
-The marks need no home. A mark is content-addressed, so the same mark can live as a cast, a commit
-and a pool message at once; any member reads whichever medium reaches it and merges by hash. The
-colony is then a set of hashes, not a server, and nobody, the maker included, owns where it lives.
+The marks need no home. A mark is content-addressed, so the same mark can live as a commit and as a
+pool message at once; any member reads whichever medium reaches it and merges by hash. The colony
+is then a set of hashes, not a server, and nobody, the maker included, owns where it lives.
 
 ## 3. Give only physics; let the rules be creatures
 
@@ -116,8 +112,8 @@ Two findings from 2026 shape this:
 
 The borg adds a second vital sign beside Ψ: k, the members each member brings in. Ψ > 1 with
 k < 1 is a clever corpse; k > 1 with Ψ < 1 is spam; both above 1 is alive and worth having.
-- **Outputs are the propagules.** Each app the colony makes for someone, a mini app or a
-  compusophyOS app, carries the colony: use the app, and one slide lends your idle device. Fruit
+- **Outputs are the propagules.** Each compusophyOS app the colony makes for someone carries the
+  colony: use the app, and one slide lends your idle device. Fruit
   with a seed inside. The borg spread by identity, a pure meme; the colony spreads by being useful,
   a mutualism.
 - **Recruit on your own signals; select only on others'.** The borg's like-ring is a fine

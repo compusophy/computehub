@@ -1172,12 +1172,20 @@ parallel workflows and fan-outs of sub-agents are not swarms, however many run a
 
 **The objection** (compusophy, 2026-12-21): a log we build ourselves is not emergence, even if we
 cannot edit its course. A proposed answer, not yet decided, is in `docs/emergence.md`:
-- Find the medium rather than build it. compusophy's Farcaster borg built only the replicator and
-  rode a world already alive; git and Farcaster are candidates.
+- Find the medium rather than build it. compusophy's borg (2025) built only the replicator and
+  rode a world already alive. It is the idea's history, not a medium: nothing more with Farcaster
+  or Firebase (compusophy, 2026-12-21). Git is a candidate.
 - Give five laws (hashes, cost, checks, consent, copying) and let every other rule be a creature
   members fork and copy. The colony is emergent when its rules stop being ours.
 - Read k, the borg's members recruited per member, beside Ψ.
 - Measure with Rosas's Δ whether the whole steers its parts.
+
+**The transition** (compusophy, 2026-12-21, `docs/transition.md`): the colony read as a major
+evolutionary transition, each of its signatures measurable: a new inheritance system, a germ line
+and a soma, policing, and decoupled fitness. The decisive measure is a slope, not one episode. Over
+a long stream of tasks, does the colony's cost per verified solve fall faster than its best
+member's, alone with its own memory, on the same budget? The human edge over the Neanderthals
+showed over generations, never in any one hunt.
 
 **The medium:** an append-only, content-addressed log of marks (task, claim, attempt, result,
 verdict), replicated to every member over the pool's links and merged by union; no server holds
