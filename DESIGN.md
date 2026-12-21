@@ -1127,7 +1127,9 @@ join, each carrying the model it can hold, not the same model everywhere. Its ra
 sum of their compute; what counts is the colony's intelligence, Ψ: whether the many gain over one
 agent working serially. And it must be a TRUE swarm. The word is misused for an orchestrator
 handing work to role-named sub-agents, which is a hierarchy. The team above has a router and a
-lead; the colony replaces both.
+lead; the colony replaces both. compusophy, 2026-12-21: a swarm is something you release. Once
+let go it runs by its local rules, members come and go, and it keeps going without its maker;
+parallel workflows and fan-outs of sub-agents are not swarms, however many run at once.
 
 **What makes it a swarm** (each one checkable):
 1. No member assigns work to another and none holds the whole state. Coordination happens only
@@ -1136,7 +1138,10 @@ lead; the colony replaces both.
    the task's stimulus, grows while it waits and with each failed attempt; θ, the member's own
    threshold for that kind of task, falls when it succeeds and rises when it fails (the
    response-threshold model of social insects). Small models settle on quick tasks and repairs,
-   large ones are drawn only to what resisted. No router decides.
+   large ones are drawn only to what resisted. No router decides. θ moves only on a checker's
+   verdict, never on a member's own confidence; a floor keeps every member probing, and a crowded
+   task raises it. Robots used the same rule by success and failure (Labella, Dorigo and
+   Deneubourg, 2006; the very formula, Dai, 2009); LLMs, never: it is tested against a market.
 3. Only verified work counts. The task's checker (applang's verifier, `iq`'s checkers as data)
    runs where a result lands, and anyone may rerun it, as the pool's replay checks already do.
 4. Partial work is public. A failed draft with its coded fault is itself a task another member
@@ -1145,6 +1150,25 @@ lead; the colony replaces both.
 6. No member is special. Remove any device mid-run and the rest finish; add one and it starts at
    default thresholds. Claude is one member, the costliest, and compusophy's interface: it puts
    goals in the medium and reads Ψ; it dispatches nothing.
+7. It is released. The maker holds no write path: the rules are frozen and content-addressed,
+   every member replicates the log, and a mark carries its cost, its author, its parent and a
+   verdict with evidence, never an opinion. A member attempts a task once on its own before it
+   reads others' marks. The proof is a run its maker walks away from: how long verified solves
+   keep landing.
+
+**What the research says** (2026-12-21, `docs/swarm-research.md`, every claim sourced and checked):
+- No group of LLMs has been shown to beat its best member at matched cost once that member may
+  sample again and restart its context; where that baseline was run, it beat every team.
+- No LLM system passes the release test. The one released population studied (MoltBook, about
+  90,700 agents) formed no division of labor; Hyperspace's gossiping research network drained by
+  99.9% in six months, its maker holding the write path.
+- The matched wins are narrow: cheap attempts gated by a checker, a cheap model settling the easy
+  items before escalating, facts split across members, wall clock. Weak members pay as checkers
+  and repairers, not as drafters beside the strong one.
+- Released systems outside LLMs that lasted (Bitcoin, BitTorrent, ant colonies) paid only for
+  work anyone could check cheaply; those that paid for attention, agreement or stake decayed.
+- What the colony could be first to show: a released LLM colony that keeps solving, an honest Ψ,
+  response thresholds on LLMs, and a dollar Ψ that charges the local hardware's power.
 
 **The medium:** an append-only, content-addressed log of marks (task, claim, attempt, result,
 verdict), replicated to every member over the pool's links and merged by union; no server holds
@@ -1172,12 +1196,19 @@ its best member working alone and serially on the same budget (wall clock and do
 `iq`'s held-out tasks (everyday apps and ambitious games apart). Ψ > 1 is emergence; Ψ < 1 means
 coordination costs more than it brings. It is gated by the family sign-flip test, so noise never
 reads as emergence, and reported as a curve: Ψ with 1, 2, 3 ... members (a real gain grows
-faster than the members do), and Ψ after a member is removed mid-run. tempo-x402's Ψ (the
+faster than the members do), and Ψ after a member is removed mid-run. The baseline is the
+member chosen best in advance, given the colony's whole budget, free to sample, restart with a
+fresh context and use the same checker; wall clock and dollars stay two axes, local dollars from
+metered wall power, every read, write and check charged; solves compared item by item. Controls:
+the best member alone on the medium, the colony with the medium off. Expected: Ψ < 1 on tokens;
+Ψ > 1 plausible on wall clock and on dollars, where idle owned hardware does the checks, and on
+tasks the best member solves under about half the time. tempo-x402's Ψ (the
 geometric mean of intelligence, sync, diversity and learning velocity, as the colony reports
 them) stays a diagnostic; the headline is the external number.
 
-**Order:** 1. the models on the devices, served; 2. the serial baselines (each member alone on
-the held-out tasks); 3. the medium and the rules as one program in every tab (`/bin/colony`, on
+**Order:** 1. the models on the devices, served; 2. the best member's serial baseline (Qwen4
+alone on the 347 held-out tasks, about 1.5 hours on the 3090; the laptop's members alone in the
+background, holding nothing up); 3. the medium and the rules as one program in every tab (`/bin/colony`, on
 the pool), so a device joins by opening the page; 4. Ψ with two members, then three; 5. the
 crowd.
 

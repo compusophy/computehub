@@ -12,7 +12,8 @@ only server code is `api/`. Its heart is the colony (DESIGN.md "The
 colony"): one decentralized supercomputer of whatever devices join, each
 with the model it can hold, as a TRUE swarm: no coordinator, no one assigns
 work, only a shared medium and local rules; the division of labor emerges
-(never call an orchestrator a swarm). Two models hand in hand is the base
+(never call an orchestrator a swarm). A swarm is released: it runs by its rules
+without its maker; parallel workflows are not swarms. Two models hand in hand is the base
 case (a local fine-tune supporting the cloud model: repair, checks,
 selection); next, N models across desktop, laptop, phone and a public pool
 anyone joins, whose crowd compute also trains models. Score Ψ: the colony's
