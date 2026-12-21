@@ -1154,8 +1154,13 @@ it. A claim is a mark, not a lock: two members may race, and the first result th
 - This PC (RTX 3090, 128 GB): Qwen4-35B-A3B (2026-12-03, Apache 2.0; 35B parameters, 3B active
   per token), the strongest open model it runs. Served on demand, never on the night's port or
   while compusophy games.
-- The laptop co (4-core Haswell, AVX2, 16 GB, its GPU failing): Qwen4's smallest file is 21 GB,
-  so a small model: Qwen3.5 4B or 9B, whichever solves more per hour.
+- The laptop co (4-core Haswell, AVX2, 16 GB): Qwen4's smallest file is 21 GB, so a small model:
+  Qwen3.5 4B or 9B, whichever solves more per hour. Two members there, not one: its CPU, and since
+  2026-12-20 its Radeon HD 8970M. One memory channel's data line 14 is dead, so a patched amdgpu
+  keeps the GPU out of its own VRAM and raises the core to 500 MHz through the VBIOS's tables; it
+  loads at boot. With qwen2.5-3b on both at once, prompt reading nearly doubles (28 + 29 t/s
+  against the CPU's 31 alone) and generation gains 12% (5.1 + 2.5 against 6.8), the two sharing
+  one memory bus: the GPU suits read-heavy work (checks, selection), the CPU writing.
 - The cloud: GLM through `/api/ai` (its daily budget) and Claude through Claude Code.
 - Any tab: wasm compute for checks and replays.
 
