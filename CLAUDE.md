@@ -18,8 +18,11 @@ case (a local fine-tune supporting the cloud model: repair, checks,
 selection); next, N models across desktop, laptop, phone and a public pool
 anyone joins, whose crowd compute also trains models. Score Ψ: the colony's
 success per unit of cost over its best member's working alone, serially
-(Ψ > 1 is emergence). Bar: far more useful than today's agents; real users, then paying
-ones. One rule, the fractal: everything composes at any scale, never in
+(Ψ > 1 is emergence). Thesis: any device, however weak, adds to the strongest
+alone; a nonprofit cooperative where you call its models in proportion to the verified
+problems your compute solved. Experiments run on the weak devices (the laptop, old
+machines); compusophy's PC only verifies, briefly, never the whole card, never overnight.
+Bar: far more useful than today's agents; real users, then paying ones. One rule, the fractal: everything composes at any scale, never in
 an iframe. An app hosts apps unmodified (each believes its rect is the
 screen, as localharness's cartridges do), and the OS itself embeds as the
 computer inside other worlds (secretspace's desk sim) and inside itself.
