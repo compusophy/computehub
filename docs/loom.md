@@ -124,6 +124,16 @@ one: the four quarters are the same kind of text. And they
 talk too much: 169 MB of cards crossed in 100 ticks, each child told at once. A node should
 tell what has lasted, not every step of a line.
 
+**Four nodes on the same text** leave each about where it would be alone: node 0 ends at 1.432
+against 1.435 alone, the others between 1.447 and 1.455 on other seeds. Cards cross and some
+are kept (a sixth of node 0's saved bits are another's), but four learners of one text know
+much the same. It is the pair's answer again, with strong nodes.
+
+**The first node leaves halfway** (the one a maker would run). The other three go on as if
+nothing had happened: 1.472, 1.486 and 1.466 at tick 70, and 1.440, 1.454 and 1.445 at tick
+100, no worse than the same three in the run where nobody left (1.447, 1.455, 1.449), two of
+them still holding a card the first one made.
+
 ## In the OS
 
 The loom is the colony's second problem, beside Circles (`programs/pool/src/loom.rs`, the `loom`
