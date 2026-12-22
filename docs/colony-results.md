@@ -338,7 +338,8 @@ four minutes a start on one of its eight threads.
 (The same packing: the sums agree to about 3 in the twelfth decimal, the last one printed.)
 
 **200 circles: the radii add up to 7.495444208212,** where the best known, Packomania's (page of
-17 November 2026), is 7.494814206340. `docs/packings/csqv200.pck` holds it to 36 digits.
+17 November 2026), is 7.494814206340. `docs/packings/csqv200.pck` holds it to 36 digits, in Packomania's
+own form: the largest radius, the author, then x, y and radius a line, the square centered on 0.
 
 - **Checked three ways.** In whole numbers of 2^-48 of the side, nothing rounded, by two programs that
   share no code: every circle in the square, no two overlapping. Then solved to 45 digits from its
@@ -349,8 +350,9 @@ four minutes a start on one of its eight threads.
   each. Five of them ended on this same packing (turned or mirrored; every circle within 10^-12) and
   none on a better one.
 - **What it is not.** Proven: we know of no proof for any size this large. The score to beat is what
-  one public table lists; a better one may lie unpublished. And it is one laptop with a good method,
-  not a colony: eight threads that told each other nothing.
+  one public table lists; a better one may lie unpublished. Packomania's own queue holds a batch from
+  1 December, 5,029 candidates between 111 and 10,002 circles, that may well include 200. And it is
+  one laptop with a good method, not a colony: eight threads that told each other nothing.
 
 ## Next (proposed, not decided)
 
