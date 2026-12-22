@@ -61,12 +61,20 @@ behind can come back):
 A card far worse alone (2.836) takes 20% off the best one's bits, because they are wrong in
 different places. Plain Bayes only finds the best card; the gain needs weight that moves.
 
-**A card a phone can make improves a real LLM.** Qwen3.5-9B on the laptop's CPU, shown two
-training programs, reads the first 8 held-out programs (12,513 bytes) at 0.372 nats a byte:
-2.3 times better than the counts (0.860 there). Mixed with them, at the places where both
-tokenizers end a token: 0.315, 15% under the strongest alone (13% to 16% at every share tried,
-0.01 to 0.2). Adding tiny as a third card gives nothing more (0.319). A small sample; the
-direction is not in doubt.
+**A card a phone can make improves a real LLM.** Qwen3.5-9B on the laptop's CPU, each time
+mixed with counts at the places where both end a token (weight handed round as above):
+
+| held-out text | Qwen alone | counts alone | mixed | bits saved |
+|---|---|---|---|---|
+| 12 applang programs, 23,633 bytes; Qwen is shown two training programs | 0.369 | 0.875 | 0.316 | 14% |
+| the first 2,000 bytes of 12 Rust files of this repo; Qwen sees only the file so far | 0.707 | 1.403 | 0.624 | 12% |
+
+Nats a byte. The applang counts are of 6 tokens over the training programs; the Rust counts
+are of 8 bytes over the repo's other 247 Rust files (3.5 MB), made in 58 seconds on one thread
+of the laptop. In both the LLM is about twice as good as the counts alone, and the counts still
+take an eighth off its bits, at every share tried (12% to 15% and 10% to 13%, for 0.01 to 0.2):
+they know this text's own names and habits, which no general model was trained on. Adding tiny
+to Qwen and the counts gives nothing more (0.320).
 
 **Pooling weights fails.** One model on two devices, the weak a quarter of the strong's speed:
 

@@ -1305,7 +1305,8 @@ holds the idea, every measurement and what failed. In short:
   one job covers everything: predict the next byte, scored in bits.
 - **Predictions are shared, never weights.** Pooling two devices' weights left the stronger one
   worse than alone, by two rules. Mixing predictions took 20% off the best card's bits with a
-  card far worse alone, and 15% off a 9B LLM's with a count a phone can make.
+  card far worse alone, and 12% to 14% off a 9B LLM's with a count a phone can make, on applang
+  and on this repo's Rust.
 - **A weak device adds by what only it knows.** A small copy of what the strong device already
   has is refused and costs nothing; other text, or another kind of card, is kept. A mix never
   spends more than log2 N bits over its best member, so nothing a member brings can hurt.
