@@ -1276,6 +1276,20 @@ public (Packomania), so there is something outside the colony to measure it by.
 - **Its limits.** Each device keeps its own count, from what it has heard since it joined, and a
   linked device could sign a find with another's name. A finder's name goes wherever its find
   does. Signed finds and a ledger that devices agree on come with the cooperative.
+- **What it showed** (`docs/colony-results.md`). A packing has to ripen before it can reach the best
+  known, and each member pays for that itself. So a device adds, however weak, if the job lasts:
+  beside one strong core, on a job of one second, the laptop counted for about half its speed, as
+  much as a second strong core; beside eight that are done in 0.2 s, for a tenth. With every size
+  open the weak helped most, each on one nobody else was on. On the same total work one fast
+  member still beats eight that share (Ψ < 1): it adds up, and is not emergence yet.
+- **Work with nothing to ripen suits the weakest.** Scoring a way to search, checking, making
+  examples to train on: each piece is short, and counts whoever does it.
+- **No model in it yet.** Asked for better ways to search from a menu of moves, the laptop's 4B did
+  no better than chance, and its 9B worse than dice that deal out the moves of the best ways again.
+- **The weakest device's best gift is a method.** Half an hour of mixing, blind change and scoring
+  on the laptop found a way to search that leaves a fifth to three fifths of the gap ours does, at
+  six sizes, four of which it was never bred on. That speeds up every device. So the next thing a
+  colony should find is its own method, written as a program: there the models get their chance.
 
 ## Evolution: prediction, lineage, selection
 

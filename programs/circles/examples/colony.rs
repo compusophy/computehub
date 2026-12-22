@@ -8,8 +8,9 @@
 //! each other). Arms share seeds, so member `i` of one run draws the same chances in each. Runs
 //! end once every rung is as good as the best known. For each arm: the runs that got there, the
 //! clocks spent for one that did, how much sooner that is than the first arm (its 95% interval,
-//! by resampling the seeds), and the mean gap to the best known (%) at a twelfth, a quarter, half
-//! and all of the clock. With `RAW` set, each run's time too.
+//! by resampling the seeds), the mean gap to the best known (%) at a twelfth, a quarter, half and
+//! all of the clock, and how much smaller the last is than the first arm's (its interval too).
+//! With `RAW` set, each run's time as well.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -95,6 +96,11 @@ fn cost(runs: &[Run], pick: &[usize]) -> f64 {
     spent / pick.iter().filter(|&&i| runs[i].done <= 1.0).count().max(1) as f64
 }
 
+/// The gaps the runs ended with, added up.
+fn left(runs: &[Run], pick: &[usize]) -> f64 {
+    pick.iter().map(|&i| runs[i].gaps[TICKS - 1]).sum()
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let num = |i: usize| a.get(i).and_then(|s| s.parse::<usize>().ok()).expect("a number");
@@ -130,24 +136,33 @@ fn main() {
     let every: Vec<usize> = (0..seeds).collect();
     for (arm, runs) in arms.iter().zip(&by) {
         let mut rng = Rng(7);
-        let mut ratios: Vec<f64> = (0..2000)
-            .map(|_| {
-                let pick: Vec<usize> = every.iter().map(|_| rng.below(seeds)).collect();
-                cost(&by[0], &pick) / cost(runs, &pick)
-            })
-            .collect();
+        let sooner = |pick: &[usize]| cost(&by[0], pick) / cost(runs, pick);
+        let closer = |pick: &[usize]| {
+            let first = left(&by[0], pick);
+            100.0 * (first - left(runs, pick)) / first.max(1e-9)
+        };
+        let (mut ratios, mut shares) = (Vec::new(), Vec::new());
+        for _ in 0..2000 {
+            let pick: Vec<usize> = every.iter().map(|_| rng.below(seeds)).collect();
+            ratios.push(sooner(&pick));
+            shares.push(closer(&pick));
+        }
         ratios.sort_by(f64::total_cmp);
+        shares.sort_by(f64::total_cmp);
         let gap = |t: usize| runs.iter().map(|r| r.gaps[t]).sum::<f64>() / seeds as f64;
         println!(
-            "{:12} speed {:5.2}: {:4} there, {:.4} clocks each, x{:.3} ({:.3} to {:.3}) sooner; gap {}",
+            "{:12} speed {:5.2}: {:4} there, {:.4} clocks each, x{:.3} ({:.3} to {:.3}) sooner; gap {}, {:.1}% ({:.1} to {:.1}) smaller",
             arm.name,
             arm.speeds.iter().sum::<f64>(),
             runs.iter().filter(|r| r.done <= 1.0).count(),
             cost(runs, &every),
-            cost(&by[0], &every) / cost(runs, &every),
+            sooner(&every),
             ratios[50],
             ratios[1949],
             [1, 5, 11, 23].map(|t| format!("{:.3}", gap(t))).join(" "),
+            closer(&every),
+            shares[50],
+            shares[1949],
         );
         if std::env::var_os("RAW").is_some() {
             let times: Vec<String> = runs.iter().map(|r| format!("{:.4}", r.done)).collect();
