@@ -1288,8 +1288,10 @@ public (Packomania), so there is something outside the colony to measure it by.
   no better than chance, and its 9B worse than dice that deal out the moves of the best ways again.
 - **The weakest device's best gift is a method.** Half an hour of mixing, blind change and scoring
   on the laptop found a way to search that leaves a fifth to three fifths of the gap ours does, at
-  six sizes, four of which it was never bred on. That speeds up every device. So the next thing a
-  colony should find is its own method, written as a program: there the models get their chance.
+  six sizes, four of which it was never bred on. That speeds up every device. With it the laptop,
+  alone, found a better packing of 200 circles than the best known (`docs/packings/csqv200.pck`).
+  So the next thing a colony should find is its own method, written as a program: there the models
+  get their chance.
 
 ## Evolution: prediction, lineage, selection
 

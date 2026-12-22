@@ -212,6 +212,7 @@ What it says:
 
 **The records.** The laptop reached the best known for 26 circles (2.635983084918) and for 32
 (2.939572771206), the two cases Google's AlphaEvolve worked on: matched to 12 digits, not beaten.
+With a better way to search it later matched five more and passed one (below).
 In the browser, four of the PC's cores reach the best known for 10, 20, 26, 32 and 40 circles within
 20 seconds of the window opening.
 
@@ -306,6 +307,11 @@ starts.
   | 200, 1,000 M | 8 | 0.496% | 0.305% | **0.61** (0.45 to 0.83) | 0, 0 |
 
   (At the best known: within 0.001% of it. As the best of five it is flattered a little.)
+- **Bred longer, it got simpler.** Twelve more rounds, each way scored on longer runs (150 M steps at 60
+  circles, 300 M at 100; 307 ways, 43 minutes), ended on two moves: shake a small patch around a large
+  circle, and half as often put a small circle into the roomiest of 40 places. On the same fresh starts
+  as above it ties with the three moves (0.35 of our gap over the six sizes, against 0.34). So the menu
+  has nothing more to give, and the simpler one is the one for the program.
 - **So the old laptop's best gift was a method, not its speed.** The member that ships gets to the best
   known at 32 circles within 40 M steps 21% of the time, the found way 57%: by the arithmetic above
   about three times as fast, and about five times at 40 circles. Half an hour of dice there is
@@ -313,6 +319,38 @@ starts.
   test bench; the real member comes next.
 - **No model is wired in.** A suggestion takes the laptop's 9B 29 s of its whole processor and a
   blind change nothing, while scoring either takes 3 s.
+
+## A better packing of 200 circles than the best known (2026-12-21)
+
+The laptop, alone, with the way its own dice found: sixteen starts a size, 10,000 M steps each, under
+four minutes a start on one of its eight threads.
+
+| circles | starts at the best known | the nearest | the middle start | the mean |
+|---|---|---|---|---|
+| 50 | 15 of 16 | the same packing | 0.000% under | 0.002% |
+| 60 | 13 | the same packing | 0.000% | 0.008% |
+| 75 | 4 | the same packing | 0.041% | 0.041% |
+| 100 | 0 | 0.002% under | 0.014% | 0.033% |
+| 120 | 1 | the same packing | 0.028% | 0.033% |
+| 150 | 1 | the same packing | 0.030% | 0.049% |
+| 200 | **2 past it** | **0.008% over** | 0.059% | 0.073% |
+
+(The same packing: the sums agree to about 3 in the twelfth decimal, the last one printed.)
+
+**200 circles: the radii add up to 7.495444208212,** where the best known, Packomania's (page of
+17 November 2026), is 7.494814206340. `docs/packings/csqv200.pck` holds it to 36 digits.
+
+- **Checked three ways.** In whole numbers of 2^-48 of the side, nothing rounded, by two programs that
+  share no code: every circle in the square, no two overlapping. Then solved to 45 digits from its
+  contacts, and checked again from the written file.
+- **It is a true local best.** 600 contacts, three a circle, so they fix every number; each contact's
+  force pushes. No small move makes it better.
+- **It may be the best there is.** The eight nearest starts went on ten times longer, half an hour
+  each. Five of them ended on this same packing (turned or mirrored; every circle within 10^-12) and
+  none on a better one.
+- **What it is not.** Proven: we know of no proof for any size this large. The score to beat is what
+  one public table lists; a better one may lie unpublished. And it is one laptop with a good method,
+  not a colony: eight threads that told each other nothing.
 
 ## Next (proposed, not decided)
 
@@ -323,9 +361,10 @@ starts.
    three to five times. Dice, a person and a model all join alike: they put a program in, and the
    scores decide. A menu gave the models nothing to say that dice did not; a program might, and
    applang is what our own model writes. Always beside blind mixing and change, as many of each.
-2. **Leave the colony running on the laptop for some days,** at 50 to 200 circles, and see whether it
-   reaches or beats a record. Some have been soft: a plain solver on a home PC beat ten at 101 to
-   114 circles by 2.4 to 5.4% this year (arXiv 2609.05093).
+2. **Open the ladder to every size, not twelve.** With many sizes at once the weak counted most, each
+   on one nobody else was on; every size has a public score to pass, and a record is a record
+   whoever's device finds it. Some have been soft: a plain solver on a home PC beat ten at 101 to 114
+   circles by 2.4 to 5.4% this year (arXiv 2609.05093).
 3. **Have each device take work that lasts long enough for its speed.** It can tell by itself: if its
    lines never get as far as what it hears, the job is too short for it.
 
