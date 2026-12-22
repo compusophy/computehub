@@ -41,6 +41,7 @@ members = [
     "programs/pool",
     "programs/fractal",
     "programs/circles",
+    "programs/loom",
     "programs/clock",
     "programs/sha",
     "programs/team",
@@ -114,6 +115,7 @@ compusophy-activity = { path = "programs/activity", version = "0.1.0" }
 compusophy-pool = { path = "programs/pool", version = "0.1.0" }
 compusophy-fractal = { path = "programs/fractal", version = "0.1.0" }
 compusophy-circles = { path = "programs/circles", version = "0.1.0" }
+compusophy-loom = { path = "programs/loom", version = "0.1.0" }
 compusophy-clock = { path = "programs/clock", version = "0.1.0" }
 compusophy-sha = { path = "programs/sha", version = "0.1.0" }
 compusophy-team = { path = "programs/team", version = "0.1.0" }

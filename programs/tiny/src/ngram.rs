@@ -33,10 +33,22 @@ impl Ngram {
     /// Counts `stream` (one sequence: its contexts run across the end tokens in it, as the
     /// transformer's windows do) for order `n` over `vocab` tokens.
     pub fn train(stream: &[u32], n: usize, vocab: usize) -> Ngram {
+        let mut g = Ngram::new(n, vocab);
+        g.count(stream);
+        g
+    }
+
+    /// No counts yet, for order `n` over `vocab` tokens.
+    pub fn new(n: usize, vocab: usize) -> Ngram {
         let n = n.max(1);
-        let mut counts = vec![BTreeMap::new(); n];
+        Ngram { n, vocab, counts: vec![BTreeMap::new(); n] }
+    }
+
+    /// Counts `stream` too, a sequence of its own: no context runs into it from what was counted
+    /// before. Counts add: streams counted in any order, on any devices, make the same counts.
+    pub fn count(&mut self, stream: &[u32]) {
         for i in 0..stream.len() {
-            for (k, map) in counts.iter_mut().enumerate().take(i + 1) {
+            for (k, map) in self.counts.iter_mut().enumerate().take(i + 1) {
                 let next: &mut Next = map.entry(key(&stream[i - k..i])).or_default();
                 next.total += 1;
                 match next.by.binary_search_by_key(&stream[i], |b| b.0) {
@@ -45,7 +57,13 @@ impl Ngram {
                 }
             }
         }
-        Ngram { n, vocab, counts }
+    }
+
+    /// The same counts read as order `n`, at most the order trained. A context's counts do not
+    /// depend on the longest order counted, so one model of the longest order holds every
+    /// lower order: counting each order apart takes their sum, past a small machine's memory.
+    pub fn at_order(&mut self, n: usize) {
+        self.n = n.clamp(1, self.counts.len());
     }
 
     /// The chance of `w` after `ctx` (its last n - 1 tokens): the uniform, then each longer

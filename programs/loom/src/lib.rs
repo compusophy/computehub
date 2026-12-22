@@ -1,0 +1,36 @@
+//! The loom: a model no one owns, made by whatever devices join.
+//!
+//! Knowledge is kept apart from any one machine. A [`card::Card`] is a small network that gives
+//! each next byte a chance; it names the card it grew from, so cards form a tree anyone can
+//! inherit from. A device also counts the text it holds ([`node::Node`]'s own counts), which
+//! costs it almost nothing. A node's [`mix`] weighs every card it holds by what that card has
+//! predicted so far: cards of any size, shape and maker mix, because only their chances meet,
+//! never their weights (pooling weights made the stronger device worse, twice: see
+//! `docs/loom.md`).
+//!
+//! Nobody is in charge and nothing is agreed on. Each node judges for itself, on text no honest
+//! card was trained on ([`tape`]): it keeps a card only if its own mix then reads that text in
+//! fewer bits, credits the card's maker with the bits saved, and tells its neighbors what it
+//! kept. A node works by training a card further and offering the child to itself by that same
+//! rule. So a card that knows what the others do not is kept and spreads, one that repeats them
+//! is not, and what each node holds only gets better: the one rule, between a node and its own
+//! work as between nodes. It goes on when the device that began it leaves.
+//!
+//! All of it is plain Rust that asks nothing of an operating system: no clock, no file, no
+//! chance but a seed.
+
+#![forbid(unsafe_code)]
+
+pub mod card;
+pub mod mix;
+pub mod node;
+pub mod tape;
+#[cfg(test)]
+mod tests;
+
+pub use card::Card;
+pub use node::{Limits, Node};
+pub use tape::Tape;
+
+/// The tokens a card reads: the 256 bytes and the end of a text.
+pub const VOCAB: usize = 257;

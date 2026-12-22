@@ -24,7 +24,7 @@ const AUTHOR: &str = "Made by compusophy. Apache-2.0.";
 const SOURCE: &str = "github.com/compusophy/computehub";
 /// Every crate and its role.
 #[rustfmt::skip]
-pub(crate) const STACK: [(&str, &str); 54] = [
+pub(crate) const STACK: [(&str, &str); 55] = [
     ("os", "The wasm entry: fonts, files, program windows"),
     ("report", "Telemetry: notes, reports and their outbox"),
     ("platform", "The browser boundary: canvas, WebGL2, input"),
@@ -39,6 +39,7 @@ pub(crate) const STACK: [(&str, &str); 54] = [
     ("pool", "The mesh: one job on every core of linked tabs"),
     ("fractal", "The mesh's demo: tiles rendered across devices"),
     ("circles", "The colony's first problem: circles in a square"),
+    ("loom", "A model no one owns: cards, mixed by what they predict"),
     ("clock", "The fractal shown: clocks that hold clocks"),
     ("sha", "SHA-256 for programs' answers"),
     ("team", "Models as one: a helper repairs the lead's draft"),

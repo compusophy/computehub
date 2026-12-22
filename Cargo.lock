@@ -246,6 +246,7 @@ dependencies = [
  "compusophy-applang",
  "compusophy-applang-syntax",
  "compusophy-coder",
+ "compusophy-loom",
  "compusophy-tiny",
 ]
 
@@ -262,6 +263,14 @@ dependencies = [
  "compusophy-host",
  "compusophy-profiles",
  "compusophy-ui",
+]
+
+[[package]]
+name = "compusophy-loom"
+version = "0.1.0"
+dependencies = [
+ "compusophy-sha",
+ "compusophy-tiny",
 ]
 
 [[package]]

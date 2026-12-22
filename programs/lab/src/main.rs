@@ -383,21 +383,23 @@ fn measure(o: &Opts) -> i32 {
     }
     // The baselines: every order's held-out loss; samples from the order with the lowest, and
     // from the highest, which copies most.
-    let grams: Vec<(Ngram, f64)> = (2..=8)
+    // One count of the longest order holds every lower order (`Ngram::at_order`).
+    let mut g = Ngram::train(&stream, 8, tok.vocab());
+    let grams: Vec<(usize, f64)> = (2..=8)
         .map(|n| {
-            let g = Ngram::train(&stream, n, tok.vocab());
-            let l = g.loss(&held);
-            (g, l)
+            g.at_order(n);
+            (n, g.loss(&held))
         })
         .collect();
     let low = grams.iter().enumerate().min_by(|a, b| a.1.1.total_cmp(&b.1.1)).map_or(0, |g| g.0);
     for (i, why) in [(low, "the lowest held-out loss"), (grams.len() - 1, "the longest context")] {
-        let (g, loss) = &grams[i];
-        if writers.iter().any(|w| w.name.starts_with(&format!("{}-gram", g.n))) {
+        let (n, loss) = &grams[i];
+        if writers.iter().any(|w| w.name.starts_with(&format!("{n}-gram"))) {
             continue;
         }
+        g.at_order(*n);
         for rule in Rule::ALL {
-            let samples = measure::from_ngram(g, &tok, &known, (seed, rule), threads);
+            let samples = measure::from_ngram(&g, &tok, &known, (seed, rule), threads);
             let made = format!(
                 "counts of the training tokens, sampled from the longest context seen ({why})"
             );
@@ -436,7 +438,7 @@ type Compiled<'a> = BTreeMap<String, (Vec<(&'a String, usize)>, &'a Sample)>;
 fn results(
     c: &Corpus,
     (cfg, windows): (&Config, &[Vec<u32>]),
-    grams: &[(Ngram, f64)],
+    grams: &[(usize, f64)],
     writers: &[Writer],
 ) -> String {
     let found = c.programs.iter().filter(|p| p.of.is_none()).count();
@@ -509,8 +511,8 @@ fn results(
     for w in free {
         out += &format!("| {} | {:.3} | {:.3} |\n", w.name, w.loss, per_byte(w.loss));
     }
-    for (g, l) in grams {
-        out += &format!("| {}-gram, Witten-Bell | {l:.3} | {:.3} |\n", g.n, per_byte(*l));
+    for (n, l) in grams {
+        out += &format!("| {n}-gram, Witten-Bell | {l:.3} | {:.3} |\n", per_byte(*l));
     }
     let uniform = (cfg.vocab as f64).ln();
     out += &format!("| uniform | {uniform:.3} | {:.3} |\n\n", per_byte(uniform));

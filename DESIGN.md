@@ -1293,6 +1293,35 @@ public (Packomania), so there is something outside the colony to measure it by.
   So the next thing a colony should find is its own method, written as a program: there the models
   get their chance.
 
+## The loom: a model no one owns
+
+compusophy, 2026-12-22: the packing is done and was never the goal; the goal is a model, and a
+universal one, as the loom's punched cards made one machine weave any pattern. `docs/loom.md`
+holds the idea, every measurement and what failed. In short:
+
+- **Knowledge apart from the machine.** A card is anything that gives each next byte a chance:
+  a count of what follows each run of bytes, a small network, a large open model. The loom
+  mixes cards' chances, weighing each by what it has predicted so far. Bytes are everything, so
+  one job covers everything: predict the next byte, scored in bits.
+- **Predictions are shared, never weights.** Pooling two devices' weights left the stronger one
+  worse than alone, by two rules. Mixing predictions took 20% off the best card's bits with a
+  card far worse alone, and 15% off a 9B LLM's with a count a phone can make.
+- **A weak device adds by what only it knows.** A small copy of what the strong device already
+  has is refused and costs nothing; other text, or another kind of card, is kept. A mix never
+  spends more than log2 N bits over its best member, so nothing a member brings can hurt.
+- **The rules** (`programs/loom`), each node's own: keep a card only if your mix then reads
+  held-out text in fewer bits, and credit its maker with them; tell what you kept; work by
+  training a card further and offering the child to yourself by the same rule. Cards name the
+  card they grew from: a tree anyone inherits from. Nothing is agreed on, no one assigns work,
+  and it goes on when the device that began it leaves.
+- **The cooperative's unit is the bit.** Each node keeps, by its own measurement, the bits each
+  maker's cards saved it: what a member is owed needs no ledger everyone agrees on.
+
+Next: the loom as the colony's second problem, cards carried on the links between tabs, a
+window that shows a node's mix, its cards and whom they came from, and lets it write; then
+cards of other kinds (a card as a program any device can run and check), and any text a member
+brings.
+
 ## Evolution: prediction, lineage, selection
 
 Designed 2026-10-06 and checked against the code the same day; none of it is built beyond the

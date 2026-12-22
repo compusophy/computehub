@@ -20,7 +20,12 @@ anyone joins, whose crowd compute also trains models. Score Ψ: the colony's
 success per unit of cost over its best member's working alone, serially
 (Ψ > 1 is emergence). Thesis: any device, however weak, adds to the strongest
 alone; a nonprofit cooperative where you call its models in proportion to the verified
-problems your compute solved. Experiments run on the weak devices (the laptop, old
+problems your compute solved. Its model is the loom (`docs/loom.md`): cards (anything
+that gives the next byte a chance: counts, small networks, an open LLM) mixed by what
+they have predicted; devices share predictions, never weights; a node keeps a card only
+if its own mix then reads held-out text in fewer bits; a weak device adds by what only
+it knows. Circle packing is done and was never the goal: the goal is the model.
+Experiments run on the weak devices (the laptop, old
 machines); compusophy's PC only verifies, briefly, never the whole card, never overnight.
 Later it boots by itself on x86: an extremely minimal OS that makes old
 machines a cluster (DESIGN.md "What is next"), so what a node runs asks
@@ -113,6 +118,7 @@ programs/    wasm32-wasip1 programs (dist/bin/), app language, dev crates
   activity/  resource monitor; pool/ fractal/ sha/: the mesh and its colony,
              demo, hash
   circles/   the colony's first problem: search, exact check, its window
+  loom/      the colony's model: cards, the mix, a node's rules
   clock/     the fractal shown: a face, a grandfather clock holding one, a shop
   terminal/  the Terminal; vt/ term/: its parser, screen model
   sh/ agent/ shell: editor, commands, jobs; AI coder

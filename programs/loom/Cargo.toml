@@ -1,0 +1,16 @@
+[package]
+name = "compusophy-loom"
+description = "compusophyOS's loom, a model no one owns: cards (small networks any device can train, each naming the card it grew from) and every device's own counts give each next byte a chance, and a node's mix weighs them by what they have predicted. A node keeps a card only if its own mix reads the judged text in fewer bits with it, and tells what it kept; nobody is in charge. Plain Rust that asks nothing of an operating system."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "loom"
+
+[dependencies]
+compusophy-sha.workspace = true
+compusophy-tiny.workspace = true
