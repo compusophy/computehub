@@ -1,28 +1,40 @@
-//! A card: a small network that gives each next byte a chance, who made it, how long it was
-//! trained, and the card it grew from. Its name is the hash of its bytes, so the same card is
+//! A card: something that gives each next byte a chance, who made it, and the card it grew
+//! from. It is a small network ([`Body::Net`], trained, heavy to send, the same on every
+//! device) or a method ([`Body::Method`], a few bytes that say how to look, which each device
+//! fills with what its own text knows). Its name is the hash of its bytes, so the same card is
 //! the same everywhere and a card cannot be passed off as another.
 
 use tiny::{Acts, Model, Tokenizer};
 
 use crate::VOCAB;
+use crate::method::Method;
 
 /// The most bytes of a maker's name.
 pub const NAME: usize = 40;
 const MAGIC: &[u8; 4] = b"LOM1";
+const METHOD: &[u8; 4] = b"MTH1";
+
+/// What a card is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Body {
+    Net(Model),
+    Method(Method),
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Card {
-    /// The name of the card this one was trained from (0: from nothing).
+    /// The name of the card this one grew from (0: from nothing).
     pub parent: u64,
     pub maker: String,
-    /// Training steps since nothing, down the whole line.
+    /// A network's training steps since nothing, down the whole line; a method has none.
     pub steps: u64,
-    pub model: Model,
+    pub body: Body,
 }
 
 impl Card {
     /// The card as it travels: `LOM1`, its parent, its steps, its maker's name after its length,
-    /// then the model as tiny's weights file, which ends in its own hash.
+    /// then a network as tiny's weights file, which ends in its own hash, or `MTH1` and a
+    /// method's text.
     pub fn bytes(&self) -> Vec<u8> {
         let maker: String = self.maker.chars().take(NAME).collect();
         let maker = &maker.as_bytes()[..maker.len().min(255)];
@@ -31,12 +43,21 @@ impl Card {
         out.extend_from_slice(&self.steps.to_le_bytes());
         out.push(maker.len() as u8);
         out.extend_from_slice(maker);
-        out.extend(tiny::save(&self.model, &Tokenizer::bytes(), "").unwrap_or_default());
+        match &self.body {
+            Body::Net(model) => {
+                out.extend(tiny::save(model, &Tokenizer::bytes(), "").unwrap_or_default());
+            }
+            Body::Method(m) => {
+                out.extend_from_slice(METHOD);
+                out.extend_from_slice(m.text().as_bytes());
+            }
+        }
         out
     }
 
-    /// The card `bytes` are, if they are one: whole, a model that reads bytes, of at most `most`
-    /// parameters (read from its header, before anything of that size is made).
+    /// The card `bytes` are, if they are one: whole; a network that reads bytes, of at most
+    /// `most` parameters (read from its header, before anything of that size is made), or a
+    /// method as it writes itself.
     pub fn read(bytes: &[u8], most: usize) -> Option<Card> {
         let rest = bytes.strip_prefix(MAGIC)?;
         let (parent, rest) = rest.split_first_chunk::<8>()?;
@@ -46,6 +67,13 @@ impl Card {
         // A maker's name is shown and kept in lines: no control characters.
         let maker: String =
             std::str::from_utf8(maker).ok()?.chars().filter(|c| !c.is_control()).collect();
+        let (parent, steps) = (u64::from_le_bytes(*parent), u64::from_le_bytes(*steps));
+        if let Some(text) = file.strip_prefix(METHOD) {
+            let m = Method::parse(std::str::from_utf8(text).ok()?)?;
+            // Only as it writes itself: one method, one name.
+            let whole = m.text().as_bytes() == text;
+            return whole.then_some(Card { parent, maker, steps, body: Body::Method(m) });
+        }
         // tiny's file: its magic and version, then vocab, ctx, dim, layers and heads.
         let n = |i: usize| {
             let b = file.get(8 + 4 * i..12 + 4 * i)?;
@@ -57,8 +85,7 @@ impl Card {
             return None;
         }
         let (model, _, _) = tiny::load(file).ok()?;
-        let (parent, steps) = (u64::from_le_bytes(*parent), u64::from_le_bytes(*steps));
-        Some(Card { parent, maker, steps, model })
+        Some(Card { parent, maker, steps, body: Body::Net(model) })
     }
 
     /// The card's name: the first 8 bytes of the SHA-256 of [`Card::bytes`], never 0.
@@ -67,9 +94,28 @@ impl Card {
         u64::from_le_bytes([h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]]).max(1)
     }
 
-    /// The chance the card gives each token of each window after its first, in turn.
-    pub fn chances(&self, windows: &[Vec<u32>]) -> Vec<f32> {
-        chances(&self.model, windows)
+    /// A network's parameters; a method has none.
+    pub fn params(&self) -> usize {
+        match &self.body {
+            Body::Net(model) => model.cfg.params(),
+            Body::Method(_) => 0,
+        }
+    }
+
+    /// The card's method, if it is one.
+    pub fn method(&self) -> Option<&Method> {
+        match &self.body {
+            Body::Method(m) => Some(m),
+            Body::Net(_) => None,
+        }
+    }
+
+    /// The card's network, if it is one.
+    pub fn net(&self) -> Option<&Model> {
+        match &self.body {
+            Body::Net(model) => Some(model),
+            Body::Method(_) => None,
+        }
     }
 }
 

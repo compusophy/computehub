@@ -21,7 +21,8 @@ success per unit of cost over its best member's working alone, serially
 (Ψ > 1 is emergence). Thesis: any device, however weak, adds to the strongest
 alone; a nonprofit cooperative where you call its models in proportion to the verified
 problems your compute solved. Its model is the loom (`docs/loom.md`): cards (anything
-that gives the next byte a chance: counts, small networks, an open LLM) mixed by what
+that gives the next byte a chance: counts, small networks, an open LLM, and methods,
+a few bytes that say how to look, which each device fills from its own text) mixed by what
 they have predicted; devices share predictions, never weights; a node keeps a card only
 if its own mix then reads held-out text in fewer bits; a weak device adds by what only
 it knows. Circle packing is done and was never the goal: the goal is the model.

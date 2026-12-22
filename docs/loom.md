@@ -142,6 +142,51 @@ nothing had happened: 1.472, 1.486 and 1.466 at tick 70, and 1.440, 1.454 and 1.
 100, no worse than the same three in the run where nobody left (1.447, 1.455, 1.449), two of
 them still holding a card the first one made.
 
+## Cards that are programs: methods
+
+compusophy, 2026-12-22: "Start on cards." Every gain above came from a card of another kind,
+so a card need not be a network. A **method** (`programs/loom/src/method.rs`) is a few bytes
+that say what to look at before a byte and where to have seen it: `word@here` (what followed
+this much of a word earlier in this text: the names already written), `first+last2@tape` (the
+line's first word and the two bytes before, anywhere in the text learned from). Its parts: the
+last 1 to 8 bytes, bytes further back, the word being written, the word before, the line's
+first word, the line so far, its indent, the column, how many brackets are open, whether a
+quote is, the last mark. Each device counts what followed that sight in its own text, so the
+way to look travels in about 30 bytes and the knowledge stays where it is. A method only
+sharpens what the device's plain counts say (where it has seen nothing it says what they say),
+and is kept by the rule every card is kept by. A node tries ten methods known to help
+somewhere, then ones it keeps changed a little by chance: dice.
+
+On the laptop, one thread, the same 1.5 MB of programs (bits a byte on 32 KB of whole held-out
+programs; a network line trains 25 steps a tick on 8 threads, a method costs one count of the
+text to try):
+
+| what a node has | bits a byte | took |
+|---|---|---|
+| its counts alone | 1.543 | |
+| methods only, 8 kept, 60 tries | 1.160 | 14 s |
+| methods only, 16 kept, 300 tries | 1.145 | 36 s |
+| methods only, up to 32 kept, 600 tries | 1.124 | 61 s |
+| networks and methods, 8 kept, 100 ticks (2 networks, 6 methods) | 1.151 | 4 min 44 s |
+| four nodes, methods only, 16 kept each, 300 tries each | 1.110 to 1.117 | 3 min 11 s, all four |
+
+Methods take a quarter off the counts' bits in seconds, where ten minutes of network training
+took a tenth; the networks then add about half a percent on top. Dice found ways nobody wrote
+(`last3+line+depth+mark@tape`, `last2+prev+first+line@tape`). And here a crowd on the same
+text does add: four nodes that tell each other what they keep are at 1.150 after 60 tries each,
+where one alone is at 1.189 after 60 and needs about 240 to get there. A search by dice is
+shared by as many as join: it adds up (the same total tries reach the same place), which the
+training of one network on one text never did. With different text on each node the methods
+cross too: after 100 tries seven of the eight methods node 0 keeps were made by the others,
+filled with its own text, and a quarter of its saved bits are theirs (1.394 against 1.402
+alone).
+
+So the weakest device's best gift is a method: seconds to find, bytes to send, checked by
+every device that hears it on its own text. Next: a richer language of sights, a model that
+writes methods (held to dice that deal out the same parts again), applang's own lexer and
+parser as a card (it needs the plain counts' whole spread of chances, and the lexer out of the
+lab), and a mix that weighs a card by where it is sure.
+
 ## In the OS
 
 The loom is the colony's second problem, beside Circles (`programs/pool/src/loom.rs`, the `loom`
@@ -169,5 +214,11 @@ its node and every card: thirty seconds later it read at 2.037, 19.7% under coun
 three cards the other tab had kept, one of them its own from before the reload. What a device
 made comes back to it from its links.
 
-Not built yet: cards four times smaller (8 bits a weight); cards of other kinds (a card as a
-program any device runs and checks); the loom writing; a node's cards kept across a reload.
+A node in a tab tries a method with every slice of training, keeps up to twelve cards, and its
+window shows each method as its own text and what it was changed from. In a browser, thirty
+seconds after the window opened: 1.669 bits a byte against 2.502 for counting alone, a third
+of the bits saved, by eleven methods and one network (networks alone had saved 8% in fifty
+seconds).
+
+Not built yet: cards four times smaller (8 bits a weight); the loom writing; a node's cards
+kept across a reload.

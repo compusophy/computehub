@@ -16,6 +16,10 @@
 //! - `split N`: N strong nodes that each hold a different part of the text to learn from.
 //! - `part N`: one of those nodes alone, the measure `split` is held to.
 //!
+//! An arm's name may end in `+`: every node also tries a method each tick (`loom::method`: a
+//! card that is a way of looking, not a network). Or in `*`: methods only, no network trained.
+//! `KEEP=n` in the environment lets a strong node keep n cards.
+//!
 //! Every tenth of the run it prints each node's bits a byte on text held out for testing (never
 //! used to choose anything), the bytes of cards sent so far, and at the end who saved whom how
 //! many bits.
@@ -28,11 +32,11 @@ use std::path::{Path, PathBuf};
 use loom::tape::Use;
 use loom::{Limits, Node, mix};
 
-const STRONG: Limits = Limits { most: 130_000, keep: 6, judge: loom::node::JUDGE };
-const WEAK: Limits = Limits { most: 30_000, keep: 3, judge: loom::node::JUDGE };
-/// The steps of a slice, the windows a report tests on, the threads.
+const STRONG: Limits = Limits { most: 130_000, keep: 8, judge: loom::node::JUDGE };
+const WEAK: Limits = Limits { most: 30_000, keep: 4, judge: loom::node::JUDGE };
+/// The steps of a slice, the bytes a report tests on, the threads.
 const SLICE: usize = 25;
-const TEST: usize = 256;
+const TEST: usize = 32 << 10;
 const THREADS: usize = 8;
 
 /// A node in the run: every how many ticks it works, when it leaves (0: never).
@@ -45,7 +49,9 @@ struct Member {
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let n = |i: usize| a.get(i).and_then(|x| x.parse::<u64>().ok());
-    let arm = a.get(3).map(String::as_str).unwrap_or("");
+    let named = a.get(3).map(String::as_str).unwrap_or("");
+    let arm = named.trim_end_matches(['+', '*']);
+    let (methods, nets) = (named.ends_with(['+', '*']), !named.ends_with('*'));
     let (count, ticks) = match (arm, a.len()) {
         ("alone", 5) => (Some(1), n(4)),
         ("pair", 5) => (Some(2), n(4)),
@@ -65,7 +71,9 @@ fn main() {
     let mut members: Vec<Member> = (0..count)
         .map(|i| {
             let weak = arm == "pair" && i == 1;
-            let limits = if weak { WEAK } else { STRONG };
+            let keep = std::env::var("KEEP").ok().and_then(|k| k.parse().ok());
+            let strong = Limits { keep: keep.unwrap_or(STRONG.keep), ..STRONG };
+            let limits = if weak { WEAK } else { strong };
             let mut node = Node::new(&format!("n{i}"), limits, 1 + i as u64, THREADS);
             for (k, t) in texts.iter().enumerate() {
                 // Split: text to learn from goes to one node each; text to judge and test by, to all.
@@ -80,27 +88,32 @@ fn main() {
             Member { node, every: if weak { 4 } else { 1 }, leaves }
         })
         .collect();
-    let test = members[0].node.tape.windows(Use::Test, loom::node::CTX, TEST);
+    let test = members[0].node.tape.texts(Use::Test, TEST);
     let tested: usize = test.iter().map(|w| w.len() - 1).sum();
     let counted: Vec<Vec<f32>> = members.iter().map(|m| m.node.counted(&test)).collect();
     let size: usize = texts.iter().map(|t| t.len()).sum();
     println!(
-        "{arm}: {count} nodes, {size} bytes of text, tested on {tested}; bits a byte, lower is better"
+        "{named}: {count} nodes, {size} bytes of text, tested on {tested}; bits a byte, lower is better"
     );
     for (i, c) in counted.iter().enumerate() {
         println!("n{i} counts alone {:.4}", mix::bits(&[c]) / tested as f64);
     }
 
-    // What each node has told each other (how far into its `told`), and each card's chances on
-    // the test text, by its name.
+    // What each node has told each other (how far into its `told`), and each node's cards'
+    // chances on the test text, by their names (a method reads by its node's own text).
     let mut heard = vec![vec![0usize; count]; count];
-    let mut chances: BTreeMap<u64, Vec<f32>> = BTreeMap::new();
+    let mut chances: BTreeMap<(usize, u64), Vec<f32>> = BTreeMap::new();
     let mut sent = 0usize;
     for tick in 1..=ticks {
         let here = |m: &Member| m.leaves == 0 || tick <= m.leaves;
         for m in &mut members {
             if here(m) && tick % m.every == 0 {
-                m.node.work(SLICE);
+                if nets {
+                    m.node.work(SLICE);
+                }
+                if methods {
+                    m.node.propose();
+                }
             }
         }
         for a in 0..count {
@@ -122,9 +135,10 @@ fn main() {
             for (i, m) in members.iter().enumerate() {
                 let mut cards: Vec<&[f32]> = vec![&counted[i]];
                 for k in &m.node.kept {
-                    chances.entry(k.name).or_insert_with(|| k.card.chances(&test));
+                    let read = || m.node.chances(k, &test, &counted[i]);
+                    chances.entry((i, k.name)).or_insert_with(read);
                 }
-                cards.extend(m.node.kept.iter().map(|k| chances[&k.name].as_slice()));
+                cards.extend(m.node.kept.iter().map(|k| chances[&(i, k.name)].as_slice()));
                 let gone = if here(m) { "" } else { " (gone)" };
                 line += &format!(
                     " n{i} {:.4} ({} cards){gone}",
@@ -142,7 +156,10 @@ fn main() {
             .node
             .kept
             .iter()
-            .map(|k| format!("{}:{}p/{}s", k.card.maker, k.card.model.cfg.params(), k.card.steps))
+            .map(|k| match k.card.method() {
+                Some(m) => format!("{}:{}", k.card.maker, m.text()),
+                None => format!("{}:{}p/{}s", k.card.maker, k.card.params(), k.card.steps),
+            })
             .collect();
         println!(
             "{} was saved bits by: {}; keeps {}",

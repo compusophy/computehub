@@ -44,8 +44,10 @@ pub const TELL: u64 = 30_000;
 /// The ms a slice of the node's training should take, and the most steps of one.
 const SLICE: u64 = 1000;
 const STEPS: u64 = 500;
-/// The most characters of a maker's name, and the most cards and makers a node's answer names.
+/// The most characters of a maker's name and of a method's text, and the most cards and makers
+/// a node's answer names.
 const NAME: usize = 40;
+const METHOD: usize = 64;
 const SHOWN: usize = 32;
 
 /// The seed text: not wanted yet, wanted (the hub fetches it), being fetched, or here (or not
@@ -106,10 +108,11 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
     s.as_bytes().chunks(2).map(pair).collect()
 }
 
-/// A maker's name out of a node's answer: no control character, [`NAME`] characters at most.
-fn maker(hex: &str) -> String {
+/// A maker's name or a method's text out of a node's answer: no control character, `most`
+/// characters at most.
+fn label(hex: &str, most: usize) -> String {
     let bytes = unhex(hex).unwrap_or_default();
-    String::from_utf8_lossy(&bytes).chars().filter(|c| !c.is_control()).take(NAME).collect()
+    String::from_utf8_lossy(&bytes).chars().filter(|c| !c.is_control()).take(most).collect()
 }
 
 impl Loom {
@@ -348,12 +351,13 @@ impl Pool {
                     let (name, parent) = (hex(part()), hex(part()));
                     let (steps, params) = (num(part()).0, num(part()).0);
                     let (steps, params) = (steps.unwrap_or(0) as u32, params.unwrap_or(0) as u32);
-                    cards.push(pool::Card { name, parent, maker: maker(part()), steps, params });
+                    let (maker, method) = (label(part(), NAME), label(part(), METHOD));
+                    cards.push(pool::Card { name, parent, maker, steps, params, method });
                 }
                 "c" => made.extend(unhex(rest).filter(|c| c.len() <= CARD)),
                 "l" if ledger.len() < SHOWN => {
                     let bits = num(part()).0.unwrap_or(0);
-                    ledger.push((maker(part()), bits));
+                    ledger.push((label(part(), NAME), bits));
                 }
                 _ => {}
             }

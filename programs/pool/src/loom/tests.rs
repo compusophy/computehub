@@ -187,8 +187,22 @@ fn a_card_kept_is_offered_asked_for_sent_in_parts_and_given_to_the_other_node() 
     // What the window shows: the card, its maker, and the ledger.
     let shown = w.devices[0].pool.loom_shown(w.now).expect("the loom was wanted");
     assert_eq!((shown.on, shown.cores, shown.bits), (true, 1, 3700));
-    assert_eq!(shown.cards[0].maker, "id0 Device 0");
+    assert_eq!(
+        (shown.cards[0].maker.as_str(), shown.cards[0].method.as_str()),
+        ("id0 Device 0", "")
+    );
     assert_eq!(shown.ledger, vec![("id0 Device 0".to_string(), 300)]);
+    // A method is told by its text.
+    let way = format!(
+        "0 3600 4000 6400 30000 0 k{:016x},{:016x},0,0,{},{}",
+        9,
+        0,
+        hex(b"x"),
+        hex(b"word@here")
+    );
+    w.answer(1, &way);
+    let shown = w.devices[1].pool.loom_shown(w.now).expect("the loom was wanted");
+    assert_eq!(shown.cards[0].method, "word@here");
     // A card its node keeps next is offered only once the link has waited: a line that gains
     // makes many, and one its child replaced meanwhile is never sent.
     let (soon, later) = (vec![1u8; 200], vec![2u8; 200]);

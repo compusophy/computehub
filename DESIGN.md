@@ -1310,6 +1310,12 @@ holds the idea, every measurement and what failed. In short:
 - **A weak device adds by what only it knows.** A small copy of what the strong device already
   has is refused and costs nothing; other text, or another kind of card, is kept. A mix never
   spends more than log2 N bits over its best member, so nothing a member brings can hurt.
+- **A card is a network or a method.** A method is a few bytes that say what to look at before
+  a byte (the word being written, the line's first word, the brackets open) and where to have
+  seen it; each device fills it with its own text's counts. Found by dice in seconds, methods
+  took a quarter off the counts' bits where ten minutes of training took a tenth, and a crowd
+  searching for them adds up, as training one network never did. The way to look travels; the
+  knowledge stays.
 - **The rules** (`programs/loom`), each node's own: keep a card only if your mix then reads
   held-out text in fewer bits, and credit its maker with them; tell what you kept; work by
   training a card further and offering the child to yourself by the same rule. Cards name the
@@ -1325,8 +1331,9 @@ it, and a window on the home screen shows a node's mix, its cards, what each gre
 whose cards saved it how many bits. Every node starts from the same seed text and adds the text
 files of its own home folder.
 
-Next: smaller cards, cards of other kinds (a card as a program any device can run and check),
-the loom writing, and a public pool anyone joins from a link.
+Next: a richer language of sights and a model that writes methods, applang's own parser as a
+card, a mix that weighs a card by where it is sure, the loom writing, and a public pool anyone
+joins from a link.
 
 ## Evolution: prediction, lineage, selection
 

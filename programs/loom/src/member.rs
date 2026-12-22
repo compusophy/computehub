@@ -4,17 +4,17 @@
 //! each in hex. The answer is the steps trained, then what the node's mix and its counts alone
 //! spend on the text it judges by, in bits, that text's bytes, the bytes it learns from and the
 //! steps of the card it is training; then a word for each card it keeps (`k`: name, parent,
-//! steps, parameters, maker), each card of its own it has not yet told (`c`, in hex), and each
+//! steps, parameters, maker, and a method's text), each card of its own it has not yet told (`c`, in hex), and each
 //! maker its ledger credits (`l`: bits, maker). A line that brings text is only learned from;
-//! any other trains the node's line and, every [`OFFER`] steps, offers it.
+//! any other trains the node's line, tries a method and, every [`OFFER`] steps, offers the line.
 
 use std::fmt::Write;
 
 use crate::{Card, Limits, Node};
 
-/// What a node in a tab can hold: a card of the two smaller shapes, four of them, judged on a
+/// What a node in a tab can hold: a network of the two smaller shapes, twelve cards, judged on a
 /// third of the text a lab node judges on (a tab has one core and no vector unit to spare).
-pub const LIMITS: Limits = Limits { most: 80_000, keep: 4, judge: 40 };
+pub const LIMITS: Limits = Limits { most: 80_000, keep: 12, judge: 5000 };
 /// The steps a line trains between two offers: an offer reads all the judged text.
 pub const OFFER: usize = 100;
 /// The most steps of one line in, whatever it asks.
@@ -73,6 +73,8 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
     let mut trained = 0;
     if !learned && m.node.train(steps) {
         (trained, m.since) = (steps, m.since + steps);
+        // A method costs a count of the text to try, and has saved more than any network.
+        m.node.propose();
         if m.since >= OFFER {
             m.node.offer();
             m.since = 0;
@@ -91,12 +93,13 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
         let c = &k.card;
         let _ = write!(
             out,
-            " k{:016x},{:016x},{},{},{}",
+            " k{:016x},{:016x},{},{},{},{}",
             k.name,
             c.parent,
             c.steps,
-            c.model.cfg.params(),
-            hex(c.maker.as_bytes())
+            c.params(),
+            hex(c.maker.as_bytes()),
+            hex(c.method().map_or(String::new(), |m| m.text()).as_bytes())
         );
     }
     for k in m.node.news(m.told).filter(|k| k.card.maker == m.node.who) {

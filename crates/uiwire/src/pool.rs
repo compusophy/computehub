@@ -19,7 +19,7 @@
 //! rung:   bytes best | bytes owners | u16 k, k (str who | u32 finds | u64 gain)
 //! loom:   u8 on | u8 free | u16 cores | u64 bits | u64 counts | u32 judged | u32 learned
 //!         | u64 steps | u64 sent | u64 got | u16 m, m (u64 name | u64 parent | str maker
-//!         | u32 steps | u32 params) | u16 k, k (str maker | u64 bits)
+//!         | u32 steps | u32 params | str method) | u16 k, k (str maker | u64 bits)
 //! ```
 //!
 //! Device 0 is this tab, the rest each linked tab in the order it joined. Counts (`chunks`,
@@ -30,7 +30,7 @@
 use crate::{Out, Reader};
 
 /// The format's version, a snapshot's first byte.
-pub const VERSION: u8 = 10;
+pub const VERSION: u8 = 11;
 /// A linked device's [`Bond::state`]: not reached (its tab closed, or not found yet), being
 /// reached (the link opening), here, or disconnected by this device (the link kept).
 pub const OFFLINE: u8 = 0;
@@ -92,7 +92,8 @@ pub struct Loom {
 }
 
 /// A card a node keeps: its name, the card it grew from (0: nothing), who made it (their
-/// device's id and, after a space, its name), its training steps and its parameters.
+/// device's id and, after a space, its name); a network's training steps and parameters, or a
+/// method's text (empty for a network).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Card {
     pub name: u64,
@@ -100,6 +101,7 @@ pub struct Card {
     pub maker: String,
     pub steps: u32,
     pub params: u32,
+    pub method: String,
 }
 
 /// The colony on this device (the pool's `colony`): whether it runs now (someone wants it), is
@@ -269,6 +271,7 @@ impl Snap {
             o.u16(l.cards.len() as u16);
             for c in &l.cards {
                 o.u64(c.name).u64(c.parent).str(&c.maker).u32(c.steps).u32(c.params);
+                o.str(&c.method);
             }
             o.u16(l.ledger.len() as u16);
             l.ledger.iter().for_each(|(maker, bits)| _ = o.str(maker).u64(*bits));
@@ -386,7 +389,7 @@ impl Loom {
         let (steps, sent, got) = (r.u64()?, r.u64()?, r.u64()?);
         let card = |r: &mut Reader<'_>| {
             let (name, parent, maker) = (r.u64()?, r.u64()?, r.str()?);
-            Some(Card { name, parent, maker, steps: r.u32()?, params: r.u32()? })
+            Some(Card { name, parent, maker, steps: r.u32()?, params: r.u32()?, method: r.str()? })
         };
         let cards = (0..r.u16()?).map(|_| card(r)).collect::<Option<_>>()?;
         let ledger = (0..r.u16()?).map(|_| Some((r.str()?, r.u64()?))).collect::<Option<_>>()?;

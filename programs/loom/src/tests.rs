@@ -1,5 +1,7 @@
 use tiny::{Model, Trainer};
 
+use crate::card::Body;
+use crate::method::Method;
 use crate::node::{SHAPES, shape};
 use crate::tape::{Use, role};
 use crate::{Card, Limits, Node, Tape, mix};
@@ -17,12 +19,16 @@ fn texts(n: usize) -> Vec<String> {
     (0..n).map(lines).collect()
 }
 
-fn card(seed: u64) -> Card {
-    let model = Model::new(shape(SHAPES[0]), seed).expect("a shape of the ladder");
-    Card { parent: 7, maker: "a maker".into(), steps: 3, model }
+fn net(seed: u64) -> Model {
+    Model::new(shape(SHAPES[0]), seed).expect("a shape of the ladder")
 }
 
-const LIMITS: Limits = Limits { most: 30_000, keep: 2, judge: 64 };
+fn card(seed: u64) -> Card {
+    let model = Model::new(shape(SHAPES[0]), seed).expect("a shape of the ladder");
+    Card { parent: 7, maker: "a maker".into(), steps: 3, body: Body::Net(model) }
+}
+
+const LIMITS: Limits = Limits { most: 30_000, keep: 2, judge: 8000 };
 
 #[test]
 fn a_card_travels_whole_or_not_at_all() {
@@ -89,14 +95,14 @@ fn a_node_only_gets_better_and_a_neighbor_keeps_what_helps() {
         b.learn(chunk);
     }
     let before = b.bits().0;
-    let mut t = Trainer::new(card(5).model, 2);
+    let mut t = Trainer::new(net(5), 2);
     let windows = a.tape.windows(Use::Learn, 64, 400);
     for step in 0..150 {
         let batch: Vec<Vec<u32>> =
             (0..8).map(|k| windows[(8 * step + k) % windows.len()].clone()).collect();
         t.step(&batch, 2e-3, 1.0);
     }
-    let trained = Card { parent: 0, maker: "a".into(), steps: 150, model: t.model };
+    let trained = Card { parent: 0, maker: "a".into(), steps: 150, body: Body::Net(t.model) };
     assert!(b.hear(trained.clone()));
     assert!(b.bits().0 < 0.9 * before);
     assert!(b.ledger["a"] > 0.0 && b.news(0).count() == 1);
@@ -142,18 +148,19 @@ fn a_member_learns_trains_and_says_what_it_keeps() {
         line += &format!(" t{}", hex(chunk));
     }
     assert_eq!(numbers(&answer(&line, &mut b))[4], 0);
-    let mut t = Trainer::new(card(5).model, 1);
+    let mut t = Trainer::new(net(5), 1);
     let windows = node.tape.windows(Use::Learn, 64, 400);
     for step in 0..150 {
         let batch: Vec<Vec<u32>> =
             (0..8).map(|k| windows[(8 * step + k) % windows.len()].clone()).collect();
         t.step(&batch, 2e-3, 1.0);
     }
-    let trained = Card { parent: 0, maker: "id0 A".into(), steps: 150, model: t.model };
+    let body = Body::Net(t.model);
+    let trained = Card { parent: 0, maker: "id0 A".into(), steps: 150, body };
     let out = answer(&format!("5 10 c{}", hex(&trained.bytes())), &mut b);
     let n = numbers(&out);
     assert!(n[0] == 0 && n[1] < n[3], "it trained nothing and reads better than its counts");
-    let kept = format!(" k{:016x},{:016x},150,{},{}", trained.name(), 0, 23_040, hex(b"id0 A"));
+    let kept = format!(" k{:016x},{:016x},150,{},{},", trained.name(), 0, 23_040, hex(b"id0 A"));
     assert!(out.contains(&kept), "{out}");
     assert!(out.contains(&format!(",{}", hex(b"id0 A"))) && out.contains(" l"));
     assert!(!out.contains(" c"));
@@ -199,6 +206,14 @@ fn the_window_shows_the_node_and_asks_for_what_is_tapped() {
         maker: maker.into(),
         steps: 2500,
         params: 75_120,
+        method: String::new(),
+    };
+    let way = |name, parent, method: &str| uiwire::pool::Card {
+        name,
+        parent,
+        maker: "id1 Laptop".into(),
+        method: method.into(),
+        ..Default::default()
     };
     let loom = Loom {
         on: true,
@@ -208,7 +223,13 @@ fn the_window_shows_the_node_and_asks_for_what_is_tapped() {
         judged: 31_597,
         learned: 1_498_072,
         steps: 2600,
-        cards: vec![card(1, 0, "id0 Desk"), card(2, 1, "id1 Laptop"), card(3, 9, "id0 Desk")],
+        cards: vec![
+            card(1, 0, "id0 Desk"),
+            card(2, 1, "id1 Laptop"),
+            card(3, 9, "id0 Desk"),
+            way(4, 0, "word@here"),
+            way(5, 4, "last1+word@here"),
+        ],
         ledger: vec![("id0 Desk".into(), 3000), ("id1 Laptop".into(), 1000)],
         ..Loom::default()
     };
@@ -223,6 +244,8 @@ fn the_window_shows_the_node_and_asks_for_what_is_tapped() {
         "This device \u{b7} 75,120 weights \u{b7} 2,500 steps \u{b7} from nothing",
         "Laptop \u{b7} 75,120 weights \u{b7} 2,500 steps \u{b7} grown from This device's",
         "grown from an earlier card",
+        "Laptop \u{b7} a way to look: word@here",
+        "Laptop \u{b7} a way to look: last1+word@here \u{b7} changed from word@here",
         "This device \u{b7} 3,000 bits",
         "Laptop \u{b7} 1,000 bits",
     ] {
@@ -233,4 +256,82 @@ fn the_window_shows_the_node_and_asks_for_what_is_tapped() {
     assert!(v.event(&Event::Tick { ms: 0 }));
     assert_eq!(asks(&v.frame()), ["loom free on", "loom cores 0", "loom watch"]);
     assert!(!v.event(&Event::Click { id: 77 }));
+}
+
+#[test]
+fn a_method_is_a_few_bytes_and_one_name_however_it_is_written() {
+    let m = Method::parse("word+last2+word+depth@tape").expect("a method");
+    assert_eq!(m.text(), "last2+word+depth@tape");
+    assert_eq!(Method::parse(&m.text()), Some(m.clone()));
+    for no in ["", "word", "word@", "word@moon", "wyrd@tape", "last9@tape", "skip5.1@tape"] {
+        assert_eq!(Method::parse(no), None, "{no}");
+    }
+    assert_eq!(Method::parse("last1+last2+last3+last4+last5@here"), None, "five parts");
+    assert!(Method::seeds().len() >= 8);
+    // As a card it travels in a few bytes, whole or not at all, and only as it writes itself.
+    let card = Card { parent: 3, maker: "id0 A".into(), steps: 0, body: Body::Method(m) };
+    let bytes = card.bytes();
+    assert!(bytes.len() < 64 && Card::read(&bytes, 0) == Some(card.clone()));
+    assert_eq!((card.params(), card.net().is_none()), (0, true));
+    let other = [&bytes[..bytes.len() - 21], b"word+last2+depth@tape"].concat();
+    assert_eq!(Card::read(&other, 0), None, "its parts out of order");
+    // Changed by chance it is still a method, and not always the same one.
+    let mut rng = tiny::Rng::new(4);
+    let m = card.method().expect("a method");
+    let kinds: std::collections::BTreeSet<String> =
+        (0..40).map(|_| m.changed(&mut rng).text()).collect();
+    assert!(kinds.len() > 10 && kinds.iter().all(|t| Method::parse(t).is_some()));
+}
+
+#[test]
+fn a_method_knows_what_the_text_it_reads_already_said() {
+    // A name that no other text has, written again and again: plain counts cannot know it,
+    // the names already written can.
+    // (No applang program: the lab's corpus takes up every one it finds in the repo.)
+    let text = "set zxqvkw to 1\nshow zxqvkw\nadd zxqvkw to zxqvkw twice\nshow zxqvkw\n";
+    let window = crate::tape::tokens(text.as_bytes());
+    let base = vec![1.0 / 257.0; text.len()];
+    let bits = |p: &[f32]| mix::bits(&[p]);
+    let here = Method::parse("word@here").expect("a method");
+    let read = here.chances(&Default::default(), std::slice::from_ref(&window), &base);
+    assert_eq!(read.len(), text.len());
+    assert!(bits(&read) < 0.8 * bits(&base), "{} of {}", bits(&read), bits(&base));
+    // One that looks at all the text learned from knows what that text knows, on any device.
+    let tape = Method::parse("word+last1@tape").expect("a method");
+    let learned: Vec<Vec<u8>> = texts(60).into_iter().map(String::into_bytes).collect();
+    let counts = tape.count(learned.iter());
+    assert!(counts.len() > 50);
+    let unseen = crate::tape::tokens(texts(61)[60].as_bytes());
+    let base = vec![1.0 / 257.0; unseen.len() - 1];
+    let read = tape.chances(&counts, std::slice::from_ref(&unseen), &base);
+    assert!(bits(&read) < 0.3 * bits(&base));
+    // Where it has seen nothing, it says what the plain counts say.
+    let blank = tape.chances(&Default::default(), std::slice::from_ref(&unseen), &base);
+    assert_eq!(blank, base);
+}
+
+#[test]
+fn a_node_keeps_a_method_that_saves_it_bits_and_passes_it_on() {
+    // Texts whose names differ: the names already written are worth knowing.
+    let named = |i: usize| {
+        let name: String =
+            (0..6).map(|k| char::from(b'a' + ((i * 7 + k * 11) % 26) as u8)).collect();
+        format!(
+            "state {name}{i} = {i};\nlabel {name}{i};\nbutton \"Add\" {{ {name}{i} = {name}{i} + 1; }}\n"
+        )
+    };
+    let mut a = Node::new("a", LIMITS, 1, 1);
+    (0..200).for_each(|i| a.learn(named(i).as_bytes()));
+    let before = a.bits().0;
+    let kept = (0..12).filter(|_| a.propose()).count();
+    assert!(kept >= 1 && a.bits().0 < 0.9 * before, "{kept} kept: {} of {before}", a.bits().0);
+    assert!(a.kept.iter().all(|k| k.card.method().is_some()) && a.kept.len() <= LIMITS.keep);
+    // A neighbor with its own text fills the method with what its own text knows.
+    let mut b = Node::new("b", LIMITS, 2, 1);
+    (200..400).for_each(|i| b.learn(named(i).as_bytes()));
+    let before = b.bits().0;
+    let told: Vec<Card> = a.news(0).map(|k| k.card.clone()).collect();
+    assert!(told.iter().map(|c| c.bytes().len()).sum::<usize>() < 200);
+    assert!(told.into_iter().filter(|c| b.hear(c.clone())).count() >= 1);
+    assert!(b.bits().0 < 0.95 * before && b.ledger["a"] > 0.0);
 }

@@ -6,19 +6,22 @@
 //!   if that reads as well. Its maker is credited with the bits saved. Past what the node can
 //!   hold, the card it would miss least goes.
 //! - **Tell** ([`Node::news`]): what it kept, to each neighbor that has not heard.
-//! - **Work** ([`Node::work`]): it trains a card further, half the time the best it knows and
-//!   half the time a new one, and offers the child to itself by the rule above. A card has to
-//!   ripen before it can add anything, so a line is dropped, and another begun, only after
-//!   [`RIPEN`] steps with nothing kept.
+//! - **Work**: it trains a network further ([`Node::train`]), half the time the best it knows
+//!   and half the time a new one, and offers the child to itself by the rule above
+//!   ([`Node::offer`]); a network has to ripen before it can add anything, so a line is dropped,
+//!   and another begun, only after [`RIPEN`] steps with nothing kept. And it tries a method
+//!   ([`Node::propose`]): one known to help somewhere, or one it keeps changed a little by
+//!   chance, offered by the same rule.
 //!
 //! A card that only repeats what the node's cards know saves no bits and is refused, so what is
-//! kept differs: who learns what is nobody's decision.
+//! kept differs: who learns what, and which ways of looking last, is nobody's decision.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use tiny::{Config, Model, Ngram, Rng, Trainer};
 
-use crate::card::Card;
+use crate::card::{Body, Card};
+use crate::method::{Counts, Method};
 use crate::tape::{Tape, Use, tokens};
 use crate::{VOCAB, mix};
 
@@ -28,23 +31,22 @@ pub const MARGIN: f64 = 0.002;
 pub const RIPEN: usize = 600;
 /// The counts' order: what follows each run of up to 6 bytes.
 pub const ORDER: usize = 7;
-/// The judged text: windows of this many tokens, and how many of them unless a node's limits
-/// say fewer.
+/// The bytes of text a node judges by, unless its limits say fewer.
+pub const JUDGE: usize = 16 << 10;
+/// A training step: this many windows of [`CTX`] tokens at most, at this rate once [`WARM`]
+/// steps into a line, falling as the card's steps since nothing pass [`COOL`].
 pub const CTX: usize = 128;
-pub const JUDGE: usize = 128;
-/// A training step: this many windows, at this rate once [`WARM`] steps into a line, falling
-/// as the card's steps since nothing pass [`COOL`].
 pub const BATCH: usize = 8;
 pub const LR: f32 = 2e-3;
 pub const WARM: usize = 20;
 pub const COOL: f32 = 3000.0;
-/// The shapes a new card may have (context, width, layers, heads), smallest first: a node
+/// The shapes a new network may have (context, width, layers, heads), smallest first: a node
 /// starts one that fits it.
 pub const SHAPES: [(usize, usize, usize, usize); 4] =
     [(64, 32, 1, 2), (128, 48, 2, 4), (128, 64, 2, 4), (128, 96, 3, 4)];
 
-/// What a node can hold: the most parameters of a card, the most cards, and the windows of
-/// [`CTX`] tokens it judges by (fewer: quicker, and more often wrong).
+/// What a node can hold: the most parameters of a network, the most cards, and the bytes of
+/// text it judges by (fewer: quicker, and more often wrong).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     pub most: usize,
@@ -52,12 +54,14 @@ pub struct Limits {
     pub judge: usize,
 }
 
-/// A card a node keeps, with the chance it gave each byte of the judged text.
+/// A card a node keeps, with the chance it gave each byte of the judged text, and a method's
+/// counts over this node's text.
 #[derive(Clone, Debug)]
 pub struct Kept {
     pub name: u64,
     pub card: Card,
     judged: Vec<f32>,
+    counts: Counts,
 }
 
 /// The line a node is working: the card it goes on from, the training, the card's steps since
@@ -87,6 +91,7 @@ pub struct Node {
     own: Vec<f32>,
     settled: bool,
     line: Option<Line>,
+    seeds: Vec<Method>,
     rng: Rng,
     threads: usize,
 }
@@ -109,6 +114,7 @@ impl Node {
             own: Vec::new(),
             settled: true,
             line: None,
+            seeds: Method::seeds(),
             rng: Rng::new(seed),
             threads,
         }
@@ -125,15 +131,18 @@ impl Node {
         }
     }
 
-    /// After new text: the judged text and every chance given on it, again.
+    /// After new text: the judged text and every chance given on it, again, and every kept
+    /// method's counts.
     fn settle(&mut self) {
         if self.settled {
             return;
         }
-        self.judge = self.tape.windows(Use::Judge, CTX, self.limits.judge);
+        self.judge = self.tape.texts(Use::Judge, self.limits.judge);
         self.own = self.counted(&self.judge);
-        for k in &mut self.kept {
-            k.judged = k.card.chances(&self.judge);
+        for i in 0..self.kept.len() {
+            let counts = self.count(&self.kept[i].card);
+            let judged = self.read(&self.kept[i].card, &counts, &self.judge, &self.own);
+            (self.kept[i].counts, self.kept[i].judged) = (counts, judged);
         }
         self.settled = true;
     }
@@ -147,6 +156,27 @@ impl Node {
             }
         }
         out
+    }
+
+    /// A method's counts over the text this node learns from (a network has none).
+    fn count(&self, card: &Card) -> Counts {
+        let texts = self.learn.iter().map(|n| &self.tape.chunks[n]);
+        card.method().map_or_else(Counts::default, |m| m.count(texts))
+    }
+
+    /// The chance `card` gives each token of each window after its first, in turn: `counts` its
+    /// own over this node's text if it is a method, `base` what the node's plain counts give.
+    fn read(&self, card: &Card, counts: &Counts, windows: &[Vec<u32>], base: &[f32]) -> Vec<f32> {
+        match &card.body {
+            Body::Net(model) => crate::card::chances(model, windows),
+            Body::Method(m) => m.chances(counts, windows, base),
+        }
+    }
+
+    /// The chance a card this node keeps gives each token of `windows` after each one's first:
+    /// `base` is [`Node::counted`] of them.
+    pub fn chances(&self, kept: &Kept, windows: &[Vec<u32>], base: &[f32]) -> Vec<f32> {
+        self.read(&kept.card, &kept.counts, windows, base)
     }
 
     /// The bits this node's mix spends on the judged text: its counts and the cards it keeps,
@@ -168,13 +198,16 @@ impl Node {
     /// A card, this node's own or one heard: whether it was kept (see the top).
     pub fn hear(&mut self, card: Card) -> bool {
         self.settle();
-        let cfg = card.model.cfg;
-        let fits = cfg.vocab == VOCAB && cfg.params() <= self.limits.most;
+        let fits = match &card.body {
+            Body::Net(model) => model.cfg.vocab == VOCAB && model.cfg.params() <= self.limits.most,
+            Body::Method(_) => true,
+        };
         let name = card.name();
         if !fits || self.judge.is_empty() || !self.seen.insert(name) {
             return false;
         }
-        let judged = card.chances(&self.judge);
+        let counts = self.count(&card);
+        let judged = self.read(&card, &counts, &self.judge, &self.own);
         let before = self.spend(None, None);
         let added = self.spend(Some(&judged), None);
         let parent = self.kept.iter().position(|k| k.name == card.parent);
@@ -190,7 +223,7 @@ impl Node {
             self.kept.remove(k);
         }
         *self.ledger.entry(card.maker.clone()).or_default() += before - after;
-        self.kept.push(Kept { name, card, judged });
+        self.kept.push(Kept { name, card, judged, counts });
         while self.kept.len() > self.limits.keep.max(1) {
             // The card whose absence costs the fewest bits.
             let cost = |k: usize| self.spend(None, Some(k));
@@ -234,8 +267,8 @@ impl Node {
     /// child was kept. A line that has trained [`RIPEN`] steps with nothing kept is dropped.
     pub fn offer(&mut self) -> bool {
         let Some(mut line) = self.line.take() else { return false };
-        let model = line.trainer.model.clone();
-        let card = Card { parent: line.from, maker: self.who.clone(), steps: line.steps, model };
+        let body = Body::Net(line.trainer.model.clone());
+        let card = Card { parent: line.from, maker: self.who.clone(), steps: line.steps, body };
         let name = card.name();
         let kept = self.hear(card);
         if kept {
@@ -250,6 +283,30 @@ impl Node {
     /// [`Node::train`], then [`Node::offer`].
     pub fn work(&mut self, steps: usize) -> bool {
         self.train(steps) && self.offer()
+    }
+
+    /// Tries a method: one of those known to help somewhere while any is untried, else one this
+    /// node keeps (or one of those) changed a little by chance; offered by the rule every card
+    /// is kept by. Whether it was kept.
+    pub fn propose(&mut self) -> bool {
+        self.settle();
+        if self.learn.is_empty() {
+            return false;
+        }
+        let (method, parent) = match self.seeds.pop() {
+            Some(m) => (m, 0),
+            None => {
+                let kept: Vec<(&Method, u64)> =
+                    self.kept.iter().filter_map(|k| Some((k.card.method()?, k.name))).collect();
+                let all = Method::seeds();
+                match kept.get(self.rng.below(kept.len() + 1)) {
+                    Some((m, name)) => (m.changed(&mut self.rng), *name),
+                    None => (all[self.rng.below(all.len())].changed(&mut self.rng), 0),
+                }
+            }
+        };
+        let body = Body::Method(method);
+        self.hear(Card { parent, maker: self.who.clone(), steps: 0, body })
     }
 
     /// The steps of the card this node's line is training, since nothing (0: no line).
@@ -268,14 +325,23 @@ impl Node {
         self.learn.iter().map(|n| self.tape.chunks[n].len()).sum()
     }
 
-    /// A new line: half the time from the kept card that reads the judged text best alone, else
-    /// from nothing, in a shape that fits this node (none: no shape does).
+    /// A new line: half the time from the kept network that reads the judged text best alone,
+    /// else from nothing, in a shape that fits this node (none: no shape does).
     fn start(&mut self) -> Option<Line> {
-        let alone = |k: &Kept| mix::bits(&[&k.judged]);
-        let best = self.kept.iter().min_by(|a, b| alone(a).total_cmp(&alone(b)));
-        if let Some(k) = best.filter(|_| self.rng.below(2) == 0) {
-            let trainer = Trainer::new(k.card.model.clone(), self.threads);
-            return Some(Line { from: k.name, trainer, steps: k.card.steps, since: 0, idle: 0 });
+        let alone = |k: &&Kept| mix::bits(&[&k.judged]);
+        let nets = self.kept.iter().filter(|k| k.card.net().is_some());
+        let best = nets.min_by(|a, b| alone(a).total_cmp(&alone(b)));
+        if let Some((k, model)) = best.and_then(|k| Some((k, k.card.net()?))) {
+            if self.rng.below(2) == 0 {
+                let trainer = Trainer::new(model.clone(), self.threads);
+                return Some(Line {
+                    from: k.name,
+                    trainer,
+                    steps: k.card.steps,
+                    since: 0,
+                    idle: 0,
+                });
+            }
         }
         let most = self.limits.most;
         let shapes: Vec<Config> =

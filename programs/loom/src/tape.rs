@@ -74,6 +74,22 @@ impl Tape {
     }
 }
 
+impl Tape {
+    /// The chunks for `what`, whole, in their names' order, each as a card reads it, until
+    /// they hold `bytes`.
+    pub fn texts(&self, what: Use, bytes: usize) -> Vec<Vec<u32>> {
+        let (mut out, mut held) = (Vec::new(), 0);
+        for (_, chunk) in self.of(what) {
+            if held >= bytes {
+                break;
+            }
+            held += chunk.len();
+            out.push(tokens(chunk));
+        }
+        out
+    }
+}
+
 /// A chunk as a card reads it: an end token, then its bytes.
 pub fn tokens(chunk: &[u8]) -> Vec<u32> {
     std::iter::once(EOS).chain(chunk.iter().map(|&b| u32::from(b))).collect()

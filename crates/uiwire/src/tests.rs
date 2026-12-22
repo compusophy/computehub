@@ -789,6 +789,7 @@ fn the_meshs_snapshots_and_frames_come_back_whole() {
         maker: "4fc03512 a".into(),
         steps: 2500,
         params: 75_120,
+        method: "word@here".into(),
     };
     let loom = crate::pool::Loom {
         on: true,
