@@ -190,7 +190,8 @@ impl Ai {
                 | Request::Serve { .. }
                 | Request::Test
                 | Request::Memory
-                | Request::Link { .. }) => {
+                | Request::Link { .. }
+                | Request::Colony { .. }) => {
                     h.mesh.push((pid, r));
                     continue;
                 }

@@ -109,6 +109,15 @@ pub enum Msg {
     },
     /// The sender unlinked this device: forget it too.
     Unbond,
+    /// Someone wants the colony to run ([`crate::colony`]), for `left` ms more at the receiver.
+    Trail {
+        left: u32,
+    },
+    /// A packing better than any the sender knew, and who found it (their id, a space, a name).
+    Find {
+        by: String,
+        pack: Vec<u8>,
+    },
 }
 
 impl Msg {
@@ -155,6 +164,8 @@ impl Msg {
             Msg::Answered { ask, tok, why } => o.u8(14).u32(*ask).u32(*tok).str(why),
             Msg::Bond { nonce } => o.u8(15).str(nonce),
             Msg::Unbond => o.u8(16),
+            Msg::Trail { left } => o.u8(17).u32(*left),
+            Msg::Find { by, pack } => o.u8(18).str(by).bytes(pack),
         };
         o.0
     }
@@ -164,13 +175,13 @@ impl Msg {
         let mut r = Reader(Some(b).filter(|b| b.len() <= MAX)?);
         let m = match r.u8()? {
             1 => Msg::Hello {
-                name: r.str()?,
-                kind: r.str()?,
+                name: label(&mut r)?,
+                kind: label(&mut r)?,
                 cores: r.u16()?,
                 ram_mb: r.u32()?,
                 quota_mb: r.u32()?,
                 gpu: r.bool()?,
-                model: r.str()?,
+                model: label(&mut r)?,
                 tok: r.u32()?,
                 ctx: r.u32()?,
                 cpu1: r.u32()?,
@@ -206,8 +217,15 @@ impl Msg {
             14 => Msg::Answered { ask: r.u32()?, tok: r.u32()?, why: r.str()? },
             15 => Msg::Bond { nonce: r.str()? },
             16 => Msg::Unbond,
+            17 => Msg::Trail { left: r.u32()? },
+            18 => Msg::Find { by: label(&mut r)?, pack: r.bytes()?.to_vec() },
             _ => return None,
         };
         r.0.is_empty().then_some(m)
     }
+}
+
+/// What another device calls something: one line whatever it sent, for a profile keeps it in one.
+fn label(r: &mut Reader) -> Option<String> {
+    Some(r.str()?.chars().filter(|c| !c.is_control()).collect())
 }

@@ -118,6 +118,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "compusophy-circles"
+version = "0.1.0"
+dependencies = [
+ "compusophy-uiwire",
+]
+
+[[package]]
 name = "compusophy-clock"
 version = "0.1.0"
 dependencies = [
@@ -310,6 +317,7 @@ dependencies = [
 name = "compusophy-pool"
 version = "0.1.0"
 dependencies = [
+ "compusophy-circles",
  "compusophy-coder",
  "compusophy-sha",
  "compusophy-uiwire",

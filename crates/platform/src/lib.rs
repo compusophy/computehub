@@ -535,11 +535,12 @@ fn request_frame(s: &Shared) {
 const SHIMMER: u8 = 1;
 const SETTLE: u8 = 2;
 
-/// When no frame is requested: while the app's grain lives, one that moves it; else, after the
-/// app's own frame (`settled`: none before), one that draws that frame again, for an engine that
-/// shows a canvas's frame only once another is drawn.
+/// When no frame is requested: while the app's grain lives, one that moves it (never where the
+/// processor draws); else, after the app's own frame (`settled`: none before), one that draws
+/// that frame again, for an engine that shows a canvas's frame only once another is drawn.
 fn shimmer(s: &Shared, settled: bool) {
-    let lives = s.app.try_borrow().is_ok_and(|a| a.shimmer());
+    let card = s.renderer.try_borrow().is_ok_and(|r| r.as_ref().is_some_and(|r| !r.by_cpu));
+    let lives = card && s.app.try_borrow().is_ok_and(|a| a.shimmer());
     let kind = if lives { SHIMMER } else { SETTLE };
     if (lives || settled)
         && !s.frame_pending.get()

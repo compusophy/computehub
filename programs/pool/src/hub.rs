@@ -10,7 +10,7 @@
 //! fingerprint (from the other tab's description) pinned for this profile: a device seen before
 //! is `known`, and the two make a bond: linked for good, they meet again whenever both are open
 //! ([`bond`]). The model this tab shares, its server's URL, is kept with the pins, so sharing
-//! starts again with the pool.
+//! starts again with the pool; so are the colony's best finds and what this device gives it.
 
 pub mod bond;
 #[cfg(test)]
@@ -19,6 +19,7 @@ mod tests;
 use uiwire::relay::{Frame, to_desk, to_pool};
 use uiwire::{Event, Request};
 
+use crate::colony::{self, FIND, GIVES};
 use crate::msg::Msg;
 use crate::pool::{Act, Info, Pool};
 
@@ -28,6 +29,8 @@ pub const POLL: u64 = 1500;
 pub const TTL: u64 = 180_000;
 pub const TRIES: u32 = 8;
 pub const OPEN: u64 = 30_000;
+/// ms between two times the colony's news is kept: a find comes every second at first.
+const KEEP: u64 = 5000;
 /// A chunk's longest line, and a job's most chunks.
 pub const LINE: usize = 4096;
 pub const CHUNKS: usize = 1 << 16;
@@ -79,7 +82,7 @@ struct Pairing {
 /// when they close; posts in flight (each its id, what it is and its body so far), the last post
 /// and link ids, the process watching, the snapshot last sent and to whom, when the next may go
 /// and when a wake was last asked for, the clock (page ms), what testing measured as last kept,
-/// and the frames for the desktop.
+/// when the colony's news may next be kept, and the frames for the desktop.
 #[derive(Debug, Default)]
 pub struct Hub {
     pub pool: Pool,
@@ -100,6 +103,7 @@ pub struct Hub {
     woken: Option<u64>,
     pub now: u64,
     kept_test: crate::test::Measured,
+    next_keep: u64,
     pub out: Vec<u8>,
 }
 
@@ -131,6 +135,12 @@ pub fn fingerprint(sdp: &str) -> String {
     line.unwrap_or("").trim().into()
 }
 
+/// The id of the device whose key is `fp`: its first four bytes, `ab12cd34`.
+pub fn id(fp: &str) -> String {
+    let hex = fp.rsplit(' ').next().unwrap_or("").chars().filter(char::is_ascii_hexdigit);
+    hex.take(8).collect::<String>().to_ascii_lowercase()
+}
+
 /// A code as typed: its letters and digits, upper case; empty if it has none or over 8.
 pub fn code(typed: &str) -> String {
     let c: String = typed.chars().filter(char::is_ascii_alphanumeric).collect();
@@ -153,7 +163,7 @@ impl Hub {
         self.post_to(SIGNAL, op, body);
     }
 
-    /// Keeps the pins, the bonds and the model shared for this profile.
+    /// Keeps the pins, the bonds, the model shared and the colony's finds for this profile.
     fn keep(&mut self) {
         let mut kept = self.pins.join("\n");
         if !self.own_fp.is_empty() {
@@ -172,6 +182,10 @@ impl Hub {
             kept = [&kept, "\n", TESTED, &n].concat();
         }
         self.kept_test = m;
+        for l in self.pool.colony_lines() {
+            kept = [&kept, "\n", &l].concat();
+        }
+        (self.pool.colony.fresh, self.next_keep) = (false, self.now + KEEP);
         self.send(to_desk::PINS, 0, kept.trim_start_matches('\n').as_bytes());
     }
 
@@ -203,13 +217,16 @@ impl Hub {
                 let cores = cores.min(1024) as u16;
                 let info = Info { name, kind, cores, ram_mb, gpu, ..Info::default() };
                 self.pool = Pool::new(info);
-                let ours =
-                    |l: &&str| [SERVE, TESTED, KEY, bond::BOND].iter().any(|p| l.starts_with(p));
+                let ours = [SERVE, TESTED, KEY, bond::BOND, GIVES, FIND];
+                let ours = |l: &&str| ours.iter().any(|p| l.starts_with(p));
                 let (kept, pins): (Vec<&str>, _) = lines.partition(ours);
                 self.pins = pins.into_iter().map(String::from).collect();
                 self.bonds = kept.iter().filter_map(|l| bond::Bond::parse(l)).collect();
                 let key = kept.iter().find_map(|l| l.strip_prefix(KEY));
                 self.own_fp = key.unwrap_or("").into();
+                self.pool.me.id = id(&self.own_fp);
+                kept.iter().for_each(|l| self.pool.colony_line(l));
+                self.pool.colony.seed = colony::chance(&bond::nonce(self.now, wall()));
                 let tested = kept.iter().rev().find_map(|l| l.strip_prefix(TESTED));
                 let n: Vec<u32> = tested
                     .map_or(Vec::new(), |t| t.split(' ').filter_map(|w| w.parse().ok()).collect());
@@ -241,6 +258,7 @@ impl Hub {
                     6 => Request::Test,
                     7 => Request::Link { what: text },
                     8 => Request::Memory,
+                    9 => Request::Colony { what: text },
                     _ => return,
                 };
                 self.ask(f.a, r);
@@ -250,6 +268,7 @@ impl Hub {
                 // This tab's own key: kept the first time it is heard (or if it changed).
                 let fp = fingerprint(&sdp);
                 if !fp.is_empty() && fp != self.own_fp {
+                    self.pool.sign(id(&fp));
                     self.own_fp = fp;
                     self.keep();
                 }
@@ -318,7 +337,7 @@ impl Hub {
         }
         let fp = self.heard_fp.iter().find(|h| h.0 == link).map(|h| h.1.clone());
         let fp = fp.unwrap_or_default();
-        let known = !fp.is_empty() && self.pins.contains(&fp);
+        let (known, id) = (!fp.is_empty() && self.pins.contains(&fp), id(&fp));
         if !known && !fp.is_empty() {
             self.pins.push(fp);
             self.keep();
@@ -328,6 +347,7 @@ impl Hub {
             (self.pairing, self.note) = (None, String::new());
         }
         self.pool.linked(link, known, self.now);
+        self.pool.peers.last_mut().into_iter().for_each(|p| p.info.id.clone_from(&id));
         self.bond_linked(link, paired);
     }
 
@@ -359,6 +379,7 @@ impl Hub {
             Request::Test => self.pool.test(now),
             Request::Link { what } => self.link_ask(&what),
             Request::Memory => self.pool.test_memory(now),
+            Request::Colony { what } => _ = self.pool.colony(pid, &what, now),
             // A job whose one chunk is `@<url> <per>`: its chunks are the lines of that
             // same-origin file, `per` a chunk (tab-joined), fetched first.
             Request::Job { name, chunks } if chunks.len() == 1 && chunks[0].starts_with('@') => {
@@ -372,7 +393,8 @@ impl Hub {
                 self.note = ["Fetching ", &url].concat();
             }
             Request::Job { name, chunks } => {
-                let word = name.bytes().all(|b| b.is_ascii_lowercase());
+                // A colony's members take no chunks.
+                let word = name.bytes().all(|b| b.is_ascii_lowercase()) && name != colony::PROGRAM;
                 let line =
                     |c: &String| c.len() <= LINE && c.bytes().all(|b| (0x20..0x7f).contains(&b));
                 let ok = !name.is_empty() && name.len() <= 32 && word && chunks.len() <= CHUNKS;
@@ -455,12 +477,16 @@ impl Hub {
         self.goodbyes(now);
         self.pool.tick(now);
         self.acts();
-        // What a test measured (the CPU's half, then the memory too) is kept for this profile.
-        if self.pool.me.measured != self.kept_test {
+        // What a test measured (the CPU's half, then the memory too) is kept for this profile,
+        // and the colony's news.
+        let news = self.pool.colony.fresh;
+        if self.pool.me.measured != self.kept_test || (news && now >= self.next_keep) {
             self.keep();
         }
         let mut to: Vec<u32> = Some(self.watcher).filter(|w| *w != 0).into_iter().collect();
         to.extend(self.pool.job.as_ref().map(|j| j.window).filter(|w| !to.contains(w)));
+        let window = self.pool.colony.window;
+        to.extend(Some(window).filter(|w| *w != 0 && self.pool.wanted(now) && !to.contains(w)));
         let code = self.pairing.as_ref().filter(|p| p.host).map_or("", |p| p.code.as_str());
         let mut snap = self.pool.snap(now, &self.note, code);
         snap.bonds = self.bonds.iter().map(bond::Bond::shown).collect();
@@ -482,7 +508,8 @@ impl Hub {
         }
         let pairing = self.pairing.as_ref().map(|p| p.at.unwrap_or(p.until));
         let bye = self.bye.iter().map(|b| b.1).min();
-        let due = [self.pool.due(), pairing, later, self.meet_due(), bye];
+        let keep = Some(self.next_keep).filter(|_| self.pool.colony.fresh);
+        let due = [self.pool.due(), pairing, later, self.meet_due(), bye, keep];
         if let Some(t) = due.into_iter().flatten().min().filter(|&t| self.woken != Some(t)) {
             self.woken = Some(t);
             self.send(to_desk::WAKE, t.saturating_sub(now).min(60_000) as u32, &[]);

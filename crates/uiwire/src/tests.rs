@@ -145,6 +145,7 @@ fn every_kind_round_trips_and_nothing_else_decodes() {
         Request::Test,
         Request::Link { what: "unlink sha-256 AB:CD".into() },
         Request::Memory,
+        Request::Colony { what: "cores 4".into() },
     ];
     [pref, Request::Reset]
         .iter()
@@ -762,7 +763,7 @@ fn a_receipt_is_read_whole_from_the_end_of_a_stream() {
 
 #[test]
 fn the_meshs_snapshots_and_frames_come_back_whole() {
-    use crate::pool::{Answer, Bond, Device, Job, OFFLINE, Snap, VERSION};
+    use crate::pool::{Answer, Bond, Colony, Device, Finder, Job, OFFLINE, Rung, Snap, VERSION};
     use crate::relay::{Frame, HEAD};
     let d = |name: &str| Device {
         name: name.into(),
@@ -776,8 +777,12 @@ fn the_meshs_snapshots_and_frames_come_back_whole() {
         cpun: 2900,
         mem: 9_600,
         tested: 1_791_500_000,
+        id: "4fc03512".into(),
         ..Device::default()
     };
+    let finder = Finder { who: "4fc03512 a".into(), finds: 3, gain: 1 << 40 };
+    let rung = Rung { best: vec![1; 36], owners: vec![0, 0], finders: vec![finder] };
+    let colony = Colony { on: true, free: false, cores: 4, rungs: vec![rung, Rung::default()] };
     let job = Job {
         name: "fractal".into(),
         mine: true,
@@ -815,6 +820,7 @@ fn the_meshs_snapshots_and_frames_come_back_whole() {
             ..Bond::default()
         }],
         key: "sha-256 4F:C0:35".into(),
+        colony: Some(colony),
     };
     let bytes = snap.encode();
     assert_eq!((bytes[0], Snap::decode(&bytes)), (VERSION, Some(snap.clone())));

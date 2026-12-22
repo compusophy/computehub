@@ -166,19 +166,21 @@ wasm-bindgen "${bindgen[@]}" --out-dir dist/cpu --out-name cpu "$target_dir/wasm
 optimize dist/cpu/cpu_bg.wasm
 cp web/worker.js dist/cpu/
 # The programs, each fetched when it first runs: std binaries for WASI, the
-# Terminal (terminal.wasm), its shell (sh.wasm) and coding agent (agent.wasm), the test programs (toolbox.wasm), Studio
-# (studio.wasm), the Assistant (assistant.wasm), the system apps (system.wasm), the mesh's pool
-# (pool.wasm), Fractal (fractal.wasm), the IQ verifier, a mesh worker (iq.wasm), and the
-# device's test (gauge.wasm), in one cargo run.
+# Terminal (terminal.wasm), its shell (sh.wasm) and coding agent (agent.wasm), the test programs
+# (toolbox.wasm), Studio (studio.wasm), the Assistant (assistant.wasm), the system apps
+# (system.wasm), the mesh's pool (pool.wasm), Fractal (fractal.wasm), Circles, the colony's
+# first problem (circles.wasm), the IQ verifier, a mesh worker (iq.wasm), and the device's test
+# (gauge.wasm), in one cargo run.
 rustup target list --installed 2>/dev/null | tr -d '\r' | grep -qx wasm32-wasip1 || { echo "ERROR: run: rustup target add wasm32-wasip1" >&2; exit 1; }
-cargo build -p compusophy-terminal -p compusophy-sh -p compusophy-agent -p compusophy-toolbox -p compusophy-studio -p compusophy-assistant -p compusophy-system -p compusophy-pool -p compusophy-fractal -p compusophy-iq -p compusophy-gauge -p compusophy-clock --bins --release --target wasm32-wasip1
+cargo build -p compusophy-terminal -p compusophy-sh -p compusophy-agent -p compusophy-toolbox -p compusophy-studio -p compusophy-assistant -p compusophy-system -p compusophy-pool -p compusophy-fractal -p compusophy-circles -p compusophy-iq -p compusophy-gauge -p compusophy-clock --bins --release --target wasm32-wasip1
 mkdir -p dist/bin
-for p in terminal sh agent toolbox studio assistant system pool fractal iq gauge clock; do
+for p in terminal sh agent toolbox studio assistant system pool fractal circles iq gauge clock; do
   cp "$target_dir/wasm32-wasip1/release/$p.wasm" dist/bin/
   # Not the device's test: wasm-opt inlines its hashing into the one long call that loops over
   # it, and a browser never moves a running call to its optimized code, so all cores at once
-  # measured the slow first code (16 MB/s against 1.7 GB/s).
-  if [ "$p" != gauge ]; then optimize "dist/bin/$p.wasm"; fi
+  # measured the slow first code (16 MB/s against 1.7 GB/s). Nor Circles, whose members do one
+  # thing all day: every pipeline costs their search 5 to 20 % of its speed to save 10 KB.
+  case $p in gauge | circles) ;; *) optimize "dist/bin/$p.wasm" ;; esac
 done
 
 # The files a page that mounts the OS as a cartridge (os::cartridge) serves beside itself, one a

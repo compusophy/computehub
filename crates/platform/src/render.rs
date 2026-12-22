@@ -84,7 +84,20 @@ pub struct Renderer {
     texels: Option<(u32, u32)>, // the texture's storage size, once allocated
     css: (f32, f32),
     dpr: f32,
+    /// Whether the processor does the drawing ([`by_cpu`]).
+    pub(crate) by_cpu: bool,
 }
+
+/// Whether what draws, as the browser names it, is the processor playing a graphics card, as on
+/// a machine without a working one: there each frame costs all it has (a living grain, over four
+/// of an old laptop's eight threads). By bytes: `str::contains` costs the boot 5 KB.
+pub(crate) fn by_cpu(name: &str) -> bool {
+    let known = ["llvmpipe", "softpipe", "SwiftShader", "Software", "Basic Render"];
+    known.iter().any(|n| name.as_bytes().windows(n.len()).any(|w| w == n.as_bytes()))
+}
+
+/// WEBGL_debug_renderer_info's UNMASKED_RENDERER_WEBGL.
+const RENDERER: u32 = 0x9246;
 
 impl Renderer {
     /// Creates the context and GPU objects; an error names the failed step
@@ -132,11 +145,16 @@ impl Renderer {
             gl.tex_parameteri(Gl::TEXTURE_2D, p, v as i32);
         }
 
+        // The name can be asked for once the extension is; a browser without it says nothing.
+        let _ = gl.get_extension("WEBGL_debug_renderer_info");
+        let name = gl.get_parameter(RENDERER).ok().and_then(|n| n.as_string());
+        let by_cpu = name.is_some_and(|n| by_cpu(&n));
+
         #[rustfmt::skip]
         let r = Renderer { gl, canvas: canvas.clone(), program, vao, buffer, texture, u_viewport,
             u_dpr, u_atlas, u_atlas_size, u_image, u_grain, images: Vec::new(), runs: Vec::new(),
             clear: [0.0; 3], grain: 0, bytes: Vec::new(), capacity: 0, backing: (0, 0),
-            texels: None, css: (0.0, 0.0), dpr: 1.0 };
+            texels: None, css: (0.0, 0.0), dpr: 1.0, by_cpu };
         Ok(r)
     }
 

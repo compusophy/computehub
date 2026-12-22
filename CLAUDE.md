@@ -22,6 +22,9 @@ success per unit of cost over its best member's working alone, serially
 alone; a nonprofit cooperative where you call its models in proportion to the verified
 problems your compute solved. Experiments run on the weak devices (the laptop, old
 machines); compusophy's PC only verifies, briefly, never the whole card, never overnight.
+Later it boots by itself on x86: an extremely minimal OS that makes old
+machines a cluster (DESIGN.md "What is next"), so what a node runs asks
+nothing of an OS (`circles` is the pattern).
 Bar: far more useful than today's agents; real users, then paying ones. One rule, the fractal: everything composes at any scale, never in
 an iframe. An app hosts apps unmodified (each believes its rect is the
 screen, as localharness's cartridges do), and the OS itself embeds as the
@@ -107,7 +110,9 @@ programs/    wasm32-wasip1 programs (dist/bin/), app language, dev crates
   assistant/ the AI using the desktop; chats/ files/: its chats, files
   tiny/ lab/ a transformer; dev: its corpus, training, measures
   system/    About, Editor, Feedback, Files, Welcome, Settings
-  activity/  resource monitor; pool/ fractal/ sha/: the mesh, demo, hash
+  activity/  resource monitor; pool/ fractal/ sha/: the mesh and its colony,
+             demo, hash
+  circles/   the colony's first problem: search, exact check, its window
   clock/     the fractal shown: a face, a grandfather clock holding one, a shop
   terminal/  the Terminal; vt/ term/: its parser, screen model
   sh/ agent/ shell: editor, commands, jobs; AI coder

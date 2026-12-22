@@ -549,6 +549,11 @@ pub enum Request {
     /// Stop in it, as the task goes on. Sent alone in a frame, so a desktop older than it drops
     /// that frame alone. Dropped for a window gone.
     Yield { win: u32, hide: bool },
+    /// Circles' window only: the colony ([`pool::Colony`]). `watch`: the window shows it, so it
+    /// runs, on this device and every linked one, until a while after the last such word; `cores
+    /// <n>`: how many cores this device gives it; `free on` and `free off`: whether this device
+    /// keeps it going with no one watching. Its state comes in the [`pool`] snapshots.
+    Colony { what: String },
 }
 
 /// Something that happened in the window, host to program.
@@ -1023,6 +1028,7 @@ impl Request {
             Self::Test => o.u8(24),
             Self::Link { what } => o.u8(25).str(what),
             Self::Memory => o.u8(26),
+            Self::Colony { what } => o.u8(27).str(what),
         }
     }
 
@@ -1063,6 +1069,7 @@ impl Request {
             24 => Self::Test,
             25 => Self::Link { what: r.str()? },
             26 => Self::Memory,
+            27 => Self::Colony { what: r.str()? },
             _ => return None,
         })
     }
@@ -1070,7 +1077,7 @@ impl Request {
 
 impl Request {
     /// Whether only the OS's own windows may ask it: Watch, End, Pref, Reset, Tty, Input, Pair,
-    /// Measure, Ask, Serve, Test, Memory and Link.
+    /// Measure, Ask, Serve, Test, Memory, Link and Colony.
     pub fn own(&self) -> bool {
         use Request::*;
         matches!(
@@ -1088,6 +1095,7 @@ impl Request {
                 | Test
                 | Memory
                 | Link { .. }
+                | Colony { .. }
         )
     }
 

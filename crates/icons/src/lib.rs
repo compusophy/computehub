@@ -77,15 +77,17 @@ pub enum Glyph {
     Wyrm,
     Wand,
     Desk,
+    /// Circles packed in a square: four that touch and a small one in their gap.
+    Circles,
 }
 
 impl Glyph {
     /// Every glyph, in order.
     #[rustfmt::skip]
-    pub const ALL: [Glyph; 21] = {
+    pub const ALL: [Glyph; 22] = {
         use Glyph::*;
         [Mark, Apps, Cog, Studio, Assistant, Terminal, Folder, Home, File, Window, Feedback,
-            About, Chevron, Close, Bug, Editor, Pulse, Clock, Wyrm, Wand, Desk]
+            About, Chevron, Close, Bug, Editor, Pulse, Clock, Wyrm, Wand, Desk, Circles]
     };
 
     /// The function that appends this glyph's contours to its argument.
@@ -113,6 +115,7 @@ impl Glyph {
             Wyrm => wyrm,
             Wand => wand,
             Desk => desk,
+            Circles => circles,
         }
     }
 }
@@ -415,6 +418,14 @@ fn chevron(o: &mut Outline) {
 fn close(o: &mut Outline) {
     stroke(o, &[(215.0, 215.0), (785.0, 785.0)]);
     stroke(o, &[(215.0, 785.0), (785.0, 215.0)]);
+}
+
+/// Four discs a hair apart and a fifth in the gap between them, 1/φ² of their size.
+fn circles(o: &mut Outline) {
+    for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        circle(o, (C.0 + 206.0 * x, C.1 + 206.0 * y), 190.0, true);
+    }
+    circle(o, C, 190.0 / PHI / PHI, true);
 }
 
 /// A ring as About's, the minute hand up to twelve, the hour hand out to three, a dot where they

@@ -50,8 +50,8 @@ pub trait App {
     fn icon(&self) -> AppIcon {
         AppIcon::default()
     }
-    /// Whether it is a small card (Welcome, About, Settings): on a wide screen it opens at its
-    /// preferred size, centered, never maximized as main apps' first windows are.
+    /// Whether it is a small card (Welcome, About, Settings, Circles): on a wide screen it opens
+    /// at its preferred size, centered, never maximized as main apps' first windows are.
     fn compact(&self) -> bool {
         false
     }

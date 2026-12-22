@@ -1,0 +1,19 @@
+[package]
+name = "compusophy-circles"
+description = "compusophyOS's Circles, the colony's first problem: circles of any size packed into a square, their radii's sum as large as can be. The searcher, the exact check, what a node remembers and a member's rule, all plain Rust that asks nothing of an operating system; the window; and with `work`, a member on its console. A wasm32-wasip1 program; built into dist/bin/, never committed."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "circles"
+
+[[bin]]
+name = "circles"
+path = "src/main.rs"
+
+[dependencies]
+compusophy-uiwire.workspace = true

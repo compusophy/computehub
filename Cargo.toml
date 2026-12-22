@@ -40,6 +40,7 @@ members = [
     "programs/activity",
     "programs/pool",
     "programs/fractal",
+    "programs/circles",
     "programs/clock",
     "programs/sha",
     "programs/team",
@@ -112,6 +113,7 @@ compusophy-system = { path = "programs/system", version = "0.1.0" }
 compusophy-activity = { path = "programs/activity", version = "0.1.0" }
 compusophy-pool = { path = "programs/pool", version = "0.1.0" }
 compusophy-fractal = { path = "programs/fractal", version = "0.1.0" }
+compusophy-circles = { path = "programs/circles", version = "0.1.0" }
 compusophy-clock = { path = "programs/clock", version = "0.1.0" }
 compusophy-sha = { path = "programs/sha", version = "0.1.0" }
 compusophy-team = { path = "programs/team", version = "0.1.0" }
@@ -145,6 +147,14 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.compusophy-sha]
+opt-level = 3
+
+# The colony's searcher weighs pairs of circles for as long as it runs: speed is what a device
+# adds. Its tests search too.
+[profile.dev.package.compusophy-circles]
+opt-level = 3
+
+[profile.release.package.compusophy-circles]
 opt-level = 3
 
 # applang's interpreter and what drives it (its front end and budgets, the probe, the smoke

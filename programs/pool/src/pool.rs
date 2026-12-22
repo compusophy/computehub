@@ -19,6 +19,7 @@ use std::collections::VecDeque;
 
 use uiwire::pool::{self, Snap};
 
+use crate::colony::{Colony, Hearing};
 use crate::model::{Asking, Shared};
 use crate::msg::Msg;
 use crate::test::{Measured, Test};
@@ -61,9 +62,11 @@ pub enum Act {
     Get(String),
 }
 
-/// What a tab has to lend ([`Msg::Hello`]).
+/// What a tab has to lend ([`Msg::Hello`]), and its id: the start of its pinned key, which the
+/// hub knows (empty until then).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Info {
+    pub id: String,
     pub name: String,
     pub kind: String,
     pub cores: u16,
@@ -78,8 +81,9 @@ pub struct Info {
 
 /// A linked tab: what it has and says (workers, busy, chunks, units), when it linked and was last
 /// heard, whether its key was pinned before, the round trip (ms), bytes sent and heard, the
-/// throughput measured each way (bytes a second), and the run of a measurement being heard
-/// (when, bytes).
+/// throughput measured each way (bytes a second), the run of a measurement being heard (when,
+/// bytes), whether anything came on it yet (until then what is sent may be lost), and how many of
+/// the colony's finds it was told ([`crate::colony`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Peer {
     pub link: u32,
@@ -94,6 +98,8 @@ pub struct Peer {
     pub up: u32,
     pub down: u32,
     probe: Option<(u64, u32)>,
+    pub open: bool,
+    pub heard: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,15 +116,16 @@ struct Task {
     kind: Kind,
 }
 
-/// A worker: its pid, whether it reads lines yet, its chunk and that chunk's line, and output
-/// short of a line.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A worker: its pid, whether it reads lines yet, its chunk and that chunk's line, output short
+/// of a line, and what a colony's member has heard.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Worker {
     pub pid: u32,
-    ready: bool,
+    pub ready: bool,
     task: Option<Task>,
     input: String,
     buf: Vec<u8>,
+    pub hearing: Hearing,
 }
 
 /// A chunk of this tab's job: waiting in the queue, out on a link (0: here) since when, or done.
@@ -176,12 +183,12 @@ pub struct Pool {
     pub me: Info,
     pub peers: Vec<Peer>,
     pub workers: Vec<Worker>,
-    program: String,
+    pub program: String,
     pub job: Option<Job>,
     help: Option<Help>,
     last_job: u32,
-    /// Workers asked for and not yet started.
-    pending: u16,
+    /// The program of each worker asked for and not yet started, in order.
+    pending: VecDeque<String>,
     /// Chunks the workers here answered, and their fuel (cumulative).
     pub chunks: u32,
     pub units: u64,
@@ -195,6 +202,8 @@ pub struct Pool {
     /// The device's test, under way or over, and the Unix time as the hub last read it.
     pub test: Option<Test>,
     pub clock: u32,
+    /// This device in the colony.
+    pub colony: Colony,
     pub out: Vec<Act>,
 }
 
@@ -329,12 +338,30 @@ impl Pool {
             }
             self.program = name.into();
         }
-        let want = usize::from(self.me.cores.clamp(1, MAX_WORKERS));
-        let have = self.workers.len() + usize::from(self.pending);
+        self.hire(usize::from(self.me.cores.clamp(1, MAX_WORKERS)));
+    }
+
+    /// Starts workers of the program until there are `want`.
+    pub(crate) fn hire(&mut self, want: usize) {
+        let coming = self.pending.iter().filter(|p| **p == self.program).count();
+        let have = self.workers.len() + coming;
         if let Some(n) = want.checked_sub(have).filter(|n| *n > 0) {
-            self.pending += n as u16;
-            self.out.push(Act::Spawn(name.into(), n as u16));
+            self.pending.extend(std::iter::repeat_n(self.program.clone(), n));
+            self.out.push(Act::Spawn(self.program.clone(), n as u16));
         }
+    }
+
+    /// Whether a job runs here or is helped, or a test runs: the colony gives way.
+    pub(crate) fn busy(&self) -> bool {
+        self.job.as_ref().is_some_and(|j| j.ended.is_none() || !j.checks.is_empty())
+            || self.help.as_ref().is_some_and(|h| h.ended.is_none())
+            || self.test.as_ref().is_some_and(|t| !t.over)
+    }
+
+    /// How many workers work now: on a chunk, or a colony's members, which always do.
+    fn working(&self) -> u16 {
+        let works = |w: &&Worker| w.task.is_some() || (self.members() && w.ready);
+        self.workers.iter().filter(works).count() as u16
     }
 
     /// Tests this device at `now` ([`crate::test`]): never while a job runs or is helped; idle
@@ -352,7 +379,7 @@ impl Pool {
     fn begin_test(&mut self, now: u64, all: bool) {
         let job = self.job.as_ref().is_some_and(|j| j.ended.is_none());
         let help = self.help.as_ref().is_some_and(|h| h.ended.is_none());
-        if job || help || self.pending > 0 {
+        if job || help || !self.pending.is_empty() {
             self.test = Some(Test::refused("Busy with a job: test when it ends"));
             return;
         }
@@ -395,10 +422,12 @@ impl Pool {
             t.spawned(pid, &mut self.out);
             return self.tested();
         }
-        self.pending = self.pending.saturating_sub(1);
-        let (task, input, buf) = (None, String::new(), Vec::new());
-        if let Some(pid) = pid {
-            self.workers.push(Worker { pid, ready: false, task, input, buf });
+        let program = self.pending.pop_front().unwrap_or_default();
+        match pid {
+            // The pool turned to another program meanwhile.
+            Some(pid) if program != self.program => self.out.push(Act::Stop(vec![pid])),
+            Some(pid) => self.workers.push(Worker { pid, ..Worker::default() }),
+            None => {}
         }
     }
 
@@ -446,6 +475,9 @@ impl Pool {
     }
 
     fn line(&mut self, pid: u32, line: &str, now: u64) {
+        if self.members() {
+            return self.member(pid, line, now);
+        }
         let Some(w) = self.workers.iter_mut().find(|w| w.pid == pid) else { return };
         if line == "ready" {
             w.ready = true;
@@ -515,6 +547,9 @@ impl Pool {
     /// Gives each idle, ready worker a chunk: this tab's queue, its checks, another tab's
     /// chunks, then (the queue empty) the one out longest elsewhere.
     pub fn assign(&mut self, now: u64) {
+        if self.members() {
+            return;
+        }
         for w in 0..self.workers.len() {
             if !self.workers[w].ready || self.workers[w].task.is_some() {
                 continue;
@@ -602,6 +637,9 @@ impl Pool {
     /// Message `m` came on link `link`.
     pub fn heard(&mut self, link: u32, m: Msg, now: u64) {
         let Some(k) = self.peers.iter().position(|p| p.link == link) else { return };
+        if !std::mem::replace(&mut self.peers[k].open, true) {
+            self.trail(now, |l| l == link);
+        }
         let p = &mut self.peers[k];
         p.last = now;
         match m {
@@ -622,8 +660,16 @@ impl Pool {
                 floor,
             } => {
                 let measured = Measured { cpu1, cpun, mem, tested, floor };
-                p.info =
-                    Info { name, kind, cores, ram_mb, quota_mb, gpu, model, tok, ctx, measured }
+                let id = std::mem::take(&mut p.info.id);
+                #[rustfmt::skip]
+                let info = Info { id, name, kind, cores, ram_mb, quota_mb, gpu, model, tok, ctx,
+                    measured };
+                p.info = info;
+            }
+            Msg::Trail { left } => self.trailed(link, left, now),
+            Msg::Find { by, pack } => {
+                self.found(&by, &pack);
+                self.tell();
             }
             Msg::Ask { ask, text } => self.write(link, ask, &text),
             Msg::Words { ask, text } => self.words(link, ask, &text),
@@ -741,7 +787,7 @@ impl Pool {
             self.out.push(Act::Unlink(link));
             self.unlinked(link, now);
         }
-        let busy = self.workers.iter().filter(|w| w.task.is_some()).count() as u16;
+        let busy = self.working();
         let workers = self.workers.len() as u16;
         let stats = Msg::Stats { workers, busy, chunks: self.chunks, units: self.units };
         self.send_all(&stats);
@@ -761,12 +807,12 @@ impl Pool {
             self.out.push(Act::Stop(self.workers.drain(..).map(|w| w.pid).collect()));
             self.program.clear();
         }
+        self.tend(now);
     }
 
     /// The pool as Activity shows it, at `now`, pairing saying `pairing` with `code`.
     pub fn snap(&self, now: u64, pairing: &str, code: &str) -> Snap {
-        let busy = self.workers.iter().filter(|w| w.task.is_some()).count() as u16;
-        let i = &self.me;
+        let (busy, i) = (self.working(), &self.me);
         let mut devices = vec![pool::Device {
             name: i.name.clone(),
             kind: i.kind.clone(),
@@ -789,6 +835,7 @@ impl Pool {
             mem: i.measured.mem,
             tested: i.measured.tested,
             floor: i.measured.floor,
+            id: i.id.clone(),
             ..pool::Device::default()
         }];
         for p in &self.peers {
@@ -819,6 +866,7 @@ impl Pool {
                 mem: i.measured.mem,
                 tested: i.measured.tested,
                 floor: i.measured.floor,
+                id: i.id.clone(),
             });
         }
         // A job helped now, else this tab's own, else the last helped (its record).
@@ -864,9 +912,12 @@ impl Pool {
         let (serve, serving) = (self.shared.url.clone(), self.shared.note.clone());
         let answer = self.asking.as_ref().map(|a| a.answer.clone());
         let testing = self.test.as_ref().map_or(String::new(), |t| t.note.clone());
-        let (bonds, key) = (Vec::new(), String::new());
+        let (bonds, key, colony) = (Vec::new(), String::new(), self.shown(now));
         let at = now as u32;
-        Snap { at, pairing, code, devices, job, serve, serving, answer, testing, bonds, key }
+        #[rustfmt::skip]
+        let snap = Snap { at, pairing, code, devices, job, serve, serving, answer, testing, bonds,
+            key, colony };
+        snap
     }
 }
 

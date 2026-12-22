@@ -11,9 +11,8 @@ use uiwire::{Event, Node, Request, Style, Variant};
 
 use super::{DASH, DOT, History, bytes, card, count, nice, text};
 
-/// Node ids: Test this device; Show a code, the code field, Link, Measure, Fractal, Verify; the
-/// server field and
-/// Share, Ask; the devices' head (column `k` is `SORT + k`); the question field, `QUESTION` and
+/// Node ids: Test this device; Show a code, the code field, Link, Measure, Fractal, Verify,
+/// Circles; the server field and Share, Ask; the devices' head (column `k` is `SORT + k`); the question field, `QUESTION` and
 /// one more for each question asked (a new field is an empty one, as a chat's is).
 pub const TEST: u32 = 38;
 /// Measure all memory.
@@ -29,6 +28,7 @@ pub const IQ_JOB: &str = "iq";
 pub const IQ_SUITE: &str = "@suites/iq.jsonl 3";
 pub const SERVER: u32 = 46;
 pub const SHARE: u32 = 47;
+pub const CIRCLES: u32 = 48;
 pub const ASK: u32 = 49;
 /// The server a device shares unless the person names another.
 pub const LOCAL: &str = "http://localhost:8080";
@@ -116,6 +116,7 @@ impl PoolPage {
             }
             Event::Click { id: MEASURE } => requests.push(Request::Measure),
             Event::Click { id: FRACTAL } => requests.push(Request::Open { name: "fractal".into() }),
+            Event::Click { id: CIRCLES } => requests.push(Request::Open { name: "circles".into() }),
             Event::Click { id: VERIFY } => {
                 self.iq = Some(Iq::default());
                 let chunks = vec![IQ_SUITE.into()];
@@ -268,8 +269,10 @@ impl PoolPage {
         nodes.push(self.sharing(&s));
         nodes.extend(self.linked(&s));
         nodes.extend(job(&s));
+        let circles = "Pack circles with the colony".into();
+        nodes.push(Node::Button { id: CIRCLES, variant: Variant::Primary, label: circles });
         let fractal = "Render a fractal on the pool".into();
-        nodes.push(Node::Button { id: FRACTAL, variant: Variant::Primary, label: fractal });
+        nodes.push(Node::Button { id: FRACTAL, variant: Variant::Normal, label: fractal });
         nodes.push(self.verifying(&s));
         nodes.push(text(Style::Small, NOTE));
         nodes

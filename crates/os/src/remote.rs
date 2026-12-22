@@ -49,6 +49,7 @@ pub const STUDIO: &str = "/bin/studio";
 pub const ASSISTANT: &str = "/bin/assistant";
 pub const TERMINAL: &str = "/bin/terminal";
 pub const FRACTAL: &str = "/bin/fractal";
+pub const CIRCLES: &str = "/bin/circles";
 /// Studio's icon (braces on violet), and that of every `.app` it runs.
 pub const STUDIO_ICON: AppIcon = AppIcon { glyph: Glyph::Studio, hue: Rgba::hex(0x8b7bff) };
 pub const APP_ICON: AppIcon = AppIcon { glyph: Glyph::Window, hue: Rgba::hex(0xf59e0b) };
@@ -56,6 +57,8 @@ pub const ASSISTANT_ICON: AppIcon = AppIcon { glyph: Glyph::Assistant, hue: Rgba
 pub const TERMINAL_ICON: AppIcon = AppIcon { glyph: Glyph::Terminal, hue: Rgba::hex(0x2dd4bf) };
 /// Fractal's: the mark (a sphere of dots) on cyan, the mesh's first device.
 pub const FRACTAL_ICON: AppIcon = AppIcon { glyph: Glyph::Mark, hue: Rgba::hex(0x22d3ee) };
+/// Circles', the colony's: circles packed in a square, on indigo.
+pub const CIRCLES_ICON: AppIcon = AppIcon { glyph: Glyph::Circles, hue: Rgba::hex(0x818cf8) };
 /// The clocks (the fractal shown: a grandfather clock holds a face, the shop holds both), as
 /// (name, title, size): one program, bin/clock.wasm, run as the name of its /bin marker, told the
 /// local zone (`tz=<minutes east>`).
@@ -147,6 +150,9 @@ pub fn open(name: &str, ai: &Ai) -> Option<Box<dyn App>> {
         _ if name == "fractal" => {
             (vec![name.into()], "Fractal".into(), FRACTAL_ICON, Some((440.0, 640.0)))
         }
+        _ if name == "circles" => {
+            (vec![name.into()], "Circles".into(), CIRCLES_ICON, Some((440.0, 720.0)))
+        }
         _ if name == "studio" => (vec![name.into()], "Studio".into(), STUDIO_ICON, STUDIO_SIZE),
         Some(p) => {
             let path = abs(p)?;
@@ -163,11 +169,15 @@ pub fn open(name: &str, ai: &Ai) -> Option<Box<dyn App>> {
         "assistant" => ASSISTANT,
         "terminal" => TERMINAL,
         "fractal" => FRACTAL,
+        "circles" => CIRCLES,
         _ => STUDIO,
     };
     let mut r = Remote::new(program, argv, ai);
     if name == "terminal" {
         (r.own, r.tty) = (Some("bin/terminal.wasm"), Some(apps::Console::default()));
+    }
+    if name == "circles" {
+        (r.own, r.compact) = (Some("bin/circles.wasm"), true);
     }
     (r.title, r.icon, r.size, r.view.follow) = (title, icon, size, name == "assistant");
     r.types = TYPING.contains(&name.split_once(':').map_or(name, |s| s.0));
@@ -188,8 +198,8 @@ pub struct Remote {
     argv: Vec<String>,
     pid: Option<u32>,
     ai: Ai,
-    /// The program of the OS's own window (Activity's and Settings' share one; the Terminal's),
-    /// what Settings shows as it was last told, and the Terminal's console.
+    /// The program of the OS's own window (Activity's and Settings' share one; the Terminal's;
+    /// Circles'), what Settings shows as it was last told, and the Terminal's console.
     own: Option<&'static str>,
     prefs: Option<([bool; 3], u8)>,
     tty: Option<apps::Console>,

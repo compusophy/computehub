@@ -1,7 +1,8 @@
 use super::ctl::is_relative_url;
 use super::io::{http_error, inserted};
 use super::proc::{RING_AT, RING_BYTES, meters, ring_spans};
-use super::render::{ATTRIBS, MIN_CAPACITY, backing_size, band_bytes, clear_rgb, grow_capacity};
+use super::render::grow_capacity;
+use super::render::{ATTRIBS, MIN_CAPACITY, backing_size, band_bytes, by_cpu, clear_rgb};
 use super::*;
 use gfx::{INSTANCE_BYTES, Rgba};
 use web_sys::WebGl2RenderingContext as Gl;
@@ -18,6 +19,25 @@ fn renderer_math() {
     // The clear color is opaque sRGB as GL floats.
     assert_eq!(clear_rgb(Rgba::hex(0xff0000)), [1.0, 0.0, 0.0]);
     assert_eq!(clear_rgb(Rgba(0, 51, 255, 0)), [0.0, 0.2, 1.0]);
+}
+
+#[test]
+fn a_browser_that_draws_with_the_processor_is_known_by_its_name() {
+    let cpu = [
+        "llvmpipe, or similar",
+        "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "Apple Software Renderer",
+    ];
+    assert!(cpu.iter().all(|n| by_cpu(n)));
+    let card = [
+        "Intel(R) HD Graphics, or similar",
+        "ANGLE (NVIDIA, NVIDIA GeForce GTX 1060 (0x00001C03) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "Apple GPU",
+        "Adreno (TM) 740",
+        "",
+    ];
+    assert!(!card.iter().any(|n| by_cpu(n)));
 }
 
 #[test]

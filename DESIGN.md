@@ -152,7 +152,10 @@ one. Forked crates keep their Apache-2.0 license and note their origin.
   (`App::shimmer` says whether it lives and shows). It was 8 new patterns
   a second, each a whole frame by timer, which read as a stutter
   (feedback #21). It is still under `prefers-reduced-motion`, on a hidden
-  page, and when Settings → Appearance → Living grain is off. After the
+  page, when Settings → Appearance → Living grain is off, and where the
+  processor does the drawing (`render::by_cpu`, by the renderer's name): on
+  a machine without a working graphics card it took 3 to 4 of an old
+  laptop's 8 threads, and still takes 1% of one. After the
   app's last frame of a burst the renderer draws that list once more,
   unchanged: WebKit can show a canvas's frame only once another is drawn,
   so a program's first frame or a Terminal's echo stayed unseen until an
@@ -741,6 +744,8 @@ with the RAM lent, learning continuously). This is the foundation, as built.
   back the chunk out longest elsewhere; a chunk whose worker or link is gone goes back to the
   front. An answer carries its fuel and the SHA-256 of its result; every eighth chunk another tab
   answered is replayed here and the hashes compared.
+- **The colony** (`pool/src/colony.rs`): the same links and workers with no job, no queue and no
+  device in charge ("The colony" below).
 - **Workers**: one per core (`hardwareConcurrency`, at most 32), each a kernel process of the
   job's program with `work`, on a console of its own, owned by no window, with no files. The
   kernel runs up to 48 processes (8 before).
@@ -1245,6 +1250,33 @@ crowd.
   25%), and two different kinds of search sharing finds beat the best kind alone on the same work,
   on all 280 maps. More machines add speed; different minds sharing finds add the rest.
 
+**The first colony that works** (2026-12-21, "Build it"; `programs/circles`,
+`programs/pool/src/colony.rs`). Its problem: 10 to 200 circles of any size packed into a square,
+the sum of their radii as large as can be. It suits a colony. Every gain counts and is small to
+send (18 bytes a circle). Anyone can check one exactly, in whole numbers of 2^-48 of the side. A
+try takes a core milliseconds, so the weakest device makes many. And the best anyone has found is
+public (Packomania), so there is something outside the colony to measure it by.
+
+- **One rule, at every scale.** A node (one searching member, or a device of many) keeps the best
+  it knows of each size, takes in a find only if it checks out and beats that, and tells whatever
+  was new to it to each neighbor that has not heard it. A device and its members follow it, and so
+  do two devices. A better find reaches everyone over links of any shape, a false one dies where
+  it is first heard, and a device that joins or comes back learns the best and brings its own.
+- **A member picks its own work.** It works a line until that stalls. If the line fell short of the
+  best it knows, it builds on that best next; after that it starts a line of its own, of a size
+  not done yet. So some explore while others build on what is known, by nobody's decision. Always
+  building on the best was the slowest rule tried: the members herd.
+- **A trail starts and stops it.** A window that shows the colony, or a device let loose, renews a
+  trail that lasts 90 s. It spreads from link to link, 15 s shorter at each, so no ring of links
+  can keep it alive. Members work while it lasts and no job wants the cores, and they go on when
+  the device that started it leaves.
+- **Credit is progress, not hours.** Each halving of the gap to the best known earns the same,
+  twenty of them (a millionth left) all of a size, and beating the best known twice that. It is
+  the cooperative's measure in small: verified improvement, whatever the device.
+- **Its limits.** Each device keeps its own count, from what it has heard since it joined, and a
+  linked device could sign a find with another's name. A finder's name goes wherever its find
+  does. Signed finds and a ledger that devices agree on come with the cooperative.
+
 ## Evolution: prediction, lineage, selection
 
 Designed 2026-10-06 and checked against the code the same day; none of it is built beyond the
@@ -1714,6 +1746,22 @@ keeping one is fitness.
   own OIDC identity, so no key ever reaches the browser; bring-your-own-key
   can come back later. Every call returns a receipt: model, tokens, cost.
   Local models come too (below).
+- **A computer that is only a node** (compusophy, 2026-12-21: "eventually would love to make a
+  bootable x86 version of compusophyOS", an "EXTREMELY minimal OS" for computer clustering). A
+  direction, nothing built:
+  - An old machine, wiped, starts from a USB stick into the colony and does nothing else. The
+    first two to try are idle ones with 4 and 8 GB of memory.
+  - What it would run is written already: a colony's member, its memory and its exact check
+    (`programs/circles`) ask nothing of an operating system, no clock, file, thread or chance but
+    a seed; from `std` they need `Vec`, `String` and a square root. New problems keep to that.
+  - The machine is then one loop: packets in, a slice of work, packets out. A find proves itself
+    and fits one network packet (up to 80 circles), so it can be broadcast on the wire with no
+    connection, order or receipt; a node repeats its best now and then for whoever missed it.
+  - A likely road, to be tried on those machines: a UEFI program in Rust
+    (`x86_64-unknown-uefi`), on the firmware's own network and cores, so with no driver of ours
+    at first. A machine too old for UEFI needs another way in.
+  - In a browser the links between devices carry the same finds by the same rule, so a booted
+    node and a tab are members of one colony, given one bridge between the wire and the links.
 - **More evals.** The Assistant's desktop tasks on a headless desktop, graded by the state it
   leaves, and the Terminal agent's coding tasks, graded by tests it cannot see (designed in
   `evals/README.md`). Suite 3's headless desktop is also the cohort's (Evolution, above):

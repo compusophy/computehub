@@ -57,7 +57,7 @@ impl Relay {
 
     /// Process `pid` asked for `r`: Pair (from Activity's window alone) as its code, Measure,
     /// Job as its program's name, then its chunks, a line each; Ask its question, Serve its URL;
-    /// Test; Link what it asks; Memory.
+    /// Test; Link what it asks; Memory; Colony what it asks.
     pub fn ask(&mut self, pid: u32, r: &Request, now: f64) {
         let (kind, mut data) = match r {
             Request::Pair { code } => (1, code.clone()),
@@ -68,6 +68,7 @@ impl Relay {
             Request::Test => (6, String::new()),
             Request::Link { what } => (7, what.clone()),
             Request::Memory => (8, String::new()),
+            Request::Colony { what } => (9, what.clone()),
             _ => return,
         };
         if let Request::Job { chunks, .. } = r {
