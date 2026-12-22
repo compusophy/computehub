@@ -1317,10 +1317,15 @@ holds the idea, every measurement and what failed. In short:
 - **The cooperative's unit is the bit.** Each node keeps, by its own measurement, the bits each
   maker's cards saved it: what a member is owed needs no ledger everyone agrees on.
 
-Next: the loom as the colony's second problem, cards carried on the links between tabs, a
-window that shows a node's mix, its cards and whom they came from, and lets it write; then
-cards of other kinds (a card as a program any device can run and check), and any text a member
-brings.
+In the OS it is the colony's second problem (`programs/pool/src/loom.rs`): a device runs one
+node on a core, the pool carries its cards between linked tabs (a name offered, asked for, sent
+in parts, checked, then judged by the receiver's own node), the colony's trail starts and stops
+it, and a window on the home screen shows a node's mix, its cards, what each grew from and
+whose cards saved it how many bits. Every node starts from the same seed text and adds the text
+files of its own home folder.
+
+Next: smaller cards, cards of other kinds (a card as a program any device can run and check),
+the loom writing, and a public pool anyone joins from a link.
 
 ## Evolution: prediction, lineage, selection
 

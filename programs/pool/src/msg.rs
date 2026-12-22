@@ -118,6 +118,25 @@ pub enum Msg {
         by: String,
         pack: Vec<u8>,
     },
+    /// Someone wants the loom to run ([`crate::loom`]), for `left` ms more at the receiver.
+    Loom {
+        left: u32,
+    },
+    /// The sender's node keeps the card `name`, of `len` bytes.
+    Have {
+        name: u64,
+        len: u32,
+    },
+    /// Send the card `name`, please.
+    Get {
+        name: u64,
+    },
+    /// The bytes of the card `name` from `at` on: its parts come in order.
+    Part {
+        name: u64,
+        at: u32,
+        part: Vec<u8>,
+    },
 }
 
 impl Msg {
@@ -166,6 +185,10 @@ impl Msg {
             Msg::Unbond => o.u8(16),
             Msg::Trail { left } => o.u8(17).u32(*left),
             Msg::Find { by, pack } => o.u8(18).str(by).bytes(pack),
+            Msg::Loom { left } => o.u8(19).u32(*left),
+            Msg::Have { name, len } => o.u8(20).u64(*name).u32(*len),
+            Msg::Get { name } => o.u8(21).u64(*name),
+            Msg::Part { name, at, part } => o.u8(22).u64(*name).u32(*at).bytes(part),
         };
         o.0
     }
@@ -219,6 +242,10 @@ impl Msg {
             16 => Msg::Unbond,
             17 => Msg::Trail { left: r.u32()? },
             18 => Msg::Find { by: label(&mut r)?, pack: r.bytes()?.to_vec() },
+            19 => Msg::Loom { left: r.u32()? },
+            20 => Msg::Have { name: r.u64()?, len: r.u32()? },
+            21 => Msg::Get { name: r.u64()? },
+            22 => Msg::Part { name: r.u64()?, at: r.u32()?, part: r.bytes()?.to_vec() },
             _ => return None,
         };
         r.0.is_empty().then_some(m)

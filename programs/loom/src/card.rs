@@ -43,7 +43,9 @@ impl Card {
         let (steps, rest) = rest.split_first_chunk::<8>()?;
         let (&len, rest) = rest.split_first()?;
         let (maker, file) = rest.split_at_checked(usize::from(len))?;
-        let maker = std::str::from_utf8(maker).ok()?.to_string();
+        // A maker's name is shown and kept in lines: no control characters.
+        let maker: String =
+            std::str::from_utf8(maker).ok()?.chars().filter(|c| !c.is_control()).collect();
         // tiny's file: its magic and version, then vocab, ctx, dim, layers and heads.
         let n = |i: usize| {
             let b = file.get(8 + 4 * i..12 + 4 * i)?;

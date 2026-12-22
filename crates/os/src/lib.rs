@@ -68,13 +68,13 @@ pub const ALL: &str = "compusophy.";
 pub const PREFS: [&str; 7] =
     [ui::AI_MODEL, "dock", "seen", "reports", "home.order", ui::GRAIN, "folders"];
 /// The `/bin` markers' programs ([`kernel::install`]), each named as its wasm: the shell, the
-/// coding agent, the Terminal, Studio, the Assistant, the mesh's pool, Fractal, Circles, the IQ
+/// coding agent, the Terminal, Studio, the Assistant, the mesh's pool, Fractal, Circles, the loom, the IQ
 /// suite's verifier (a mesh worker) and the device's test (`gauge`); then the
 /// applets, which share
 /// `bin/toolbox.wasm` (as the windows of [`remote::SYSTEM`] share `bin/system.wasm`).
 #[rustfmt::skip]
-const BIN: [&str; 11] = ["sh", "agent", "terminal", "studio", "assistant", "pool", "fractal",
-    "circles", "iq", "gauge", "clock"];
+const BIN: [&str; 12] = ["sh", "agent", "terminal", "studio", "assistant", "pool", "fractal",
+    "circles", "loom", "iq", "gauge", "clock"];
 const APPLETS: [&str; 9] =
     ["hello", "rev", "wc", "spin", "nap", "fstest", "keys", "bench", "selftest"];
 

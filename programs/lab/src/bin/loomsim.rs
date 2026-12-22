@@ -28,8 +28,8 @@ use std::path::{Path, PathBuf};
 use loom::tape::Use;
 use loom::{Limits, Node, mix};
 
-const STRONG: Limits = Limits { most: 130_000, keep: 6 };
-const WEAK: Limits = Limits { most: 30_000, keep: 3 };
+const STRONG: Limits = Limits { most: 130_000, keep: 6, judge: loom::node::JUDGE };
+const WEAK: Limits = Limits { most: 30_000, keep: 3, judge: loom::node::JUDGE };
 /// The steps of a slice, the windows a report tests on, the threads.
 const SLICE: usize = 25;
 const TEST: usize = 256;

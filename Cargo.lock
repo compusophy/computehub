@@ -271,6 +271,7 @@ version = "0.1.0"
 dependencies = [
  "compusophy-sha",
  "compusophy-tiny",
+ "compusophy-uiwire",
 ]
 
 [[package]]

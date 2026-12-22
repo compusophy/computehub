@@ -114,3 +114,42 @@ strong node's rule refused it: no gain, and no harm. It agrees with the Qwen res
 other side: a weak device adds by what only it knows (other text, another kind of card), not
 by being the strong one in small. Tried and taken out: training a card hardest on the bytes
 the node's counts get wrong (1.455 against 1.435).
+
+**Four nodes that each hold a different quarter of the text to learn from** (all judge and are
+tested on the same held-out text). Node 0 with its quarter, alone, ends at 1.654 (its counts
+alone: 1.980). In the swarm it ends at 1.610, 2.7% fewer bits, holding six cards by three
+makers; a third of the bits its cards saved it were saved by cards the others made, and every
+node's ledger credits the others (only node 0 was also run alone). A real gain and a small
+one: the four quarters are the same kind of text. And they
+talk too much: 169 MB of cards crossed in 100 ticks, each child told at once. A node should
+tell what has lasted, not every step of a line.
+
+## In the OS
+
+The loom is the colony's second problem, beside Circles (`programs/pool/src/loom.rs`, the `loom`
+program's `member` and `view`). A device runs one node, a worker on one core: the pool feeds it
+text and the cards its links send, and reads back what it keeps. The pool judges nothing: it
+offers each link the names of the cards its node keeps (at most every 30 seconds, so a card its
+own child replaced meanwhile is never sent), a link that lacks one asks and gets it in parts,
+checks the bytes against the name, and hands it to its own node to judge. The trail that starts
+and stops it is the colony's, on a message of its own; while it lasts a device's workers are the
+loom's node, else the colony's members. A profile keeps what it gives (a core or none, let loose
+or not); cards are not kept across a reload: they come back from the links, or are trained
+again.
+
+Every node starts from the same 400 KB of verified applang programs (`web/tape/seed.txt`,
+fetched when the loom is first wanted). The window also reads the text files of the home folder
+when it opens and gives them to the node: what only this device knows.
+
+Seen in a browser, two tabs of one machine linked by a code (2026-12-22): the first tab's node
+read its judged text at 2.536 bits a byte by counting alone and at 2.32 fifty seconds later
+with one card of its own (about 10 training steps a second on one core of a tab). The second
+tab started its node by itself when the trail reached it, was sent the first tab's cards, judged
+them by its own text and kept one: 2.145 bits a byte with a card it had not trained, credited to
+its maker, while its own line was 400 steps old. Then the first tab was reloaded, which loses
+its node and every card: thirty seconds later it read at 2.037, 19.7% under counting, holding
+three cards the other tab had kept, one of them its own from before the reload. What a device
+made comes back to it from its links.
+
+Not built yet: cards four times smaller (8 bits a weight); cards of other kinds (a card as a
+program any device runs and checks); the loom writing; a node's cards kept across a reload.

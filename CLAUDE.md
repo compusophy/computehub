@@ -118,7 +118,7 @@ programs/    wasm32-wasip1 programs (dist/bin/), app language, dev crates
   activity/  resource monitor; pool/ fractal/ sha/: the mesh and its colony,
              demo, hash
   circles/   the colony's first problem: search, exact check, its window
-  loom/      the colony's model: cards, the mix, a node's rules
+  loom/      the colony's model: cards, the mix, a node's rules, its window
   clock/     the fractal shown: a face, a grandfather clock holding one, a shop
   terminal/  the Terminal; vt/ term/: its parser, screen model
   sh/ agent/ shell: editor, commands, jobs; AI coder
@@ -131,6 +131,7 @@ tools/eval/    dev-only eval runner (the free AI)
 train/         dev: fine-tuning on the 3090 (Python)
 web/index.html the page: <canvas id="os"> + a one-line bootstrap
 web/card/      the X player card's image: post compusophy.com/play, X frames /embed
+web/tape/      the text every node of the loom starts from
 web/worker.js  the program worker's one-line bootstrap
 scripts/       caps.sh, budget.sh, build-web.sh, deploy.sh (`prod`: main's
              tip only); Vercel builds each push to main (vercel.json)

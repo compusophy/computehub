@@ -28,9 +28,10 @@ pub const MARGIN: f64 = 0.002;
 pub const RIPEN: usize = 600;
 /// The counts' order: what follows each run of up to 6 bytes.
 pub const ORDER: usize = 7;
-/// The judged text: this many windows of [`CTX`] tokens.
-pub const JUDGE: usize = 128;
+/// The judged text: windows of this many tokens, and how many of them unless a node's limits
+/// say fewer.
 pub const CTX: usize = 128;
+pub const JUDGE: usize = 128;
 /// A training step: this many windows, at this rate once [`WARM`] steps into a line, falling
 /// as the card's steps since nothing pass [`COOL`].
 pub const BATCH: usize = 8;
@@ -42,11 +43,13 @@ pub const COOL: f32 = 3000.0;
 pub const SHAPES: [(usize, usize, usize, usize); 4] =
     [(64, 32, 1, 2), (128, 48, 2, 4), (128, 64, 2, 4), (128, 96, 3, 4)];
 
-/// What a node can hold: the most parameters of a card, and the most cards.
+/// What a node can hold: the most parameters of a card, the most cards, and the windows of
+/// [`CTX`] tokens it judges by (fewer: quicker, and more often wrong).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     pub most: usize,
     pub keep: usize,
+    pub judge: usize,
 }
 
 /// A card a node keeps, with the chance it gave each byte of the judged text.
@@ -127,7 +130,7 @@ impl Node {
         if self.settled {
             return;
         }
-        self.judge = self.tape.windows(Use::Judge, CTX, JUDGE);
+        self.judge = self.tape.windows(Use::Judge, CTX, self.limits.judge);
         self.own = self.counted(&self.judge);
         for k in &mut self.kept {
             k.judged = k.card.chances(&self.judge);
@@ -206,8 +209,9 @@ impl Node {
         names.iter().filter_map(|n| self.kept.iter().find(|k| k.name == *n))
     }
 
-    /// Trains this node's line `steps` further and offers the child: whether it was kept.
-    pub fn work(&mut self, steps: usize) -> bool {
+    /// Trains this node's line `steps` further, beginning one if it has none: whether it could
+    /// (it needs text to learn from, and a shape that fits).
+    pub fn train(&mut self, steps: usize) -> bool {
         self.settle();
         if self.learn.is_empty() {
             return false;
@@ -221,15 +225,47 @@ impl Node {
             line.trainer.step(&batch, LR * warm * cool, 1.0);
             (line.since, line.steps) = (line.since + 1, line.steps + 1);
         }
+        line.idle += steps;
+        self.line = Some(line);
+        true
+    }
+
+    /// Offers this node's line as it stands, by the rule every card is kept by: whether the
+    /// child was kept. A line that has trained [`RIPEN`] steps with nothing kept is dropped.
+    pub fn offer(&mut self) -> bool {
+        let Some(mut line) = self.line.take() else { return false };
         let model = line.trainer.model.clone();
         let card = Card { parent: line.from, maker: self.who.clone(), steps: line.steps, model };
         let name = card.name();
         let kept = self.hear(card);
-        (line.from, line.idle) = if kept { (name, 0) } else { (line.from, line.idle + steps) };
+        if kept {
+            (line.from, line.idle) = (name, 0);
+        }
         if line.idle < RIPEN {
             self.line = Some(line);
         }
         kept
+    }
+
+    /// [`Node::train`], then [`Node::offer`].
+    pub fn work(&mut self, steps: usize) -> bool {
+        self.train(steps) && self.offer()
+    }
+
+    /// The steps of the card this node's line is training, since nothing (0: no line).
+    pub fn steps(&self) -> u64 {
+        self.line.as_ref().map_or(0, |l| l.steps)
+    }
+
+    /// The bits this node's counts alone spend on the judged text.
+    pub fn counts_bits(&mut self) -> f64 {
+        self.settle();
+        mix::bits(&[&self.own])
+    }
+
+    /// The bytes this node has to learn from.
+    pub fn learned(&self) -> usize {
+        self.learn.iter().map(|n| self.tape.chunks[n].len()).sum()
     }
 
     /// A new line: half the time from the kept card that reads the judged text best alone, else

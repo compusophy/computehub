@@ -783,6 +783,26 @@ fn the_meshs_snapshots_and_frames_come_back_whole() {
     let finder = Finder { who: "4fc03512 a".into(), finds: 3, gain: 1 << 40 };
     let rung = Rung { best: vec![1; 36], owners: vec![0, 0], finders: vec![finder] };
     let colony = Colony { on: true, free: false, cores: 4, rungs: vec![rung, Rung::default()] };
+    let card = crate::pool::Card {
+        name: u64::MAX,
+        parent: 7,
+        maker: "4fc03512 a".into(),
+        steps: 2500,
+        params: 75_120,
+    };
+    let loom = crate::pool::Loom {
+        on: true,
+        cores: 1,
+        bits: 45_352,
+        counts: 50_287,
+        judged: 31_597,
+        learned: 1 << 20,
+        steps: 2600,
+        sent: 1 << 33,
+        cards: vec![card],
+        ledger: vec![("4fc03512 a".into(), 3617)],
+        ..Default::default()
+    };
     let job = Job {
         name: "fractal".into(),
         mine: true,
@@ -821,6 +841,7 @@ fn the_meshs_snapshots_and_frames_come_back_whole() {
         }],
         key: "sha-256 4F:C0:35".into(),
         colony: Some(colony),
+        loom: Some(loom),
     };
     let bytes = snap.encode();
     assert_eq!((bytes[0], Snap::decode(&bytes)), (VERSION, Some(snap.clone())));

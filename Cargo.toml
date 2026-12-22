@@ -159,6 +159,13 @@ opt-level = 3
 [profile.release.package.compusophy-circles]
 opt-level = 3
 
+# The loom's node reads every card it hears over all its judged text: speed again.
+[profile.dev.package.compusophy-loom]
+opt-level = 3
+
+[profile.release.package.compusophy-loom]
+opt-level = 3
+
 # applang's interpreter and what drives it (its front end and budgets, the probe, the smoke
 # test, iq's mutants and scripts) run thousands of programs in tests: verifying the committed
 # IQ suite grades every mutant of every task. Unoptimized, that was most of a 35-minute CI, and

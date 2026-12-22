@@ -4,7 +4,7 @@
 //! ```text
 //! u8 VERSION | u32 at (page ms) | str pairing | str code | u16 n, n device | u8 has job, job
 //!         | str serve | str serving | u8 has answer, answer | str testing | u16 m, m bond
-//!         | str key | u8 has colony, colony
+//!         | str key | u8 has colony, colony | u8 has loom, loom
 //! device: str name | str kind | u16 cores | u32 ram_mb | u32 quota_mb | u8 gpu | u32 up_ms
 //!         | u8 known | u16 workers | u16 busy | u32 chunks | u64 units | u32 rtt | u64 tx
 //!         | u64 rx | u32 up | u32 down | str model | u32 tok | u32 ctx | u32 cpu1 | u32 cpun
@@ -17,6 +17,9 @@
 //!         | u32 mem | u32 tested | u8 floor
 //! colony: u8 on | u8 free | u16 cores | u16 m, m rung
 //! rung:   bytes best | bytes owners | u16 k, k (str who | u32 finds | u64 gain)
+//! loom:   u8 on | u8 free | u16 cores | u64 bits | u64 counts | u32 judged | u32 learned
+//!         | u64 steps | u64 sent | u64 got | u16 m, m (u64 name | u64 parent | str maker
+//!         | u32 steps | u32 params) | u16 k, k (str maker | u64 bits)
 //! ```
 //!
 //! Device 0 is this tab, the rest each linked tab in the order it joined. Counts (`chunks`,
@@ -27,7 +30,7 @@
 use crate::{Out, Reader};
 
 /// The format's version, a snapshot's first byte.
-pub const VERSION: u8 = 9;
+pub const VERSION: u8 = 10;
 /// A linked device's [`Bond::state`]: not reached (its tab closed, or not found yet), being
 /// reached (the link opening), here, or disconnected by this device (the link kept).
 pub const OFFLINE: u8 = 0;
@@ -63,6 +66,40 @@ pub struct Snap {
     pub key: String,
     /// The colony as this device knows it, once it was wanted here or heard of on a link.
     pub colony: Option<Colony>,
+    /// The loom on this device, once it was wanted here or heard of on a link.
+    pub loom: Option<Loom>,
+}
+
+/// The loom on this device (the pool's `loom`): whether it runs now (someone wants it), is let
+/// loose here, and the cores this device gives it; what its node last said: the bits its mix and
+/// its counts alone spend on the text it judges by, that text's bytes, the bytes it learns from
+/// and the steps of the card it is training; the bytes of cards sent and got on links; the
+/// cards it keeps; and the bits each maker's cards saved it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Loom {
+    pub on: bool,
+    pub free: bool,
+    pub cores: u16,
+    pub bits: u64,
+    pub counts: u64,
+    pub judged: u32,
+    pub learned: u32,
+    pub steps: u64,
+    pub sent: u64,
+    pub got: u64,
+    pub cards: Vec<Card>,
+    pub ledger: Vec<(String, u64)>,
+}
+
+/// A card a node keeps: its name, the card it grew from (0: nothing), who made it (their
+/// device's id and, after a space, its name), its training steps and its parameters.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Card {
+    pub name: u64,
+    pub parent: u64,
+    pub maker: String,
+    pub steps: u32,
+    pub params: u32,
 }
 
 /// The colony on this device (the pool's `colony`): whether it runs now (someone wants it), is
@@ -225,6 +262,17 @@ impl Snap {
                 r.finders.iter().for_each(|f| _ = o.str(&f.who).u32(f.finds).u64(f.gain));
             }
         }
+        o.u8(self.loom.is_some().into());
+        if let Some(l) = &self.loom {
+            o.u8(l.on.into()).u8(l.free.into()).u16(l.cores).u64(l.bits).u64(l.counts);
+            o.u32(l.judged).u32(l.learned).u64(l.steps).u64(l.sent).u64(l.got);
+            o.u16(l.cards.len() as u16);
+            for c in &l.cards {
+                o.u64(c.name).u64(c.parent).str(&c.maker).u32(c.steps).u32(c.params);
+            }
+            o.u16(l.ledger.len() as u16);
+            l.ledger.iter().for_each(|(maker, bits)| _ = o.str(maker).u64(*bits));
+        }
         o.0
     }
 
@@ -320,10 +368,32 @@ impl Snap {
                 Some(Colony { on, free, cores, rungs })
             }
         };
+        let loom = match r.bool()? {
+            false => None,
+            true => Some(Loom::get(&mut r)?),
+        };
         #[rustfmt::skip]
         let snap = Snap { at, pairing, code, devices, job, serve, serving, answer, testing, bonds,
-            key, colony };
+            key, colony, loom };
         r.0.is_empty().then_some(snap)
+    }
+}
+
+impl Loom {
+    fn get(r: &mut Reader<'_>) -> Option<Loom> {
+        let (on, free, cores) = (r.bool()?, r.bool()?, r.u16()?);
+        let (bits, counts, judged, learned) = (r.u64()?, r.u64()?, r.u32()?, r.u32()?);
+        let (steps, sent, got) = (r.u64()?, r.u64()?, r.u64()?);
+        let card = |r: &mut Reader<'_>| {
+            let (name, parent, maker) = (r.u64()?, r.u64()?, r.str()?);
+            Some(Card { name, parent, maker, steps: r.u32()?, params: r.u32()? })
+        };
+        let cards = (0..r.u16()?).map(|_| card(r)).collect::<Option<_>>()?;
+        let ledger = (0..r.u16()?).map(|_| Some((r.str()?, r.u64()?))).collect::<Option<_>>()?;
+        #[rustfmt::skip]
+        let loom = Loom { on, free, cores, bits, counts, judged, learned, steps, sent, got, cards,
+            ledger };
+        Some(loom)
     }
 }
 

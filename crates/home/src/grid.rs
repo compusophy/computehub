@@ -18,9 +18,9 @@ use crate::place::{self, Dims, Place};
 
 /// The built-in apps in the home screen's first order (those the registry knows).
 #[rustfmt::skip]
-pub const APPS: [&str; 18] = ["studio", "assistant", "terminal", "files", "editor",
-    "activity", "circles", "settings", "feedback", "about", "welcome", "monitor", "wyrm",
-    "wandfall", "battlestation", "shop", "grandfather", "clock"];
+pub const APPS: [&str; 19] = ["studio", "assistant", "terminal", "files", "editor",
+    "activity", "circles", "loom", "settings", "feedback", "about", "welcome", "monitor",
+    "wyrm", "wandfall", "battlestation", "shop", "grandfather", "clock"];
 /// Travel before a pressed icon is carried: a mouse's, and a finger's once it picked one up.
 const MOUSE_PX: f32 = 4.0;
 const FINGER_PX: f32 = 8.0;

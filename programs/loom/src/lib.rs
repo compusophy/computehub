@@ -16,17 +16,20 @@
 //! is not, and what each node holds only gets better: the one rule, between a node and its own
 //! work as between nodes. It goes on when the device that began it leaves.
 //!
-//! All of it is plain Rust that asks nothing of an operating system: no clock, no file, no
-//! chance but a seed.
+//! All of that is plain Rust that asks nothing of an operating system: no clock, no file, no
+//! chance but a seed. In the browser the pool program runs a node on a core ([`member`]) and
+//! carries its cards between tabs, and [`view`] is its window.
 
 #![forbid(unsafe_code)]
 
 pub mod card;
+pub mod member;
 pub mod mix;
 pub mod node;
 pub mod tape;
 #[cfg(test)]
 mod tests;
+pub mod view;
 
 pub use card::Card;
 pub use node::{Limits, Node};

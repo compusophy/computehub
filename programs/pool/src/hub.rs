@@ -20,6 +20,7 @@ use uiwire::relay::{Frame, to_desk, to_pool};
 use uiwire::{Event, Request};
 
 use crate::colony::{self, FIND, GIVES};
+use crate::loom;
 use crate::msg::Msg;
 use crate::pool::{Act, Info, Pool};
 
@@ -52,6 +53,8 @@ enum Op {
     Answer,
     /// A job's chunks to fetch for process `.0`: its program and the lines a chunk holds.
     Fetch(u32, String, usize),
+    /// The text every node of the loom starts from ([`loom::SEED`]).
+    Tape,
     /// A chat to the model this tab shares: its body goes to the pool as it comes.
     Model,
     /// What the model's server says of itself: gathered, then to the pool.
@@ -182,10 +185,11 @@ impl Hub {
             kept = [&kept, "\n", TESTED, &n].concat();
         }
         self.kept_test = m;
-        for l in self.pool.colony_lines() {
+        for l in self.pool.colony_lines().into_iter().chain(self.pool.loom_lines()) {
             kept = [&kept, "\n", &l].concat();
         }
-        (self.pool.colony.fresh, self.next_keep) = (false, self.now + KEEP);
+        (self.pool.colony.fresh, self.pool.loom.fresh) = (false, false);
+        self.next_keep = self.now + KEEP;
         self.send(to_desk::PINS, 0, kept.trim_start_matches('\n').as_bytes());
     }
 
@@ -217,7 +221,7 @@ impl Hub {
                 let cores = cores.min(1024) as u16;
                 let info = Info { name, kind, cores, ram_mb, gpu, ..Info::default() };
                 self.pool = Pool::new(info);
-                let ours = [SERVE, TESTED, KEY, bond::BOND, GIVES, FIND];
+                let ours = [SERVE, TESTED, KEY, bond::BOND, GIVES, FIND, loom::GIVES];
                 let ours = |l: &&str| ours.iter().any(|p| l.starts_with(p));
                 let (kept, pins): (Vec<&str>, _) = lines.partition(ours);
                 self.pins = pins.into_iter().map(String::from).collect();
@@ -226,7 +230,9 @@ impl Hub {
                 self.own_fp = key.unwrap_or("").into();
                 self.pool.me.id = id(&self.own_fp);
                 kept.iter().for_each(|l| self.pool.colony_line(l));
+                kept.iter().for_each(|l| self.pool.loom_line(l));
                 self.pool.colony.seed = colony::chance(&bond::nonce(self.now, wall()));
+                self.pool.loom.chance = self.pool.colony.seed;
                 let tested = kept.iter().rev().find_map(|l| l.strip_prefix(TESTED));
                 let n: Vec<u32> = tested
                     .map_or(Vec::new(), |t| t.split(' ').filter_map(|w| w.parse().ok()).collect());
@@ -379,7 +385,10 @@ impl Hub {
             Request::Test => self.pool.test(now),
             Request::Link { what } => self.link_ask(&what),
             Request::Memory => self.pool.test_memory(now),
-            Request::Colony { what } => _ = self.pool.colony(pid, &what, now),
+            Request::Colony { what } => match what.strip_prefix(loom::GIVES) {
+                Some(what) => _ = self.pool.loom(pid, what, now),
+                None => _ = self.pool.colony(pid, &what, now),
+            },
             // A job whose one chunk is `@<url> <per>`: its chunks are the lines of that
             // same-origin file, `per` a chunk (tab-joined), fetched first.
             Request::Job { name, chunks } if chunks.len() == 1 && chunks[0].starts_with('@') => {
@@ -394,7 +403,8 @@ impl Hub {
             }
             Request::Job { name, chunks } => {
                 // A colony's members take no chunks.
-                let word = name.bytes().all(|b| b.is_ascii_lowercase()) && name != colony::PROGRAM;
+                let member = name == colony::PROGRAM || name == loom::PROGRAM;
+                let word = name.bytes().all(|b| b.is_ascii_lowercase()) && !member;
                 let line =
                     |c: &String| c.len() <= LINE && c.bytes().all(|b| (0x20..0x7f).contains(&b));
                 let ok = !name.is_empty() && name.len() <= 32 && word && chunks.len() <= CHUNKS;
@@ -419,6 +429,9 @@ impl Hub {
         }
         if op == Op::Props {
             return self.pool.props(status, body);
+        }
+        if op == Op::Tape {
+            return self.pool.loom.seeded(Some(body).filter(|_| status == 200));
         }
         if let Op::Fetch(pid, name, per) = op {
             if status != 200 {
@@ -479,14 +492,23 @@ impl Hub {
         self.acts();
         // What a test measured (the CPU's half, then the memory too) is kept for this profile,
         // and the colony's news.
-        let news = self.pool.colony.fresh;
+        let news = self.pool.colony.fresh || self.pool.loom.fresh;
         if self.pool.me.measured != self.kept_test || (news && now >= self.next_keep) {
             self.keep();
+        }
+        // The loom's node starts from a text every device can get: fetched once it is wanted.
+        if self.pool.loom.seed == loom::Seed::Wanted {
+            self.pool.loom.seed = loom::Seed::Asked;
+            self.last_post += 1;
+            self.posts.push((self.last_post, Op::Tape, Vec::new()));
+            self.send(to_desk::FETCH, self.last_post, loom::SEED.as_bytes());
         }
         let mut to: Vec<u32> = Some(self.watcher).filter(|w| *w != 0).into_iter().collect();
         to.extend(self.pool.job.as_ref().map(|j| j.window).filter(|w| !to.contains(w)));
         let window = self.pool.colony.window;
         to.extend(Some(window).filter(|w| *w != 0 && self.pool.wanted(now) && !to.contains(w)));
+        let window = Some(self.pool.loom.window).filter(|w| *w != 0 && !to.contains(w));
+        to.extend(window.filter(|_| self.pool.loom_wanted(now)));
         let code = self.pairing.as_ref().filter(|p| p.host).map_or("", |p| p.code.as_str());
         let mut snap = self.pool.snap(now, &self.note, code);
         snap.bonds = self.bonds.iter().map(bond::Bond::shown).collect();
@@ -508,7 +530,7 @@ impl Hub {
         }
         let pairing = self.pairing.as_ref().map(|p| p.at.unwrap_or(p.until));
         let bye = self.bye.iter().map(|b| b.1).min();
-        let keep = Some(self.next_keep).filter(|_| self.pool.colony.fresh);
+        let keep = Some(self.next_keep).filter(|_| news);
         let due = [self.pool.due(), pairing, later, self.meet_due(), bye, keep];
         if let Some(t) = due.into_iter().flatten().min().filter(|&t| self.woken != Some(t)) {
             self.woken = Some(t);

@@ -17,6 +17,7 @@
 use circles::memory::{Finder, Rung};
 use circles::{Memory, Pack, Slice};
 
+use crate::loom;
 use crate::msg::Msg;
 use crate::pool::{Act, MAX_WORKERS, Pool, dec, num};
 
@@ -67,7 +68,7 @@ pub fn chance(nonce: &str) -> u64 {
 impl Pool {
     /// The name this device's finds carry: its id (from its key; none until a link has said it),
     /// then its name.
-    fn signed(&self) -> String {
+    pub(crate) fn signed(&self) -> String {
         [&self.me.id, " ", &self.me.name].concat().chars().take(NAME).collect()
     }
 
@@ -205,25 +206,42 @@ impl Pool {
             self.want(now);
         }
         self.tell();
+        self.loom_tend(now);
         self.staff(now);
     }
 
-    /// Whether the workers are the colony's members.
+    /// Whether the workers are the colony's members, or the loom's node.
     pub fn members(&self) -> bool {
-        self.program == PROGRAM
+        self.program == PROGRAM || self.program == loom::PROGRAM
     }
 
-    /// As many members as this device gives while the trail lasts; none once it ends, nor while a
-    /// job or a test has the cores (their idle workers end first).
-    fn staff(&mut self, now: u64) {
-        let wanted = self.wanted(now) && !self.busy();
+    /// As many members as this device gives while a trail lasts; none once it ends, nor while a
+    /// job or a test has the cores (their idle workers end first). A device's workers run one
+    /// program: the loom's node while its trail lasts and it is given a core, else the colony's
+    /// members; when that changes the workers of the other end first.
+    pub(crate) fn staff(&mut self, now: u64) {
+        let free = !self.busy();
+        let node = free && self.loom_wanted(now) && self.loom_given() > 0;
+        let (want, give) = match (node, free && self.wanted(now)) {
+            (true, _) => (loom::PROGRAM, self.loom_given()),
+            (_, true) => (PROGRAM, self.given()),
+            _ => ("", 0),
+        };
+        if self.members() && !want.is_empty() && self.program != want {
+            let gone: Vec<u32> = self.workers.drain(..).map(|w| w.pid).collect();
+            if !gone.is_empty() {
+                self.out.push(Act::Stop(gone));
+            }
+            self.program.clear();
+        }
+        let wanted = !want.is_empty();
         if self.program.is_empty() && wanted {
-            self.program = PROGRAM.into();
+            self.program = want.into();
         }
         if !self.members() {
             return;
         }
-        let give = usize::from(if wanted { self.given() } else { 0 });
+        let give = usize::from(give);
         if give < self.workers.len() {
             let gone = self.workers.split_off(give);
             self.out.push(Act::Stop(gone.into_iter().map(|w| w.pid).collect()));

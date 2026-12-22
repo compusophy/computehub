@@ -50,6 +50,7 @@ pub const ASSISTANT: &str = "/bin/assistant";
 pub const TERMINAL: &str = "/bin/terminal";
 pub const FRACTAL: &str = "/bin/fractal";
 pub const CIRCLES: &str = "/bin/circles";
+pub const LOOM: &str = "/bin/loom";
 /// Studio's icon (braces on violet), and that of every `.app` it runs.
 pub const STUDIO_ICON: AppIcon = AppIcon { glyph: Glyph::Studio, hue: Rgba::hex(0x8b7bff) };
 pub const APP_ICON: AppIcon = AppIcon { glyph: Glyph::Window, hue: Rgba::hex(0xf59e0b) };
@@ -59,6 +60,8 @@ pub const TERMINAL_ICON: AppIcon = AppIcon { glyph: Glyph::Terminal, hue: Rgba::
 pub const FRACTAL_ICON: AppIcon = AppIcon { glyph: Glyph::Mark, hue: Rgba::hex(0x22d3ee) };
 /// Circles', the colony's: circles packed in a square, on indigo.
 pub const CIRCLES_ICON: AppIcon = AppIcon { glyph: Glyph::Circles, hue: Rgba::hex(0x818cf8) };
+/// The loom's, the colony's model: the mark (many dots, one sphere) on rose.
+pub const LOOM_ICON: AppIcon = AppIcon { glyph: Glyph::Mark, hue: Rgba::hex(0xfb7185) };
 /// The clocks (the fractal shown: a grandfather clock holds a face, the shop holds both), as
 /// (name, title, size): one program, bin/clock.wasm, run as the name of its /bin marker, told the
 /// local zone (`tz=<minutes east>`).
@@ -153,6 +156,7 @@ pub fn open(name: &str, ai: &Ai) -> Option<Box<dyn App>> {
         _ if name == "circles" => {
             (vec![name.into()], "Circles".into(), CIRCLES_ICON, Some((440.0, 720.0)))
         }
+        _ if name == "loom" => (vec![name.into()], "Loom".into(), LOOM_ICON, Some((440.0, 640.0))),
         _ if name == "studio" => (vec![name.into()], "Studio".into(), STUDIO_ICON, STUDIO_SIZE),
         Some(p) => {
             let path = abs(p)?;
@@ -170,6 +174,7 @@ pub fn open(name: &str, ai: &Ai) -> Option<Box<dyn App>> {
         "terminal" => TERMINAL,
         "fractal" => FRACTAL,
         "circles" => CIRCLES,
+        "loom" => LOOM,
         _ => STUDIO,
     };
     let mut r = Remote::new(program, argv, ai);
@@ -178,6 +183,9 @@ pub fn open(name: &str, ai: &Ai) -> Option<Box<dyn App>> {
     }
     if name == "circles" {
         (r.own, r.compact) = (Some("bin/circles.wasm"), true);
+    }
+    if name == "loom" {
+        (r.own, r.compact) = (Some("bin/loom.wasm"), true);
     }
     (r.title, r.icon, r.size, r.view.follow) = (title, icon, size, name == "assistant");
     r.types = TYPING.contains(&name.split_once(':').map_or(name, |s| s.0));

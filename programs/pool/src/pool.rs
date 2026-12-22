@@ -20,6 +20,7 @@ use std::collections::VecDeque;
 use uiwire::pool::{self, Snap};
 
 use crate::colony::{Colony, Hearing};
+use crate::loom::{self, Loom};
 use crate::model::{Asking, Shared};
 use crate::msg::Msg;
 use crate::test::{Measured, Test};
@@ -204,6 +205,8 @@ pub struct Pool {
     pub clock: u32,
     /// This device in the colony.
     pub colony: Colony,
+    /// This device in the loom.
+    pub loom: Loom,
     pub out: Vec<Act>,
 }
 
@@ -277,6 +280,7 @@ impl Pool {
     pub fn unlinked(&mut self, link: u32, now: u64) {
         self.peers.retain(|p| p.link != link);
         self.lost(link);
+        self.loom_unlinked(link);
         if let Some(j) = &mut self.job {
             for i in (0..j.state.len()).rev() {
                 if matches!(j.state[i], State::Out(l, _) if l == link) {
@@ -475,6 +479,9 @@ impl Pool {
     }
 
     fn line(&mut self, pid: u32, line: &str, now: u64) {
+        if self.program == loom::PROGRAM {
+            return self.loom_member(pid, line, now);
+        }
         if self.members() {
             return self.member(pid, line, now);
         }
@@ -639,6 +646,7 @@ impl Pool {
         let Some(k) = self.peers.iter().position(|p| p.link == link) else { return };
         if !std::mem::replace(&mut self.peers[k].open, true) {
             self.trail(now, |l| l == link);
+            self.loom_trail(now, |l| l == link);
         }
         let p = &mut self.peers[k];
         p.last = now;
@@ -671,6 +679,10 @@ impl Pool {
                 self.found(&by, &pack);
                 self.tell();
             }
+            Msg::Loom { left } => self.loom_trailed(link, left, now),
+            Msg::Have { name, len } => self.loom_have(link, name, len),
+            Msg::Get { name } => self.loom_get(link, name),
+            Msg::Part { name, at, part } => self.loom_part(link, name, at, &part),
             Msg::Ask { ask, text } => self.write(link, ask, &text),
             Msg::Words { ask, text } => self.words(link, ask, &text),
             Msg::Answered { ask, tok, why } => self.finished(link, ask, tok, why),
@@ -913,10 +925,10 @@ impl Pool {
         let answer = self.asking.as_ref().map(|a| a.answer.clone());
         let testing = self.test.as_ref().map_or(String::new(), |t| t.note.clone());
         let (bonds, key, colony) = (Vec::new(), String::new(), self.shown(now));
-        let at = now as u32;
+        let (at, loom) = (now as u32, self.loom_shown(now));
         #[rustfmt::skip]
         let snap = Snap { at, pairing, code, devices, job, serve, serving, answer, testing, bonds,
-            key, colony };
+            key, colony, loom };
         snap
     }
 }
