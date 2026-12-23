@@ -332,6 +332,32 @@ carries the text back. Seen in a browser: a tab a minute old, begun with `state 
 no parser would take. What a visitor sees is what the model is: it gets better as the cards
 do.
 
+## The weakest adds to the strongest
+
+The claim, measured with the strongest thing at hand (`lab`'s `adds`): Qwen4-35B on the PC's
+3090 reads 11,378 bytes of the laptop's held-out text, shown two texts the node learned from
+first, a token at a time; its chance for a token is spread evenly over the token's bytes. The
+weak device is a node as above: 1.5 MB of text, its counts, and the eight ways of looking its
+dice kept after 2,000 tries on one thread.
+
+| who reads | bits a byte |
+|---|---|
+| the node's counts alone | 1.560 |
+| the node: counts and its eight cards | 1.097 |
+| the model alone | 0.406 |
+| the model and the node's counts | 0.400 |
+| the model and each of the node's cards beside it | 0.416 |
+| the model and the node's whole mix as one card | 0.382 |
+
+A node that reads 2.7 times worse than the model takes 5.8% off the model's bits. Its counts
+alone take 1.3%: what the dice found is most of what the weak device has to give, here as
+everywhere above. And how they are joined decides it: with every card of the node's set
+beside the model, the mix reads worse than the model alone, because a mix that hands a
+twentieth of its weight round ten cards after every byte takes it from the one that is far
+the best. A loom is itself a card: the node's mix first, as one voice, then that beside the
+model. (53 of the model's tokens, about one in sixty-five, fell outside the 64 chances it
+names at a place and were given half the least of those, which flatters the model a little.)
+
 ## What a device knows: counts add, and what that is worth
 
 The crowd above shares ways of looking, and each device fills them with its own text. So four

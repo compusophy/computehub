@@ -1323,6 +1323,11 @@ holds the idea, every measurement and what failed. In short:
   of a method cannot (2.8% fewer bits after 2,000 tries, still falling where methods are
   flat), and a model may write them too: a 35B model's looks were kept as often as the dice's
   and no oftener, at a twelfth of the speed.
+- **The weakest adds to the strongest, measured.** That 35B model reads the laptop's held-out
+  text at 0.406 bits a byte, a node with its counts and eight dice-made looks at 1.097; with
+  the node's whole mix as one card beside the model, 0.382: 5.8% off the strongest by a
+  device that reads 2.7 times worse. A loom is itself a card: each of the node's cards set
+  beside the model made it worse.
 - **The rules** (`programs/loom`), each node's own: keep a card only if your mix then reads
   held-out text in fewer bits, and credit its maker with them; tell what you kept; work by
   training a card further and offering the child to yourself by the same rule. Cards name the
