@@ -199,6 +199,15 @@ fn main() {
     if !nets {
         same(&members[0].node, &test, &counted[0], tested);
     }
+    // What the first node's cards would read with another share of the weight handed round.
+    let node = &members[0].node;
+    let read: Vec<Vec<f32>> =
+        node.kept.iter().map(|k| node.chances(k, &test, &counted[0])).collect();
+    let mut cards: Vec<&[f32]> = vec![&counted[0]];
+    cards.extend(read.iter().map(Vec::as_slice));
+    let shares = [0.02, 0.05, 0.07, 0.1, 0.15, 0.2, 0.3];
+    let each = shares.map(|s| format!("{s}: {:.4}", mix::shared(&cards, s) / tested as f64));
+    println!("with the share handed round at {}", each.join(", "));
 }
 
 /// Reads the test text with every method `node` keeps as itself and as the look it is: the

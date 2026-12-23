@@ -12,20 +12,26 @@ pub const SHARE: f64 = 0.05;
 /// The bits the mix of `cards` spends on a text: each card's chances for the text's bytes, in
 /// turn. No cards: none.
 pub fn bits(cards: &[&[f32]]) -> f64 {
+    shared(cards, SHARE)
+}
+
+/// [`bits`], with `share` of the weight handed round after each byte: for measuring what
+/// another share would read.
+pub fn shared(cards: &[&[f32]], share: f64) -> f64 {
     let mut bits = 0.0;
-    read(cards, |b| bits += b);
+    read(cards, share, |b| bits += b);
     bits
 }
 
 /// The bits the mix of `cards` spends on each byte of a text, in turn.
 pub fn each(cards: &[&[f32]]) -> Vec<f32> {
     let mut out = Vec::new();
-    read(cards, |b| out.push(b as f32));
+    read(cards, SHARE, |b| out.push(b as f32));
     out
 }
 
 /// Reads a text with the mix of `cards`: `spent` of the bits each byte cost, in turn.
-fn read(cards: &[&[f32]], mut spent: impl FnMut(f64)) {
+fn read(cards: &[&[f32]], share: f64, mut spent: impl FnMut(f64)) {
     let n = cards.len();
     if n == 0 {
         return;
@@ -42,7 +48,7 @@ fn read(cards: &[&[f32]], mut spent: impl FnMut(f64)) {
         let mix: f64 = w.iter().zip(&p).map(|(w, p)| w * p).sum::<f64>().max(1e-300);
         spent(-mix.log2());
         for (w, p) in w.iter_mut().zip(&p) {
-            *w = (1.0 - SHARE) * *w * p / mix + SHARE / n as f64;
+            *w = (1.0 - share) * *w * p / mix + share / n as f64;
         }
     }
 }

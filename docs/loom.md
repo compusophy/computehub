@@ -268,7 +268,20 @@ it judges by four times as long (64 KB): the dice go on finding, more cards hold
 longer judged text costs a way of looking almost nothing and chooses better. Four nodes on
 the same text that tell each other what they keep are all at 1.087 after 3,000 tries each,
 where one alone is at 1.098 after 12,000 and 1.092 after 20,000: a search by dice over
-programs is shared by as many as join, as it was over methods.
+programs is shared by as many as join, as it was over methods. With 16 cards and the 64 KB
+judged text, four nodes are at 1.061 to 1.066 after 1,500 tries each, 28 minutes, where one
+node with 16 cards took 40,000 tries and an hour to get there. And text is worth more than
+tries: one node with those settings on 4 MB of the laptop's programs reads at 1.022 after
+6,000 tries, on all 5.3 MB at 1.025 after 4,000 (other test text each time, the same kind).
+
+The share of weight the mix hands round after each byte (a twentieth) is near its best: on
+this text and these cards 0.02 reads 1.121, 0.05 1.110, 0.07 1.111, 0.1 1.116; on the tab's
+400 KB a tenth to a seventh would read 1% better (`mix::shared`, printed at the end of a
+simulator run). Mixing a node's own cards in two levels (those that read all the text with
+the counts as one voice, those that read only the text at hand as another) reads no better
+than all of them side by side (1.114 against 1.110, 1.107 against 1.100): cards of one
+strength mix flat; it is a voice far stronger than the rest that wants the rest joined
+first (below).
 
 **What one device found, every device starts from.** The sixteen looks the laptop's node
 kept after 40,000 tries are now tried by every node that changes looks, after the ten known
