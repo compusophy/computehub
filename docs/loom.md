@@ -185,7 +185,19 @@ So the weakest device's best gift is a method: seconds to find, bytes to send, c
 every device that hears it on its own text. Next: a richer language of sights, a model that
 writes methods (held to dice that deal out the same parts again), applang's own lexer and
 parser as a card (it needs the plain counts' whole spread of chances, and the lexer out of the
-lab), and a mix that weighs a card by where it is sure.
+lab).
+
+**A better mix is a small lever** (`lab`'s `mixlab`, the 16 methods of the 36-second run held
+still, 33,794 test bytes). The mix as it is adds the cards' chances, so it is never surer than
+its surest card: 1.143. One that multiplies them (each card's chance raised to a weight learned
+as the text is read) reads 1.124 cold and 1.107 once its weights have settled on the judged
+text, 1.102 with weights picked by the kind of the last byte: 3% better, for every card's
+chance of every byte at every place (257 numbers where the mix as it is needs one). Deciding a
+byte a bit at a time, as the compressors that mix many models do: 1.120. Two ideas made it
+worse: stacking the methods so each sharpens what the others made (1.48 at best: a common
+sight overrules a rarer, better one), and making a method defer more to the plain counts (1.154
+to 1.196 to 1.373 as it defers 3 and 100 times more). So a method should say what it sees
+outright and the mix should choose between them, as now; the mix stays.
 
 ## In the OS
 

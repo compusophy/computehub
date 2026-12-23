@@ -203,6 +203,18 @@ impl Counts {
         (seen as f32 + kinds * base) / (next.total as f32 + kinds)
     }
 
+    /// The chance of every token after `sight`, into `out`, where the plain counts give them
+    /// `base`: [`Counts::chance`] of each, all at once (the end token is no byte: only theirs).
+    fn spread(&self, sight: u64, base: &[f32], out: &mut [f32]) {
+        out.copy_from_slice(base);
+        let Some(next) = self.0.get(&sight) else { return };
+        let all = next.total as f32 + next.by.len() as f32;
+        out.iter_mut().for_each(|p| *p *= next.by.len() as f32 / all);
+        for &(b, c) in &next.by {
+            out[usize::from(b)] += c as f32 / all;
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -343,6 +355,36 @@ impl Method {
                     }
                 } else if self.here {
                     here.add(scan.sight(self), b);
+                }
+                scan.step();
+            }
+        }
+        out
+    }
+}
+
+impl Method {
+    /// The chance this method gives every token after each token of each window but its last,
+    /// in turn, a row of `VOCAB` each: `base` is the plain counts' rows for the same places.
+    /// What [`Method::chances`] says of the token that came is in its row.
+    pub fn spreads(&self, counts: &Counts, windows: &[Vec<u32>], base: &[f32]) -> Vec<f32> {
+        let v = crate::VOCAB;
+        let mut out = vec![0.0; base.len()];
+        let mut rows = base.chunks_exact(v).zip(out.chunks_exact_mut(v));
+        for w in windows {
+            let text = bytes(w);
+            let skip = usize::from(w.first().is_some_and(|t| *t < 256));
+            let mut scan = Scan::new(&text);
+            let mut here = Counts::default();
+            for (i, &b) in text.iter().enumerate() {
+                let sight = scan.sight(self);
+                if i >= skip {
+                    let Some((base, row)) = rows.next() else { return out };
+                    let seen = if self.here { &here } else { counts };
+                    seen.spread(sight, base, row);
+                }
+                if self.here {
+                    here.add(sight, b);
                 }
                 scan.step();
             }

@@ -79,6 +79,22 @@ impl Ngram {
         p
     }
 
+    /// The chance of every token after `ctx`, into `out` (as long as the vocab): what
+    /// [`Ngram::prob`] says of each, all at once.
+    pub fn spread(&self, ctx: &[u32], out: &mut [f32]) {
+        out.fill(1.0 / self.vocab as f32);
+        for k in 0..self.n.min(ctx.len() + 1) {
+            let Some(next) = self.counts[k].get(&key(&ctx[ctx.len() - k..])) else { break };
+            let (kinds, all) = (next.by.len() as f32, next.total as f32 + next.by.len() as f32);
+            out.iter_mut().for_each(|p| *p *= kinds / all);
+            for &(w, c) in &next.by {
+                if let Some(p) = out.get_mut(w as usize) {
+                    *p += c as f32 / all;
+                }
+            }
+        }
+    }
+
     /// The mean of `-ln p` over every token of each sequence but its first, in nats.
     pub fn loss(&self, seqs: &[Vec<u32>]) -> f64 {
         let (mut sum, mut count) = (0f64, 0usize);
