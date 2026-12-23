@@ -56,6 +56,31 @@ pub const COOL: f32 = 3000.0;
 pub const SHAPES: [(usize, usize, usize, usize); 4] =
     [(64, 32, 1, 2), (128, 48, 2, 4), (128, 64, 2, 4), (128, 96, 3, 4)];
 
+/// Looks that dice found: what one node on a laptop kept after 40,000 tries on 1.5 MB of
+/// programs (docs/loom.md), written by the registers every device knows. A node that changes
+/// looks tries them after the known methods, each by the rule every card is kept by: what one
+/// device found, every device starts from. Their maker's name, as a card says it.
+#[rustfmt::skip]
+pub const FOUND: [&str; 16] = [
+    "see last & 16777215, min(depth, 15) @here",
+    "see prev, min(ind, 31) @tape",
+    "see last & 65535, first, min(depth, 15), min(ind, 31) @tape",
+    "see word, last & 255 @here",
+    "see last & 65535, min(ind, 31), min(depth, 15), word @here",
+    "see last & 65535, first, min(depth, 15), last @tape",
+    "r = wordy && !word ? r << 8 | last : r; see last & 65535, min(ind, 31), r & 16777215, word @tape",
+    "r = !letter ? mix(r, b) : 0; r2 = b == ':' ? mix(r2, b) : r2; see r, r2, min(depth, 15), word @tape",
+    "word = wordy ? mix(word, back(1)) : 0; r = !lower ? mix(r, b) : 0; see word, last & 255, r @here",
+    "last = last << 7 | b; r = !nl ? last : r; r2 = nl ? 0 : wordy ? r : r2; see last & 16777215, r, r2 @tape",
+    "word = wordy(back(1)) ? mix(word, b) : 0; see last & 65535, word @here",
+    "r = nl ? 0 : letter ? min(r + 1, 255) : r; see last & 16777215, min(depth, 15), min(col, 63), min(r, 15) @tape",
+    "r = !letter ? mix(r, b) : 0; r2 = open ? 0 : !wordy && word ? r2 << 8 | first : r2; see r, first, r2 & 16777215, word @tape",
+    "r = nl ? 0 : !blank ? r << 8 | mark : r; r2 = !wordy ? mix(r2, b) : 0; see r2, min(depth, 15), mark, r & 16777215 @tape",
+    "r2 = open ? 0 : !wordy && word ? r2 << 8 | first : r2; see last & 65535, min(ind, 31), min(depth, 15), r2 & 16777215 @tape",
+    "r = b == '(' ? 0 : !wordy && ind ? mix(r, b) : r; see last & 65535, r, min(depth, 15), min(ind, 31) @tape",
+];
+pub const FINDER: &str = "0 a laptop's dice";
+
 /// What a node can hold: the most parameters of a network, the most cards, and the bytes of
 /// text it judges by (fewer: quicker, and more often wrong).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +140,8 @@ pub struct Node {
     settled: bool,
     line: Option<Line>,
     seeds: Vec<Method>,
+    /// How many of the looks that dice found ([`FOUND`]) this node has tried.
+    found: usize,
     rng: Rng,
     threads: usize,
 }
@@ -142,6 +169,7 @@ impl Node {
             settled: true,
             line: None,
             seeds: Method::seeds(),
+            found: 0,
             rng: Rng::new(seed),
             threads,
         }
@@ -418,7 +446,12 @@ impl Node {
             return false;
         }
         if self.looks && self.seeds.is_empty() {
-            return self.program();
+            // The looks dice found before, then this node's own dice.
+            let Some(text) = FOUND.get(self.found) else { return self.program() };
+            self.found += 1;
+            let Ok(look) = Look::parse(text) else { return false };
+            let body = Body::Look(look);
+            return self.hear(Card { parent: 0, maker: FINDER.into(), steps: 0, body });
         }
         let (method, parent) = match self.seeds.pop() {
             Some(m) => (m, 0),
@@ -457,6 +490,12 @@ impl Node {
         };
         let body = Body::Look(look);
         self.hear(Card { parent, maker: self.who.clone(), steps: 0, body })
+    }
+
+    /// This node tries none of the looks dice found before ([`FOUND`]): its own dice alone,
+    /// as the lab measures them.
+    pub fn bare(&mut self) {
+        self.found = FOUND.len();
     }
 
     /// The steps of the card this node's line is training, since nothing (0: no line).

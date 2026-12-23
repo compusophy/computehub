@@ -25,7 +25,10 @@
 //! card that is a way of looking, not a network). Or in `*`: methods only, no network trained.
 //! Or in `~`: as `*`, and what a node keeps it changes as looks (`look`: programs), not as
 //! methods. `KEEP=n` in the environment lets a strong node keep n cards, `JUDGE=n` has it judge by
-//! n bytes of text, `SEED=n` gives the nodes other dice. An arm of ways only
+//! n bytes of text, `SEED=n` gives the nodes other dice, and `GIVEN=file` has every node hear
+//! the looks in that file, a line each, before it tries anything of its own. `BARE=1` has the
+//! nodes try none of the looks dice found before (`loom::node::FOUND`): their own dice alone,
+//! as the runs in docs/loom.md up to 2026-12-23 were. An arm of ways only
 //! ends by reading the test text with every method kept as the look it is, which must give the
 //! same bits.
 //!
@@ -89,6 +92,9 @@ fn main() {
             let seed = seed.unwrap_or(0) * 1000 + 1 + i as u64;
             let mut node = Node::new(&format!("n{i}"), limits, seed, THREADS);
             node.looks = looks;
+            if std::env::var("BARE").is_ok() {
+                node.bare();
+            }
             for (k, t) in texts.iter().enumerate() {
                 // Split: text to learn from goes to one node each; text to judge and test by, to all.
                 let mine = parts == 1 || k % parts == i;
@@ -99,6 +105,14 @@ fn main() {
                         node.lent.push(chunk.to_vec());
                     }
                 }
+            }
+            // Looks given from the start, as a link might give them.
+            let given = std::env::var("GIVEN").ok().and_then(|f| std::fs::read_to_string(f).ok());
+            for look in
+                given.iter().flat_map(|g| g.lines()).filter_map(|l| look::Look::parse(l).ok())
+            {
+                let body = loom::card::Body::Look(look.tidy());
+                node.hear(loom::Card { parent: 0, maker: "given".into(), steps: 0, body });
             }
             let leaves = if arm == "leave" && i == 0 { ticks / 2 } else { 0 };
             Member { node, every: if weak { 4 } else { 1 }, leaves }

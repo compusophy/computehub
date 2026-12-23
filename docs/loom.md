@@ -270,6 +270,17 @@ the same text that tell each other what they keep are all at 1.087 after 3,000 t
 where one alone is at 1.098 after 12,000 and 1.092 after 20,000: a search by dice over
 programs is shared by as many as join, as it was over methods.
 
+**What one device found, every device starts from.** The sixteen looks the laptop's node
+kept after 40,000 tries are now tried by every node that changes looks, after the ten known
+methods and before its own dice (`loom::node::FOUND`, their maker written "a laptop's dice",
+each kept or refused by the rule every card is kept by). They were found on the laptop's
+1.5 MB; on other text, the 400 KB every tab starts from, a node as a tab has it (12 cards,
+5 KB judged, three seeds): after 30 tries 1.463, 1.461 and 1.467 bits a byte where it was at
+1.582, 1.618 and 1.565, and it had reached only 1.525, 1.511 and 1.520 by 300 tries of its
+own. A way of looking found on one text is worth having on another, at once: what the dice
+of one device find is every device's from then on. (`BARE=1` in the simulator gives a node
+its own dice alone, as every run above was made.)
+
 **The rule to keep a card got stricter**, from what the browser showed: a look and the method
 it is like were both kept. The mix starts every card at the same weight, so the same card
 twice is that card weighed twice, which saves a few bits and says nothing new; a method could
@@ -446,8 +457,10 @@ its node and every card: thirty seconds later it read at 2.037, 19.7% under coun
 three cards the other tab had kept, one of them its own from before the reload. What a device
 made comes back to it from its links.
 
-A node in a tab tries a method with every slice of training, keeps up to twelve cards, and its
-window shows each method as its own text and what it was changed from. In a browser, thirty
+A node in a tab tries a way of looking with every slice of training (the known methods, the
+looks dice found before, then looks by its own dice), keeps up to twelve cards, and its
+window shows each method as its own text and what it was changed from, each look as its
+program. In a browser, thirty
 seconds after the window opened: 1.669 bits a byte against 2.502 for counting alone, a third
 of the bits saved, by eleven methods and one network (networks alone had saved 8% in fifty
 seconds).

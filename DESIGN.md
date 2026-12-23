@@ -1321,7 +1321,9 @@ holds the idea, every measurement and what failed. In short:
   loop, no memory, no call out, whole numbers only: it always ends and sees the same on every
   device, so a stranger's runs as it comes. Dice over looks go where the eleven fixed parts
   of a method cannot (2.8% fewer bits after 2,000 tries, still falling where methods are
-  flat), and a model may write them too: a 35B model's looks were kept as often as the dice's
+  flat); the sixteen a laptop found in an hour every node now starts from (on other text, a
+  fresh node reads at once better than it did after 300 tries of its own); and a model may
+  write them too: a 35B model's looks were kept as often as the dice's
   and no oftener, at a twelfth of the speed.
 - **The weakest adds to the strongest, measured.** That 35B model reads the laptop's held-out
   text at 0.406 bits a byte, a node with its counts and eight dice-made looks at 1.097; with

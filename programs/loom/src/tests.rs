@@ -700,6 +700,7 @@ fn a_node_reads_better_for_what_its_neighbors_lend_and_credits_them() {
     let node = |who: &str, seed: u64, me: usize| {
         let mut n = Node::new(who, limits, seed, 1);
         n.looks = true;
+        n.bare();
         (0..900).for_each(|i| {
             let (owner, text) = told(i);
             let learns = role(crate::tape::name(text.as_bytes())) == Use::Learn;
@@ -736,4 +737,48 @@ fn a_node_reads_better_for_what_its_neighbors_lend_and_credits_them() {
     let before = a.bits().0;
     a.learn(told(9000).1.as_bytes());
     assert!(a.bits().0 > 0.0 && a.bits().0 < 1.2 * before);
+}
+
+#[test]
+fn the_looks_dice_found_are_looks_and_a_node_begins_with_them() {
+    use crate::node::{FINDER, FOUND};
+    let looks: Vec<look::Look> = FOUND.iter().filter_map(|t| look::Look::parse(t).ok()).collect();
+    assert_eq!(looks.len(), FOUND.len(), "each one parses");
+    assert!(looks.iter().all(|l| l.fits() && l.tidy() == *l));
+    let texts: std::collections::BTreeSet<String> = looks.iter().map(look::Look::text).collect();
+    assert_eq!(texts.len(), FOUND.len(), "no two are one look");
+    // As cards they travel, and to a stranger: none is past what a public link takes.
+    let card = |l: &look::Look| Card {
+        parent: 0,
+        maker: FINDER.into(),
+        steps: 0,
+        body: Body::Look(l.clone()),
+    };
+    assert!(
+        looks
+            .iter()
+            .all(|l| Card::read(&card(l).bytes(), 0).is_some() && card(l).bytes().len() <= 512)
+    );
+    // A node that changes looks tries them after the known methods; one told not to, never.
+    let named = |i: usize| {
+        let name: String =
+            (0..6).map(|k| char::from(b'a' + ((i * 7 + k * 11) % 26) as u8)).collect();
+        format!(
+            "state {name}{i} = {i};\nlabel {name}{i};\nbutton \"Add\" {{ {name}{i} = {name}{i} + 1; }}\n"
+        )
+    };
+    let node = |bare: bool| {
+        let mut n = Node::new("a", Limits { keep: 8, ..LIMITS }, 1, 1);
+        n.looks = true;
+        if bare {
+            n.bare();
+        }
+        (0..200).for_each(|i| n.learn(named(i).as_bytes()));
+        (0..10 + FOUND.len()).for_each(|_| _ = n.propose());
+        n
+    };
+    let (with, without) = (node(false), node(true));
+    let found = |n: &Node| n.kept.iter().filter(|k| k.card.maker == FINDER).count();
+    assert!(found(&with) >= 1 && found(&without) == 0, "{} kept", found(&with));
+    assert!(with.ledger.get(FINDER).is_some_and(|bits| *bits > 0.0));
 }
