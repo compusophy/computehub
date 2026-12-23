@@ -110,8 +110,8 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
             hex(c.text().unwrap_or_default().as_bytes())
         );
     }
-    for k in m.node.news(m.told).filter(|k| k.card.maker == m.node.who) {
-        let _ = write!(out, " c{}", hex(&k.card.bytes()));
+    for card in m.node.news(m.told).filter(|c| c.maker == m.node.who) {
+        let _ = write!(out, " c{}", hex(&card.bytes()));
     }
     m.told = m.node.told.len();
     for (maker, bits) in &m.node.ledger {

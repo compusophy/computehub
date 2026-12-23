@@ -8,6 +8,10 @@
 //!   is credited with the bits saved. Past what the node can hold, the card it would miss
 //!   least goes.
 //! - **Tell** ([`Node::news`]): what it kept, to each neighbor that has not heard.
+//! - **Lend** ([`Node::lend`]): for a way of looking it keeps, what its own text said after
+//!   that look's sights, as a card to tell. Counts add, so a neighbor that takes it knows, for
+//!   that look, what both texts know; it is taken by the rule every card is kept by, and the
+//!   lender credited with the bits it saved.
 //! - **Work**: it trains a network further ([`Node::train`]), half the time the best it knows
 //!   and half the time a new one, and offers the child to itself by the rule above
 //!   ([`Node::offer`]); a network has to ripen before it can add anything, so a line is dropped,
@@ -26,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use look::Look;
 use tiny::{Config, Model, Ngram, Rng, Trainer};
 
-use crate::card::{Body, Card};
+use crate::card::{Body, Card, Table};
 use crate::method::{Counts, Method};
 use crate::tape::{Tape, Use, tokens};
 use crate::way::Way;
@@ -61,14 +65,16 @@ pub struct Limits {
     pub judge: usize,
 }
 
-/// A card a node keeps, with the chance it gave each byte of the judged text, and a method's
-/// counts over this node's text.
+/// A card a node keeps, with the chance it gave each byte of the judged text, a way of
+/// looking's counts (over this node's text, and what cards lent it), and the other cards whose
+/// lent counts for the same look are folded into them.
 #[derive(Clone, Debug)]
 pub struct Kept {
     pub name: u64,
     pub card: Card,
     judged: Vec<f32>,
     pub(crate) counts: Counts,
+    pub with: Vec<(u64, Card)>,
 }
 
 /// The line a node is working: the card it goes on from, the training, the card's steps since
@@ -98,6 +104,9 @@ pub struct Node {
     /// each, added), before lending is built: the lab measures with it what lending is worth.
     pub lent: Vec<Vec<u8>>,
     seen: BTreeSet<u64>,
+    /// The cards this node lends its counts by, and the looks it has lent for.
+    lending: Vec<(u64, Card)>,
+    lent_for: BTreeSet<String>,
     pub(crate) counts: Ngram,
     counted: BTreeSet<u64>,
     learn: Vec<u64>,
@@ -123,6 +132,8 @@ impl Node {
             looks: false,
             lent: Vec::new(),
             seen: BTreeSet::new(),
+            lending: Vec::new(),
+            lent_for: BTreeSet::new(),
             counts: Ngram::new(ORDER, VOCAB),
             counted: BTreeSet::new(),
             learn: Vec::new(),
@@ -156,7 +167,9 @@ impl Node {
         self.judge = self.tape.texts(Use::Judge, self.limits.judge);
         self.own = self.counted(&self.judge);
         for i in 0..self.kept.len() {
-            let counts = self.count(&self.kept[i].card);
+            let mut counts = self.count(&self.kept[i].card);
+            let lent = self.kept[i].with.iter().filter_map(|w| w.1.lent());
+            lent.for_each(|table| counts.fold(&table.counts));
             let judged = self.read(&self.kept[i].card, &counts, &self.judge, &self.own);
             (self.kept[i].counts, self.kept[i].judged) = (counts, judged);
         }
@@ -174,10 +187,15 @@ impl Node {
         out
     }
 
-    /// A way of looking's counts over the text this node learns from (a network has none).
+    /// A way of looking's counts over the text this node learns from, and with them the
+    /// counts the card lends (a network has none).
     fn count(&self, card: &Card) -> Counts {
         let texts = self.learn.iter().map(|n| &self.tape.chunks[n]).chain(&self.lent);
-        Way::of(card).map_or_else(Counts::default, |w| w.count(texts))
+        let mut counts = Way::of(card).map_or_else(Counts::default, |w| w.count(texts));
+        if let Some(table) = card.lent() {
+            counts.fold(&table.counts);
+        }
+        counts
     }
 
     /// The chance `card` gives each token of each window after its first, in turn: `counts` its
@@ -229,11 +247,16 @@ impl Node {
         let fits = match &card.body {
             Body::Net(model) => model.cfg.vocab == VOCAB && model.cfg.params() <= self.limits.most,
             Body::Method(_) => true,
-            Body::Look(l) => l.fits(),
+            Body::Look(l) | Body::Lent(l, _) => l.fits(),
         };
         let name = card.name();
         if !fits || self.judge.is_empty() || !self.seen.insert(name) {
             return false;
+        }
+        // Counts lent for a look this node already holds lent counts for go into those.
+        let same = |k: &Kept| k.card.lent().is_some() && k.card.look() == card.look();
+        if let (Some(_), Some(k)) = (card.lent(), self.kept.iter().position(same)) {
+            return self.fold(k, name, card);
         }
         let counts = self.count(&card);
         let judged = self.read(&card, &counts, &self.judge, &self.own);
@@ -248,7 +271,10 @@ impl Node {
         let again = self.kept.iter().map(|k| self.spend(Some(&k.judged), None));
         let twice = again.fold(before, f64::min);
         let added = self.spend(Some(&judged), None);
-        let parent = self.kept.iter().position(|k| k.name == card.parent);
+        // In its parent's place: the card it grew from, or, for a look that comes with counts
+        // lent, a card this node keeps that looks the same way with its own counts alone.
+        let bare = |k: &Kept| card.lent().is_some() && k.card.way().as_ref() == card.look();
+        let parent = self.kept.iter().position(|k| k.name == card.parent || bare(k));
         let swapped = parent.map(|k| self.spend(Some(&judged), Some(k)));
         let (after, out, held) = match swapped {
             Some(s) if s <= added + MARGIN * before => (s, parent, before),
@@ -261,7 +287,7 @@ impl Node {
             self.kept.remove(k);
         }
         *self.ledger.entry(card.maker.clone()).or_default() += before - after;
-        self.kept.push(Kept { name, card, judged, counts });
+        self.kept.push(Kept { name, card, judged, counts, with: Vec::new() });
         while self.kept.len() > self.limits.keep.max(1) {
             // The card whose absence costs the fewest bits.
             let cost = |k: usize| self.spend(None, Some(k));
@@ -274,10 +300,70 @@ impl Node {
         true
     }
 
-    /// The cards kept since the first `heard` of [`Node::told`] that are kept still.
-    pub fn news(&self, heard: usize) -> impl Iterator<Item = &Kept> {
+    /// Counts lent by `card` (named `name`) for the look of the card kept at `k`, which holds
+    /// lent counts already: folded into them if this node's mix then reads the judged text in
+    /// fewer bits, by more than [`MARGIN`]; the lender is credited. Whether they were.
+    fn fold(&mut self, k: usize, name: u64, card: Card) -> bool {
+        let Some(table) = card.lent() else { return false };
+        let mut counts = self.kept[k].counts.clone();
+        counts.fold(&table.counts);
+        let judged = self.read(&self.kept[k].card, &counts, &self.judge, &self.own);
+        let before = self.spend(None, None);
+        let after = self.spend(Some(&judged), Some(k));
+        if before - after < MARGIN * before {
+            return false;
+        }
+        *self.ledger.entry(card.maker.clone()).or_default() += before - after;
+        let kept = &mut self.kept[k];
+        (kept.counts, kept.judged) = (counts, judged);
+        kept.with.push((name, card));
+        self.told.push(name);
+        true
+    }
+
+    /// Lends this node's counts: for each way of looking it keeps that reads all its text, and
+    /// whose look it has not lent for, a card with the look and what this node's own text said
+    /// after its sights, in `most` bytes at most. The cards are to tell ([`Node::news`]), not
+    /// to keep: what a node counted is no news to it. How many were made.
+    pub fn lend(&mut self, most: usize) -> usize {
+        self.settle();
+        let mut made = 0;
+        for k in 0..self.kept.len() {
+            let Some(look) = self.kept[k].card.way().filter(|l| !l.here) else { continue };
+            if !self.lent_for.insert(look.text()) {
+                continue;
+            }
+            // Its own text alone: counts another device lent are that device's to lend.
+            let way = Way::Look(look::Code::new(&look));
+            let own = way.count(self.learn.iter().map(|n| &self.tape.chunks[n]));
+            let Some(table) = Table::of(&own, most).filter(|t| !t.is_empty()) else { continue };
+            let (parent, maker) = (self.kept[k].name, self.who.clone());
+            let card = Card { parent, maker, steps: 0, body: Body::Lent(look, table) };
+            let name = card.name();
+            self.seen.insert(name);
+            self.lending.push((name, card));
+            self.told.push(name);
+            made += 1;
+        }
+        // Those lent longest ago make room: twice what the node keeps are held to tell.
+        let most = 2 * self.limits.keep.max(1);
+        let over = self.lending.len().saturating_sub(most);
+        self.lending.drain(..over);
+        made
+    }
+
+    /// The cards kept or lent since the first `heard` of [`Node::told`] that are held still.
+    pub fn news(&self, heard: usize) -> impl Iterator<Item = &Card> {
         let names = self.told.get(heard..).unwrap_or(&[]);
-        names.iter().filter_map(|n| self.kept.iter().find(|k| k.name == *n))
+        names.iter().filter_map(|n| self.card(*n))
+    }
+
+    /// The card named `name`, if this node keeps it, holds its lent counts or lends by it.
+    fn card(&self, name: u64) -> Option<&Card> {
+        let kept = self.kept.iter().find(|k| k.name == name).map(|k| &k.card);
+        let with = || self.kept.iter().flat_map(|k| &k.with).find(|w| w.0 == name).map(|w| &w.1);
+        let lending = || self.lending.iter().find(|l| l.0 == name).map(|l| &l.1);
+        kept.or_else(with).or_else(lending)
     }
 
     /// Trains this node's line `steps` further, beginning one if it has none: whether it could

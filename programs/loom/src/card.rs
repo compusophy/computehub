@@ -1,13 +1,16 @@
 //! A card: something that gives each next byte a chance, who made it, and the card it grew
 //! from. It is a small network ([`Body::Net`], trained, heavy to send, the same on every
 //! device) or a way of looking, which each device fills with what its own text knows: a method
-//! ([`Body::Method`], a few words) or a look ([`Body::Look`], a small program). Its name is the hash of its bytes, so the same card is
+//! ([`Body::Method`], a few words) or a look ([`Body::Look`], a small program). A look may
+//! come with what its maker's text said after its sights ([`Body::Lent`]): counts add, so the
+//! device that takes it knows, for that look, what both texts know, and neither text moved. Its name is the hash of its bytes, so the same card is
 //! the same everywhere and a card cannot be passed off as another.
 
 use look::Look;
 use tiny::{Acts, Model, Tokenizer};
 
 use crate::VOCAB;
+use crate::counts::Counts;
 use crate::method::Method;
 
 /// The most bytes of a maker's name.
@@ -15,6 +18,9 @@ pub const NAME: usize = 40;
 const MAGIC: &[u8; 4] = b"LOM1";
 const METHOD: &[u8; 4] = b"MTH1";
 const LOOK: &[u8; 4] = b"LOK1";
+const LENT: &[u8; 4] = b"LNT1";
+/// The most bytes of counts a card may lend.
+pub const LEND: usize = 256 << 10;
 
 /// What a card is.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,6 +28,42 @@ pub enum Body {
     Net(Model),
     Method(Method),
     Look(Look),
+    /// A look, and its maker's counts of its own text after that look's sights.
+    Lent(Look, Table),
+}
+
+/// Counts as a card carries them: their bytes, and the counts those are.
+#[derive(Clone, Debug)]
+pub struct Table {
+    bytes: Vec<u8>,
+    pub counts: Counts,
+}
+
+impl PartialEq for Table {
+    fn eq(&self, other: &Table) -> bool {
+        self.bytes == other.bytes
+    }
+}
+
+impl Table {
+    /// `counts` as a card lends them: the sights seen most often, in `most` bytes at most.
+    pub fn of(counts: &Counts, most: usize) -> Option<Table> {
+        Table::read(&counts.bytes(most.min(LEND)))
+    }
+
+    fn read(bytes: &[u8]) -> Option<Table> {
+        let counts = Counts::read(bytes).filter(|_| bytes.len() <= LEND)?;
+        Some(Table { bytes: bytes.to_vec(), counts })
+    }
+
+    /// The bytes of the counts lent.
+    pub fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -58,6 +100,14 @@ impl Card {
                 out.extend_from_slice(LOOK);
                 out.extend_from_slice(l.text().as_bytes());
             }
+            // The look's text after its length, then the counts.
+            Body::Lent(l, table) => {
+                let text = l.text();
+                out.extend_from_slice(LENT);
+                out.extend_from_slice(&(text.len() as u16).to_le_bytes());
+                out.extend_from_slice(text.as_bytes());
+                out.extend_from_slice(&table.bytes);
+            }
         }
         out
     }
@@ -81,10 +131,19 @@ impl Card {
             let whole = m.text().as_bytes() == text;
             return whole.then_some(Card { parent, maker, steps, body: Body::Method(m) });
         }
-        if let Some(text) = file.strip_prefix(LOOK) {
+        let look = |text: &[u8]| {
             let l = Look::parse(std::str::from_utf8(text).ok()?).ok()?;
-            let whole = l.text().as_bytes() == text && l.tidy() == l;
-            return whole.then_some(Card { parent, maker, steps, body: Body::Look(l) });
+            (l.text().as_bytes() == text && l.tidy() == l).then_some(l)
+        };
+        if let Some(text) = file.strip_prefix(LOOK) {
+            return Some(Card { parent, maker, steps, body: Body::Look(look(text)?) });
+        }
+        // Counts are lent for a look that reads all the text learned from, never `here`.
+        if let Some(rest) = file.strip_prefix(LENT) {
+            let (len, rest) = rest.split_first_chunk::<2>()?;
+            let (text, table) = rest.split_at_checked(usize::from(u16::from_le_bytes(*len)))?;
+            let (l, table) = (look(text).filter(|l| !l.here)?, Table::read(table)?);
+            return Some(Card { parent, maker, steps, body: Body::Lent(l, table) });
         }
         // tiny's file: its magic and version, then vocab, ctx, dim, layers and heads.
         let n = |i: usize| {
@@ -110,7 +169,7 @@ impl Card {
     pub fn params(&self) -> usize {
         match &self.body {
             Body::Net(model) => model.cfg.params(),
-            Body::Method(_) | Body::Look(_) => 0,
+            Body::Method(_) | Body::Look(_) | Body::Lent(..) => 0,
         }
     }
 
@@ -118,24 +177,43 @@ impl Card {
     pub fn method(&self) -> Option<&Method> {
         match &self.body {
             Body::Method(m) => Some(m),
-            Body::Net(_) | Body::Look(_) => None,
+            Body::Net(_) | Body::Look(_) | Body::Lent(..) => None,
         }
     }
 
-    /// The card's look, if it is one.
+    /// The card's look, if it is one, with counts lent or without.
     pub fn look(&self) -> Option<&Look> {
         match &self.body {
-            Body::Look(l) => Some(l),
+            Body::Look(l) | Body::Lent(l, _) => Some(l),
             Body::Net(_) | Body::Method(_) => None,
         }
     }
 
-    /// A method's or a look's text; a network has none.
+    /// The counts the card lends, if it lends any.
+    pub fn lent(&self) -> Option<&Table> {
+        match &self.body {
+            Body::Lent(_, table) => Some(table),
+            _ => None,
+        }
+    }
+
+    /// The way the card looks as a look, whichever way it is written: sights are a look's
+    /// alone, so counts lent for a look fit every card that looks its way.
+    pub fn way(&self) -> Option<Look> {
+        match &self.body {
+            Body::Net(_) => None,
+            Body::Method(m) => m.look(),
+            Body::Look(l) | Body::Lent(l, _) => Some(l.clone()),
+        }
+    }
+
+    /// A method's or a look's text, after `lent ` if the card lends counts; a network has none.
     pub fn text(&self) -> Option<String> {
         match &self.body {
             Body::Net(_) => None,
             Body::Method(m) => Some(m.text()),
             Body::Look(l) => Some(l.text()),
+            Body::Lent(l, _) => Some(["lent ", &l.text()].concat()),
         }
     }
 
@@ -143,7 +221,7 @@ impl Card {
     pub fn net(&self) -> Option<&Model> {
         match &self.body {
             Body::Net(model) => Some(model),
-            Body::Method(_) | Body::Look(_) => None,
+            Body::Method(_) | Body::Look(_) | Body::Lent(..) => None,
         }
     }
 }

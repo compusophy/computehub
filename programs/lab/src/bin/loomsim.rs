@@ -16,7 +16,10 @@
 //! - `split N`: N strong nodes that each hold a different part of the text to learn from.
 //! - `part N`: one of those nodes alone, the measure `split` is held to.
 //! - `lend N`: as `split`, and every node's ways of looking also count what the others hold,
-//!   as if each lent the others its counts (counts add); its plain counts stay its own.
+//!   as if each lent the others all its counts (counts add); its plain counts stay its own.
+//!   The most that lending can give. `LEND=n` in the environment has the nodes of any arm
+//!   really lend: every 50 ticks each makes a card of n bytes of counts at most for each way
+//!   of looking it keeps, and tells it as it tells any card.
 //!
 //! An arm's name may end in `+`: every node also tries a method each tick (`loom::method`: a
 //! card that is a way of looking, not a network). Or in `*`: methods only, no network trained.
@@ -117,6 +120,7 @@ fn main() {
     let mut heard = vec![vec![0usize; count]; count];
     let mut chances: BTreeMap<(usize, u64), Vec<f32>> = BTreeMap::new();
     let mut sent = 0usize;
+    let lend = std::env::var("LEND").ok().and_then(|l| l.parse::<usize>().ok());
     for tick in 1..=ticks {
         let here = |m: &Member| m.leaves == 0 || tick <= m.leaves;
         for m in &mut members {
@@ -127,6 +131,9 @@ fn main() {
                 if methods {
                     m.node.propose();
                 }
+                if let Some(most) = lend.filter(|_| tick % 50 == 0) {
+                    m.node.lend(most);
+                }
             }
         }
         for a in 0..count {
@@ -134,8 +141,7 @@ fn main() {
                 if a == b || !here(&members[a]) || !here(&members[b]) {
                     continue;
                 }
-                let news: Vec<_> =
-                    members[a].node.news(heard[a][b]).map(|k| k.card.clone()).collect();
+                let news: Vec<_> = members[a].node.news(heard[a][b]).cloned().collect();
                 heard[a][b] = members[a].node.told.len();
                 for card in news {
                     sent += card.bytes().len();

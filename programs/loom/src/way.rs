@@ -30,7 +30,7 @@ impl<'a> Way<'a> {
         match &card.body {
             Body::Net(_) => None,
             Body::Method(m) => Some(Way::Method(m)),
-            Body::Look(l) => Some(Way::Look(Code::new(l))),
+            Body::Look(l) | Body::Lent(l, _) => Some(Way::Look(Code::new(l))),
         }
     }
 

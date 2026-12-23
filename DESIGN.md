@@ -1351,10 +1351,16 @@ are not yet a program.
 A profile keeps the ways of looking its node keeps: after a reload the new node judges them
 again and goes on from where the old one was.
 
-Next: what it writes held to applang's parser; applang's own parser as a card; a look with a
-small table of its own (what followed this sight last time); devices lending each other the
-counts of their own text (counts add: a look's counts over two texts are its counts over
-each, added, so what a device knows can cross without its text).
+Counts add (a look's counts over two texts are its counts over each, added), so a device can
+lend what it counted and keep its text: measured, it is true and not worth its bytes. Lending
+everything brings four devices that each hold a quarter of a text within reach of one that
+holds it all (1.14 bits a byte against 1.34 apart and 1.10 whole), but the counts that
+matter are the rare ones, most of the table, larger than the text and as telling. What only
+one device knows joins the rest when its text is given on purpose.
+
+Next: a person's own devices sharing the text they hold, if the person says so; what it
+writes held to applang's parser; applang's own parser as a card; a look with a small table of
+its own (what followed this sight last time).
 
 ## Evolution: prediction, lineage, selection
 

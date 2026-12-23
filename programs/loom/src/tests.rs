@@ -388,7 +388,7 @@ fn a_node_keeps_a_method_that_saves_it_bits_and_passes_it_on() {
     let mut b = Node::new("b", LIMITS, 2, 1);
     (200..400).for_each(|i| b.learn(named(i).as_bytes()));
     let before = b.bits().0;
-    let told: Vec<Card> = a.news(0).map(|k| k.card.clone()).collect();
+    let told: Vec<Card> = a.news(0).cloned().collect();
     assert!(told.iter().map(|c| c.bytes().len()).sum::<usize>() < 200);
     assert!(told.into_iter().filter(|c| b.hear(c.clone())).count() >= 1);
     assert!(b.bits().0 < 0.95 * before && b.ledger["a"] > 0.0);
@@ -515,7 +515,7 @@ fn a_node_that_changes_looks_keeps_programs_and_passes_them_on() {
     let mut b = Node::new("b", LIMITS, 2, 1);
     (200..400).for_each(|i| b.learn(named(i).as_bytes()));
     let before = b.bits().0;
-    let told: Vec<Card> = a.news(0).map(|k| k.card.clone()).collect();
+    let told: Vec<Card> = a.news(0).cloned().collect();
     assert!(told.iter().all(|c| c.bytes().len() <= 512));
     assert!(told.into_iter().filter(|c| b.hear(c.clone())).count() >= 1);
     assert!(b.bits().0 < 0.95 * before && b.ledger["a"] > 0.0);
@@ -636,4 +636,102 @@ fn the_loom_writes_by_the_mix_it_reads_by() {
     };
     assert_eq!(by_chance(7, &mut node), by_chance(7, &mut node));
     assert_ne!(by_chance(7, &mut node), by_chance(8, &mut node));
+}
+
+#[test]
+fn counts_add_and_travel_and_a_node_takes_what_a_neighbor_lends() {
+    use crate::card::Table;
+    use crate::way::Way;
+    // Two devices' texts, and a look. Counts add: what one counted, lent to the other and
+    // folded into its own, gives every byte the chance that counting both texts gives it.
+    let (mine, theirs): (Vec<Vec<u8>>, Vec<Vec<u8>>) =
+        ((0..12).map(soup).collect(), (50..62).map(soup).collect());
+    let look = look::Look::parse("see prev, last & 255 @tape").expect("a look");
+    let bare = Card { parent: 0, maker: "b".into(), steps: 0, body: Body::Look(look.clone()) };
+    let way = Way::of(&bare).expect("a way of looking");
+    let both = way.count(mine.iter().chain(&theirs));
+    let (mut own, lent) = (way.count(mine.iter()), way.count(theirs.iter()));
+    let whole = Table::of(&lent, usize::MAX).expect("counts as a card carries them");
+    assert!(
+        whole.len() > 1000 && whole.len() < 40 * lent.len(),
+        "{} for {}",
+        whole.len(),
+        lent.len()
+    );
+    own.fold(&whole.counts);
+    let judged = [crate::tape::tokens(&soup(200))];
+    let base = vec![0.01; judged[0].len() - 1];
+    assert!(way.chances(&own, &judged, &base) == way.chances(&both, &judged, &base));
+    assert_eq!(own.len(), both.len());
+    // Cut to a size, the sights seen most often are the ones lent.
+    let part = Table::of(&lent, whole.len() / 4).expect("fewer counts");
+    assert!(part.len() <= whole.len() / 4 && part.counts.len() * 2 < lent.len());
+    // The card travels whole or not at all, and only for a look that reads all the text.
+    let card = Card { parent: 9, maker: "id1 B".into(), steps: 0, body: Body::Lent(look, whole) };
+    let bytes = card.bytes();
+    assert!(Card::read(&bytes, 0) == Some(card.clone()));
+    assert_eq!(card.text().as_deref().map(|t| &t[..9]), Some("lent word"));
+    assert_eq!(Card::read(&bytes[..bytes.len() - 1], 0), None, "cut short");
+    let twice = [&bytes[..], &bytes[bytes.len() - 11..]].concat();
+    assert!(Card::read(&twice, 0).is_none(), "a sight said twice");
+    let here = look::Look::parse("see prev @here").expect("a look");
+    let table = Table::of(&lent, 4000).expect("counts");
+    let no = Card { parent: 0, maker: String::new(), steps: 0, body: Body::Lent(here, table) };
+    assert_eq!(Card::read(&no.bytes(), 0), None, "a look that reads only the text at hand");
+}
+
+#[test]
+fn a_node_reads_better_for_what_its_neighbors_lend_and_credits_them() {
+    // Three devices, each with text about ten words of its own: what a word means is said
+    // only in its owner's text, and the text every device judges by speaks of all thirty.
+    let told = |i: usize| {
+        let owner = i % 3;
+        let line = |j: usize| {
+            let word = owner * 10 + (i / 3 + j * 7) % 10;
+            let syllable = |k: usize| ["ka", "to", "mi", "ren", "sol", "va", "du"][k % 7];
+            let (a, b, c) = (syllable(word), syllable(word * 3 + 1), syllable(word * 5 + 2));
+            format!("w{word}x means {a}{b}{c} {}\n", word * 37 % 100)
+        };
+        (owner, (0..5).map(line).collect::<String>())
+    };
+    let limits = Limits { keep: 6, ..LIMITS };
+    let node = |who: &str, seed: u64, me: usize| {
+        let mut n = Node::new(who, limits, seed, 1);
+        n.looks = true;
+        (0..900).for_each(|i| {
+            let (owner, text) = told(i);
+            let learns = role(crate::tape::name(text.as_bytes())) == Use::Learn;
+            if !learns || owner == me {
+                n.learn(text.as_bytes());
+            }
+        });
+        (0..30).for_each(|_| _ = n.propose());
+        n
+    };
+    let (mut a, mut b, mut c) = (node("a", 1, 0), node("b", 2, 1), node("c", 3, 2));
+    // They tell each other the ways they keep: each fills them with its own text.
+    for card in b.news(0).chain(c.news(0)).cloned().collect::<Vec<_>>() {
+        a.hear(card);
+    }
+    let alone = a.bits().0;
+    // Then b and c lend their counts for the ways they keep, and a takes what helps.
+    let (told_b, told_c) = (b.told.len(), c.told.len());
+    assert!(b.lend(64 << 10) > 0 && c.lend(64 << 10) > 0);
+    assert_eq!(b.lend(64 << 10), 0, "a look is lent for once");
+    let lent: Vec<Card> = b.news(told_b).chain(c.news(told_c)).cloned().collect();
+    assert!(lent.iter().all(|card| card.lent().is_some() && card.bytes().len() <= 66 << 10));
+    let taken = lent.iter().filter(|card| a.hear((*card).clone())).count();
+    let with = a.bits().0;
+    assert!(taken >= 2 && with < 0.8 * alone, "{taken} taken: {with} of {alone}");
+    assert!(a.ledger["b"] > 0.0 && a.ledger["c"] > 0.0, "{:?}", a.ledger);
+    // What it took it tells on, whole, as the lender made it; its own it lends apart.
+    let passed: Vec<Card> = a.news(0).filter(|card| card.lent().is_some()).cloned().collect();
+    assert!(passed.iter().all(|card| lent.contains(card)) && !passed.is_empty());
+    let own = a.told.len();
+    assert!(a.lend(64 << 10) > 0 && a.news(own).all(|card| card.maker == "a"));
+    // A node never takes back what it lent, and new text counts with what was lent.
+    assert!(!lent.iter().any(|card| b.hear(card.clone()) && card.maker == "b"));
+    let before = a.bits().0;
+    a.learn(told(9000).1.as_bytes());
+    assert!(a.bits().0 > 0.0 && a.bits().0 < 1.2 * before);
 }

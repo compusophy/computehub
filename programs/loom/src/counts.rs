@@ -56,22 +56,27 @@ impl Counts {
     }
 
     pub(crate) fn add(&mut self, sight: u64, byte: u8) {
+        self.put(sight, byte, 1);
+    }
+
+    /// `byte` followed `sight` `times` more.
+    fn put(&mut self, sight: u64, byte: u8, times: u32) {
         if self.len * 4 >= self.keys.len() * 3 {
             self.grow();
         }
         let at = self.place(sight);
         let slot = &mut self.slots[at];
         if slot.total == 0 {
-            if self.len < SIGHTS {
+            if self.len < SIGHTS && times > 0 {
                 self.keys[at] = sight;
-                *slot = Slot { total: 1, seen: 1, byte, more: 0 };
+                *slot = Slot { total: times, seen: times, byte, more: 0 };
                 self.len += 1;
             }
             return;
         }
-        slot.total += 1;
+        slot.total = slot.total.saturating_add(times);
         if slot.byte == byte {
-            slot.seen += 1;
+            slot.seen = slot.seen.saturating_add(times);
             return;
         }
         if slot.more == 0 {
@@ -80,9 +85,91 @@ impl Counts {
         }
         let rest = &mut self.rest[slot.more as usize - 1];
         match rest.binary_search_by_key(&byte, |b| b.0) {
-            Ok(at) => rest[at].1 += 1,
-            Err(at) => rest.insert(at, (byte, 1)),
+            Ok(at) => rest[at].1 = rest[at].1.saturating_add(times),
+            Err(at) => rest.insert(at, (byte, times)),
         }
+    }
+
+    /// Every sight counted, with how often it was seen and what followed it how often (the
+    /// byte that followed it first, then the others in order).
+    fn each(&self) -> impl Iterator<Item = (u64, u32, impl Iterator<Item = (u8, u32)> + '_)> {
+        let used = self.keys.iter().zip(&self.slots).filter(|s| s.1.total != 0);
+        used.map(|(key, slot)| {
+            let rest = slot.more.checked_sub(1).and_then(|at| self.rest.get(at as usize));
+            let rest = rest.map_or(&[][..], Vec::as_slice).iter().copied();
+            (*key, slot.total, std::iter::once((slot.byte, slot.seen)).chain(rest))
+        })
+    }
+
+    /// Adds `other`'s counts to these: what followed each sight in two texts is what followed
+    /// it in each, added. So what a device counted can be lent, and the text stays with it.
+    pub fn fold(&mut self, other: &Counts) {
+        for (sight, _, followed) in other.each() {
+            followed.for_each(|(byte, times)| self.put(sight, byte, times));
+        }
+    }
+
+    /// These counts as bytes, `most` of them at most: the sights seen most often first (a
+    /// sight seen once tells least), each as its 8 bytes, how many kinds of byte followed it
+    /// less one, then each kind and how often (7 bits a byte, the low ones first).
+    pub fn bytes(&self, most: usize) -> Vec<u8> {
+        let mut sights: Vec<(u64, u32)> = self.each().map(|s| (s.0, s.1)).collect();
+        sights.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        let mut out = Vec::new();
+        for (sight, _) in sights {
+            let Some((slot, rest)) = self.find(sight) else { continue };
+            let from = out.len();
+            out.extend_from_slice(&sight.to_le_bytes());
+            out.push(rest.len() as u8);
+            for &(byte, mut times) in std::iter::once(&(slot.byte, slot.seen)).chain(rest) {
+                out.push(byte);
+                while times >= 128 {
+                    out.push(times as u8 | 128);
+                    times >>= 7;
+                }
+                out.push(times as u8);
+            }
+            if out.len() > most {
+                out.truncate(from);
+                break;
+            }
+        }
+        out
+    }
+
+    /// The counts `bytes` are, if they are some as [`Counts::bytes`] writes them: whole, no
+    /// sight twice, no byte twice after a sight, nothing counted 0 times.
+    pub fn read(bytes: &[u8]) -> Option<Counts> {
+        let (mut counts, mut rest) = (Counts::default(), bytes);
+        while !rest.is_empty() {
+            let (sight, after) = rest.split_first_chunk::<8>()?;
+            let sight = u64::from_le_bytes(*sight);
+            let (&kinds, mut after) = after.split_first()?;
+            if counts.find(sight).is_some() {
+                return None;
+            }
+            let mut seen = [false; 256];
+            for _ in 0..=kinds {
+                let (&byte, mut tail) = after.split_first()?;
+                let (mut times, mut shift) = (0u32, 0);
+                loop {
+                    let (&b, t) = tail.split_first()?;
+                    tail = t;
+                    times |= u32::from(b & 127).checked_shl(shift)?;
+                    shift += 7;
+                    if b < 128 {
+                        break;
+                    }
+                }
+                if times == 0 || std::mem::replace(&mut seen[usize::from(byte)], true) {
+                    return None;
+                }
+                counts.put(sight, byte, times);
+                after = tail;
+            }
+            rest = after;
+        }
+        Some(counts)
     }
 
     /// What followed `sight`, and the other bytes that did, if it was ever seen.

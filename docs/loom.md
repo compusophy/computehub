@@ -262,10 +262,13 @@ just ended, held while the marks after it are read), a count of the blanks in th
 **For scale.** Ordinary compressors on the same 1.5 MB (the last 198 KB as the test, primed
 with the rest, each free to go on learning from the test text as it reads, which the loom's
 4 KB chunks are not): `zstd -19` 1.56 bits a byte, `xz -9e` 1.51, PPMd at order 10 1.26. The
-node's counts alone read at 1.54, with eight looks 1.10. Left alone longer (one seed, 21
-minutes, 12,000 tries): 1.098 with 8 cards kept, 1.075 with 16; with the text it judges by
-four times as long (64 KB), 1.090 at 8,000 tries where 16 KB gives 1.100: a longer judged text
-costs a way of looking almost nothing and chooses better.
+node's counts alone read at 1.54, with eight looks 1.10. Left alone longer (one seed, 40,000
+tries, about an hour): 1.086 with 8 cards kept, 1.061 with 16, and 1.081 with 8 and the text
+it judges by four times as long (64 KB): the dice go on finding, more cards hold more, and a
+longer judged text costs a way of looking almost nothing and chooses better. Four nodes on
+the same text that tell each other what they keep are all at 1.087 after 3,000 tries each,
+where one alone is at 1.098 after 12,000 and 1.092 after 20,000: a search by dice over
+programs is shared by as many as join, as it was over methods.
 
 **The rule to keep a card got stricter**, from what the browser showed: a look and the method
 it is like were both kept. The mix starts every card at the same weight, so the same card
@@ -328,6 +331,38 @@ carries the text back. Seen in a browser: a tab a minute old, begun with `state 
 `state turns = [1, 1, 2, 3, 4, 5, 5, ...];` and six lines of `for`, `if` and `return` that
 no parser would take. What a visitor sees is what the model is: it gets better as the cards
 do.
+
+## What a device knows: counts add, and what that is worth
+
+The crowd above shares ways of looking, and each device fills them with its own text. So four
+nodes that each hold a different quarter of the text read no better together than apart
+(1.339, 1.270, 1.442 and 1.373 bits a byte after 3,000 tries each; the first alone 1.339): a
+way of looking travels, what the text says does not. But counts add: what followed each sight
+of a look in two texts is what followed it in each, added, exactly (a test holds a look's
+counts lent and folded to the chances of counting both texts, bit for bit). So a device could
+lend what it counted and keep its text.
+
+**The most lending can give** (`loomsim`'s `lend`: every node's ways of looking count the
+others' text too, its plain counts stay its own): 1.143, 1.135, 1.171 and 1.149 after 2,700
+tries, a seventh under, and near a node that holds all four quarters (1.10). The best of the
+four gains from the three that read worse: what they have seen it has not.
+
+**What it costs** (built: `Body::Lent`, a look with its maker's counts of its own text;
+`Node::lend` makes one for each way a node keeps, the sights seen most often first; a node
+that takes one folds it into its own counts for that look, by the rule every card is kept by,
+and credits the lender). With a table of at most 16 KB a look: nothing (1.330, 1.261, 1.430,
+1.372, and 5 MB sent among the four). 64 KB: 2% (16 MB sent). 256 KB: 7% (1.254, 1.211,
+1.302, 1.265; 61 MB sent). The sights seen often are the ones every device has seen for
+itself; what a device alone knows is in the sights it saw once or twice, and those are most
+of the table. A look's whole counts are larger than the text they count, eight looks' eight
+times over, and say nearly all of it: the text itself is the smallest thing that carries
+what it says (280 KB a quarter here, a fifth of that compressed).
+
+So lending counts is true and not worth its bytes, and it keeps nothing private that sending
+the text would not: what only one device knows is exactly what is its own. Knowledge joins
+when text is given, on purpose: between a person's own devices, or to a tape that is public
+because its text was meant to be. The lending stays in the node and the simulator, measured
+and unused by the tab.
 
 ## In the OS
 
