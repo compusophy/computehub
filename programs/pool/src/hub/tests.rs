@@ -24,6 +24,7 @@ struct Net {
     sent: Vec<Msg>,
     open: Vec<[(usize, u32); 2]>,
     kept: [String; 2],
+    taped: [String; 2],
     posted: Vec<String>,
     now: u32,
 }
@@ -52,7 +53,8 @@ impl Net {
         });
         let kept = kept.map(String::from);
         let (codes, waiting, sent, open) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        Net { hubs, codes, waiting, sent, open, kept, posted: Vec::new(), now: 0 }
+        let taped = [String::new(), String::new()];
+        Net { hubs, codes, waiting, sent, open, kept, taped, posted: Vec::new(), now: 0 }
     }
 
     fn tell(&mut self, h: usize, op: u8, a: u32, b: u32, data: Vec<u8>) {
@@ -143,6 +145,7 @@ impl Net {
                     self.tell(h, p::HTTP, f.a, status, answer.into_bytes());
                 }
                 d::PINS => self.kept[h] = text,
+                d::TAPE => self.taped[h] = text,
                 _ => {}
             }
         }
@@ -411,7 +414,100 @@ fn a_stranger_can_use_up_only_a_strangers_share() {
 
 #[test]
 fn a_card_a_profile_kept_is_the_looms_and_no_pinned_key() {
-    let net = Net::new(["card 4c4f4d31\nloom 1 on\nsha-256 CC:CC", ""]);
+    let gift = ["tape 4746543101", &"61".repeat(1 + loom::tape::LEAST)].concat();
+    let kept = ["card 4c4f4d31\nloom 1 on\ngave 00000000000000ab\n", &gift, "\n"].concat();
+    let net = Net::new([&[&kept, "sha-256 CC:CC"].concat(), ""]);
     assert_eq!(net.hubs[0].pins, ["sha-256 CC:CC"]);
     assert_eq!((net.hubs[0].pool.loom.cores, net.hubs[0].pool.loom.free), (Some(1), true));
+    // And what it kept of the public tape: the name of a text given, a gift to judge anew.
+    let lines = net.hubs[0].pool.loom_lines();
+    assert!(lines.contains(&"gave 00000000000000ab".to_string()), "{lines:?}");
+    assert_eq!(net.hubs[0].pool.loom.tape.lines(), [gift]);
+}
+
+#[test]
+fn the_gifts_a_node_keeps_are_kept_apart_from_a_profiles_other_lines() {
+    let mut net = Net::new(["", ""]);
+    let ask = |net: &mut Net, h: usize, what: &str| net.tell(h, p::ASK, 7, 9, what.into());
+    for h in 0..2 {
+        ask(&mut net, h, "loom watch");
+        ask(&mut net, h, "loom public on");
+    }
+    ask(
+        &mut net,
+        0,
+        "loom give state n: int = 0 // and so on, for as long as a text must be to be given: two hundred bytes at the least, which this one is by saying so at some length, and then at a little more length, to be sure of it",
+    );
+    net.run(40_000);
+    // The giver's profile keeps the name of what it gave, with its pins; no gift.
+    assert!(net.kept[0].lines().any(|l| l.starts_with("gave ")), "{}", net.kept[0]);
+    assert!(net.taped.iter().all(String::is_empty));
+    // The stranger's node is given the gift and keeps it: its profile keeps the gift, under
+    // the tape's own key and nowhere among its pins.
+    // (The page started the node the pool asked for, and the seed text came.)
+    net.hubs[1].pool.loom.seeded(Some("the seed every device has"));
+    let pid = 5;
+    net.tell(1, p::SPAWNED, pid, 0, Vec::new());
+    assert_eq!(net.hubs[1].pool.workers.first().map(|w| w.pid), Some(pid));
+    let fed = |net: &mut Net, line: &str| {
+        net.tell(1, p::OUT, pid, 0, [line, "\r\n"].concat().into_bytes());
+        net.run(6000);
+    };
+    fed(&mut net, "ready");
+    fed(&mut net, "0 0 4000 0 0 0");
+    fed(&mut net, "0 0 4000 0 0 0");
+    assert!(net.hubs[1].pool.loom.tape.lines().is_empty(), "not kept until the node says so");
+    let named = net.sent.iter().find_map(|m| match m {
+        Msg::Gave { name, .. } => Some(*name),
+        _ => None,
+    });
+    fed(&mut net, &format!("0 0 4000 0 0 0 g{:016x},1", named.expect("a gift was offered")));
+    assert!(net.taped[1].starts_with("tape 47465431") && !net.taped[1].contains('\n'));
+    assert!(net.kept[1].lines().all(|l| !l.starts_with("tape ")));
+    // A pool that starts with what was kept has its node judge that gift anew.
+    let kept = [net.kept[1].as_str(), "\n", net.taped[1].as_str()].concat();
+    let again = Net::new([&kept, ""]);
+    assert_eq!(again.hubs[0].pool.loom.tape.lines(), [net.taped[1].clone()]);
+}
+
+#[test]
+fn a_text_given_crosses_the_public_loom_as_a_gift_and_nothing_else_of_a_device_does() {
+    let mut net = Net::new(["", ""]);
+    let ask = |net: &mut Net, h: usize, what: &str| net.tell(h, p::ASK, 7, 9, what.into());
+    for h in 0..2 {
+        ask(&mut net, h, "loom watch");
+        ask(&mut net, h, "loom public on");
+    }
+    // One tab holds a note, shares its text with its own devices, and gives one text.
+    ask(&mut net, 0, "loom text a note that was never given");
+    ask(&mut net, 0, "loom share on");
+    ask(
+        &mut net,
+        0,
+        "loom give state n: int = 0 // and so on, for as long as a text must be to be given: two hundred bytes at the least, which this one is by saying so at some length, and then at a little more length, to be sure of it",
+    );
+    net.run(40_000);
+    assert!(net.linked(), "{:?}", net.posted);
+    // The gift reached the stranger's tab, whole: a mark, who gave it, the text.
+    let got = net.hubs[1].pool.loom.said.got;
+    assert_eq!(got, net.hubs[0].pool.loom.said.sent);
+    assert!(got > 200 && got < 300, "{got}");
+    // All that ever crossed: what keeps a link alive, a card's messages, a gift's. Never a
+    // text's ([`Msg::Holds`]), whatever the device shares with its own.
+    assert!(net.sent.iter().all(Msg::public), "{:?}", net.sent.iter().find(|m| !m.public()));
+    for kind in ["Gave", "Take", "Gift"] {
+        assert_eq!(net.sent.iter().filter(|m| format!("{m:?}").starts_with(kind)).count(), 1);
+    }
+    let texts = ["Holds", "Lacks", "Piece"];
+    assert!(net.sent.iter().all(|m| texts.iter().all(|t| !format!("{m:?}").starts_with(t))));
+    // The stranger asks for the note as a text and as a gift, by its name: nothing.
+    let stranger = net.hubs[0].pool.peers[0].link;
+    let note = loom::name(b"a note that was never given");
+    let sent = net.hubs[0].pool.loom.said.sent;
+    net.tell(0, p::DATA, stranger, 0, Msg::Lacks { name: note }.encode());
+    net.tell(0, p::DATA, stranger, 0, Msg::Take { name: note }.encode());
+    net.tell(0, p::DATA, stranger, 0, Msg::Lacks { name: 0 }.encode());
+    net.run(40_000);
+    assert_eq!(net.hubs[0].pool.loom.said.sent, sent);
+    assert!(net.sent.iter().all(|m| texts.iter().all(|t| !format!("{m:?}").starts_with(t))));
 }

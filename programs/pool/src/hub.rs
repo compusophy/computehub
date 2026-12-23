@@ -214,6 +214,11 @@ impl Hub {
         (self.pool.colony.fresh, self.pool.loom.fresh) = (false, false);
         self.next_keep = self.now + KEEP;
         self.send(to_desk::PINS, 0, kept.trim_start_matches('\n').as_bytes());
+        // What the node keeps of the public tape, under a key of its own, when it changed:
+        // storage with no room for it still keeps the rest.
+        if std::mem::take(&mut self.pool.loom.tape.fresh) {
+            self.send(to_desk::TAPE, 0, self.pool.loom.tape.lines().join("\n").as_bytes());
+        }
     }
 
     /// Pairing stops: with `why` said, and its link closed unless it opened.
@@ -244,7 +249,9 @@ impl Hub {
                 let cores = cores.min(1024) as u16;
                 let info = Info { name, kind, cores, ram_mb, gpu, ..Info::default() };
                 self.pool = Pool::new(info);
-                let ours = [SERVE, TESTED, KEY, bond::BOND, GIVES, FIND, loom::GIVES, loom::KEPT];
+                #[rustfmt::skip]
+                let ours = [SERVE, TESTED, KEY, bond::BOND, GIVES, FIND, loom::GIVES, loom::KEPT,
+                    loom::tape::GAVE, loom::tape::TAPED];
                 let ours = |l: &&str| ours.iter().any(|p| l.starts_with(p));
                 let (kept, pins): (Vec<&str>, _) = lines.partition(ours);
                 self.pins = pins.into_iter().map(String::from).collect();
@@ -536,7 +543,7 @@ impl Hub {
         self.acts();
         // What a test measured (the CPU's half, then the memory too) is kept for this profile,
         // and the colony's news.
-        let news = self.pool.colony.fresh || self.pool.loom.fresh;
+        let news = self.pool.colony.fresh || self.pool.loom.fresh || self.pool.loom.tape.fresh;
         if self.pool.me.measured != self.kept_test || (news && now >= self.next_keep) {
             self.keep();
         }

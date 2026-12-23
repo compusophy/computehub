@@ -153,15 +153,35 @@ pub enum Msg {
         at: u32,
         part: Vec<u8>,
     },
+    /// The sender has the gift `name`, of `len` bytes: a text someone gave to the public tape
+    /// (`crate::loom`), its own person's or one its node keeps.
+    Gave {
+        name: u64,
+        len: u32,
+    },
+    /// Send the gift `name`, please.
+    Take {
+        name: u64,
+    },
+    /// The bytes of the gift `name` from `at` on: its parts come in order.
+    Gift {
+        name: u64,
+        at: u32,
+        part: Vec<u8>,
+    },
 }
 
 impl Msg {
     /// Whether the message may cross a public link, one to a stranger's tab: only what keeps a
-    /// link alive and what a card needs. Not a trail: a stranger neither starts nor keeps going
-    /// a node here.
+    /// link alive, what a card needs and what a gift to the public tape needs. Not a trail: a
+    /// stranger neither starts nor keeps going a node here. And never the text a device shares
+    /// with its person's own devices ([`Msg::Holds`]): a gift is another message, so that no
+    /// mistake here can hand a stranger text no one gave.
     pub fn public(&self) -> bool {
-        use Msg::{Get, Have, Part, Ping, Pong};
-        matches!(self, Ping { .. } | Pong { .. } | Have { .. } | Get { .. } | Part { .. })
+        use Msg::{Gave, Get, Gift, Have, Part, Ping, Pong, Take};
+        let card = matches!(self, Have { .. } | Get { .. } | Part { .. });
+        let gift = matches!(self, Gave { .. } | Take { .. } | Gift { .. });
+        card || gift || matches!(self, Ping { .. } | Pong { .. })
     }
 
     pub fn encode(&self) -> Vec<u8> {
@@ -216,6 +236,9 @@ impl Msg {
             Msg::Holds { name, len } => o.u8(23).u64(*name).u32(*len),
             Msg::Lacks { name } => o.u8(24).u64(*name),
             Msg::Piece { name, at, part } => o.u8(25).u64(*name).u32(*at).bytes(part),
+            Msg::Gave { name, len } => o.u8(26).u64(*name).u32(*len),
+            Msg::Take { name } => o.u8(27).u64(*name),
+            Msg::Gift { name, at, part } => o.u8(28).u64(*name).u32(*at).bytes(part),
         };
         o.0
     }
@@ -276,6 +299,9 @@ impl Msg {
             23 => Msg::Holds { name: r.u64()?, len: r.u32()? },
             24 => Msg::Lacks { name: r.u64()? },
             25 => Msg::Piece { name: r.u64()?, at: r.u32()?, part: r.bytes()?.to_vec() },
+            26 => Msg::Gave { name: r.u64()?, len: r.u32()? },
+            27 => Msg::Take { name: r.u64()? },
+            28 => Msg::Gift { name: r.u64()?, at: r.u32()?, part: r.bytes()?.to_vec() },
             _ => return None,
         };
         r.0.is_empty().then_some(m)

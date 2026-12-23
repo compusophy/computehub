@@ -543,3 +543,175 @@ of the public place). All fixed, each with a test.
 Known and left: a card's maker is what the card says (a stranger can sign a method as anyone);
 whoever asks the function can read a waiting offer, which holds the tab's addresses and key;
 one tab that keeps seeking can take every waiting offer and answer none.
+
+## The public tape: text given on purpose (2026-12-23)
+
+Cards travel; what a text says only travels with the text (above). So the public loom has a
+tape: texts people gave to everyone, one at a time, for every node to learn from. Nothing is
+on it that no one gave, and no one decides what is on it.
+
+**Giving.** The Loom window lists the text files of the home folder of up to 8 KB (an app
+made in Studio is one) and at least 200 bytes, each with Give. A tap asks "give it to everyone? It cannot be taken
+back"; a second gives it. From then on the device offers the text, as a gift that carries
+its name (`loom::gift`: a mark, who gave it, the text; named by the hash of its bytes), to
+the strangers' tabs it is linked to while it joins the public loom. The file is read anew
+at each of the two taps, and if it changed between them the person is asked again: what is
+given is what they were shown. A profile keeps the names of the texts it gave, so they are
+offered again whenever it is back; Given, tapped, stops the offering (who took the text
+keeps it), and a text given before whose file has changed or gone is said so in the window,
+with a Stop of its own.
+
+**Taking: the rule.** A node keeps a card only if its mix then reads its held-out text in
+fewer bits. For one text that measure says nothing: on the laptop, with a node as a tab has
+it (the page's 400 KB seed, twelve cards, 1.515 bits a byte) and 231 programs it had never
+seen, half of them saved its mix under one bit of 8,300 on the judged text, a tenth cost
+it three or more, and a page of a software licence "saved" more than the median program:
+counts that are sure of themselves gain a little from any text. What does tell a text from
+noise is whether the node can read it. Its counts spent on the 231 programs 0.36 to 1.79
+times the bits a byte they spend on its own held-out text; on English 2.4 to 2.5 times, on
+Rust and JavaScript 2.3 to 2.9, on a lock file, a word list and a table of ports 3.9 to
+4.7, on a program written back to front 4.0 to 4.5, on letters by chance 6.6. But what
+holds for a text as a whole can be made to hold by padding it, and what holds for one gift
+can be got round with many. So a text, and the held-out text it is judged by, are each read
+in stretches of 512 bytes (`Node::take`; `node::LIKE`, `TELLS` and `ALL`).
+
+And a gift is **judged by what every device has, never by a device's own text**: the text
+all start from, the gifts kept, and what every device holds out of that text. What a node
+keeps it offers on, so a rule that asked the node's own files would answer a stranger's
+question about them: give a line, see whether it comes back out, and know whether the
+person's files hold it. So the node takes its own text out of its counts for the judging
+and puts it back (counts add, so they subtract, exactly); a test holds two nodes, one with a
+secret among its own text, to the same answer on every gift, to the last bit weighed.
+Every device that holds the same gifts therefore keeps or refuses the next one alike:
+the tape is one thing, not one per device.
+
+- A node keeps a given text only if those counts spend on **every stretch of it at most
+  1.6 times** the bits a byte they spend on the held-out text: all of it is text of the
+  kind every device reads, whatever each chunk of it would be for. The worst stretch of the
+  231 programs read at 0.38 to 2.00 times (half under 1.17, nineteen in twenty under 1.53:
+  one program in twenty-five is refused by this); the worst stretch of every long text of
+  another kind at 2.47 and up; a few plain sentences in English at 1.7 to 1.9, which is why
+  the bar is not at 2.
+- And only if learning it would move what they spend on **any stretch of the held-out text
+  by at most 0.3 bits a byte**, either way. A text that saves more tells what is held out,
+  by copying it or by being its twin, and a node that learned it could no longer judge by
+  that text; one that costs as much is there to spoil the reading. The judged text with one
+  byte in thirty-one changed reads like the node's own (1.5 to 2.0 times at worst) and
+  would save 1.3 to 2.9; nineteen in twenty of the programs save under 0.28.
+- And only if **all the gifts kept would then together move at most a tenth** of the bits
+  spent on the text a node judges cards by, and on all that is held out, against what the
+  text all start from says alone, saving and costing counted apart. A slice of the
+  held-out text in each of many gifts tells it as surely as one copy. So what strangers
+  give can move a node's own figure by a tenth and no more, however much of it there is
+  and whoever sends it; a tape full of programs given in good faith saved 5.9% at most. A
+  gift this alone keeps out waits: the oldest gift that has stayed ten minutes is set
+  aside while the node tries again, twice at most, and comes back if the gift is not kept
+  after all, so only a gift that is kept makes anything make way.
+- Kept, it is learned from as the node's own text is (its plain counts, every way of
+  looking's counts, the windows a network trains on) and **never judged by**: no one can
+  choose what a node judges by, by giving it text. Of a given text, as of any, the chunks
+  every device holds out are held out (one in four, by a chunk's name: `tape::role`), so
+  no card anywhere was trained on what another device judges by. A program is mostly one
+  chunk, so about one gift in four teaches no one; the window says so of such a file and
+  does not offer to give it.
+
+**What it is worth** (`lab`'s `gives`, on the laptop). Nodes made the same way were given
+300 programs in turn, 231 of them with something to learn from, and among them 48 texts of
+other kinds (the above, and the judged text copied and nearly copied). Each then read 522 KB
+of programs no node was given, and the seed's test text:
+
+| takes | keeps | judged | test | never seen |
+| --- | --- | --- | --- | --- |
+| nothing | | 1.515 | 1.330 | 1.459 |
+| everything | 231 programs, 30 others | 0.824 | 1.247 | 1.324 |
+| what it can read | 220 programs, 3 others | 1.293 | 1.245 | 1.330 |
+| by the rule | 213 programs (391 KB), 3 others | 1.419 | 1.248 | 1.332 |
+| by the rule, 128 KB at a time | 122 KB at the end | 1.487 | 1.292 | 1.404 |
+
+By the rule a node reads programs it never saw in 8.7% fewer bits, and its test text in
+6.2% fewer, for text other people gave: all that taking everything gives, to half a
+percent. And its own figure stays true: the node that took everything reads its judged
+text at 0.824 because it was handed it, and one that only asks whether it can read a text
+at 1.293, since a near copy of what it holds out reads well. The three others the rule
+kept are of the kind all read (programs with their lines in another order); every text of
+another kind was refused, a line of a program said over and over, and all three near
+copies of the judged text. A device keeps 128 KB of others' gifts, the oldest making way
+(below): so held, the same gifts gave 3.8% on programs never seen and 2.9% on the test
+text. The room, not the rule, is what limits a device now.
+
+**Carrying** (`programs/pool/src/loom/tape.rs`). A gift crosses public links only, by
+three messages of its own (`Gave`, `Take`, `Gift`): the text a device shares with its
+person's own devices travels by other messages, which the hub drops on a public link, so no
+mistake in one path can hand a stranger text no one gave. A gift that comes is checked
+against its name and handed to the node, and what the node keeps the device offers on in
+turn: a text many nodes can read spreads, one none can stops where it was first refused.
+A profile keeps the gifts its node keeps (a line each, in hex, under a storage key of
+their own, so storage with no room for them still keeps the linked devices); a new node
+judges them anew when the page loads again, so the tape outlasts its tabs. A node with
+nothing to judge by (its seed has not come) is given no gift, and none is lost for it.
+
+What strangers can use up is a stranger's share, whoever they are and however often they
+come back. A device keeps 128 KB of others' gifts, ninety-six gifts at most, the oldest
+making way for a new one once it has stayed ten minutes, so the tape turns over no faster
+than that whatever is sent.
+Four gifts are on their way or wait for the node at most. Forty-eight gifts are asked of
+one link in ten minutes and ninety-six of all links together, which no coming and going
+renews. A link is told of two gifts every thirty seconds, is sent only what this device
+told it of, each once, and all links together are sent a megabyte in ten minutes. What is
+over waits its turn: an offer is not lost for coming at a bad moment. A part of a gift (as
+of a card) is 48 KB or the rest of it, so a link cannot hold a name by sending a byte at a
+time.
+
+Seen in a browser (two profiles in two tabs, each joined to the public loom): the first
+gave an app of 433 bytes from its home folder, a tea timer; within half a minute the
+second said "This device keeps 1 text others gave, 1 KB, from 1 giver" and its node
+learned from 274,665 bytes where it had learned from 274,232. The first then gave a note
+in English of 148 bytes: the second did not keep it (a text that short can no longer be
+given at all). The second page was loaded again, with the public loom off: its new node
+judged the app anew and kept it. With the rule as it is now, a second app of 217 bytes went
+the same way: given, kept by the other tab within a minute, and kept again after that
+page was loaded anew.
+
+Known and left:
+
+- The tape lives in the tabs that are open and the profiles that come back. With no device
+  there, nothing is offered: a device that is always there to hold it is the next step.
+- Who gave a text is what the gift says, as a card's maker is.
+- Text of the kind all read that says nothing passes the rule: a program's lines in
+  another order, what a loom itself writes. It costs a device no
+  reading (measured above) but takes room on its tape; the turnover bounds it (128 KB in
+  ten minutes at most, however many strangers send) and ends it when the sender leaves.
+- Text of another kind passes if it is cut fine and mixed with text of the kind all read,
+  about a third of every stretch: the rule reads stretches, not sentences. And what the
+  tape holds makes text like it a little easier to keep.
+- Only text like what every device starts from is kept, since a gift is judged by nothing
+  else: a device whose own files are prose keeps no more prose than any other. A tape for
+  another kind of text needs a seed of that kind.
+- The room is small: 128 KB a device, because a profile keeps it in the page's storage.
+  Held whole, the same gifts were worth more than twice as much (above).
+- Any program of the OS can ask the pool to give a text, as it can ask it to join the
+  public loom; only the Loom window does. A program from elsewhere cannot ask.
+- The cards of the public loom are older than this and are still judged by a device's own
+  text, as a card must be to be worth keeping there. A stranger's card that a device keeps
+  it offers on, so a card written to gain only where a certain phrase comes often could
+  tell its writer that the phrase comes often in someone's files. It needs the phrase many
+  times over in the few thousand bytes judged; no text crosses. To close it a device would
+  offer strangers only the cards its own dice made, which ends cards passing from stranger
+  to stranger: compusophy's to decide.
+
+Two reviews before it shipped, each by a reader with no part in the writing. Neither found
+a way for a byte of text no one gave to reach a stranger. The first found that a gift
+saying a chunk twice left counts behind when forgotten; that the two measures of a gift
+were means, so the held-out text could be told a slice in a gift, and text of another kind
+carried in by padding (hence the stretches, and all gifts together); that a stranger who
+came back as a new link got a new share (hence the shares of all links); that Give gave
+the file as it was when the window opened, not as it is; and that offers which came at a
+bad moment were lost. The second found the fault in the rule itself, above: judged by a
+device's own text, what it kept could be read from outside as a yes or no about that text.
+It also found that a gift never kept could make kept ones make way; that a chunk every
+device holds out rode along unread; and that a failed fetch of the seed would have had a
+node refuse, and a profile lose, every gift kept before. All fixed, each with a test.
+
+- A text may be given by many; each device keeps the first copy it meets.
+- A quarter of all given text is held out by every device and teaches no one. That is the
+  price of a figure that means the same on every device.

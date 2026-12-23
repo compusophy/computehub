@@ -153,9 +153,9 @@ impl Relay {
                 push_num(&mut info, n);
                 info.push(' ');
             }
-            info =
-                [&info, "\n", &dev.agent, "\n", &ctl.storage_get(&self.pins()).unwrap_or_default()]
-                    .concat();
+            let pins = ctl.storage_get(&self.pins()).unwrap_or_default();
+            let tape = ctl.storage_get(&self.tape()).unwrap_or_default();
+            info = [&info, "\n", &dev.agent, "\n", &pins, "\n", &tape].concat();
             let queue = core::mem::take(&mut self.queue);
             self.tell(to_pool::INFO, 0, 0, info.into_bytes(), now);
             self.queue.extend(queue);
@@ -185,6 +185,12 @@ impl Relay {
 
     fn pins(&self) -> String {
         [&self.prefix, ".pins"].concat()
+    }
+
+    /// The key of what this profile holds of the loom's public tape: apart from the pins, so
+    /// that storage with no room for it still keeps the linked devices.
+    fn tape(&self) -> String {
+        [&self.prefix, ".tape"].concat()
     }
 
     /// Starts `/bin/<name>` (with `arg`, if any) on a console of its own.
@@ -232,6 +238,7 @@ impl Relay {
             to_desk::KILL if self.workers.contains(&f.a) => k.kill(f.a, wire::KILLED),
             to_desk::TELL => k.post_event(f.a, &f.data),
             to_desk::PINS => ctl.storage_set(&self.pins(), &text),
+            to_desk::TAPE => ctl.storage_set(&self.tape(), &text),
             to_desk::WAKE => self.wake = Some(now + f64::from(f.a)),
             _ => {}
         }

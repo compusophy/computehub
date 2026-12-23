@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use crate::{EOS, Rng, fnv};
 
 /// What followed one context: how often, and how often each token.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Next {
     total: u32,
     /// Each token that followed and its count, by token.
@@ -15,7 +15,7 @@ struct Next {
 }
 
 /// Counts of what follows each context of up to `n - 1` tokens.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ngram {
     pub n: usize,
     vocab: usize,
@@ -54,6 +54,27 @@ impl Ngram {
                 match next.by.binary_search_by_key(&stream[i], |b| b.0) {
                     Ok(at) => next.by[at].1 += 1,
                     Err(at) => next.by.insert(at, (stream[i], 1)),
+                }
+            }
+        }
+    }
+
+    /// Takes `stream` out again: what [`Ngram::count`] of it added, exactly, so the counts
+    /// are as they were before it. Only for a stream that was counted, and whole.
+    pub fn uncount(&mut self, stream: &[u32]) {
+        for i in 0..stream.len() {
+            for (k, map) in self.counts.iter_mut().enumerate().take(i + 1) {
+                let at = key(&stream[i - k..i]);
+                let Some(next) = map.get_mut(&at) else { continue };
+                next.total = next.total.saturating_sub(1);
+                if let Ok(b) = next.by.binary_search_by_key(&stream[i], |b| b.0) {
+                    next.by[b].1 = next.by[b].1.saturating_sub(1);
+                    if next.by[b].1 == 0 {
+                        next.by.remove(b);
+                    }
+                }
+                if next.by.is_empty() {
+                    map.remove(&at);
                 }
             }
         }

@@ -1370,9 +1370,23 @@ one device knows joins the rest when its text is given on purpose.
 A person's linked devices share the text they hold where each says so (a switch in the
 window, off until turned on, never to a stranger): each then reads by what all of them hold.
 
+The public tape: a person gives a text to everyone, one at a time and on purpose (Give in
+the window, then a second tap), and the devices of the public loom carry it as a gift that
+says who gave it. No one decides what is on the tape. A node keeps a given text only if
+every stretch of it reads about as well as the text every device holds out (at most 1.6
+times the bits a byte: noise and text of another kind stop at the first device), and only if
+what is kept would not tell what is held out, one gift or all together: what strangers
+give can move a node's own figure by a tenth at most. It judges that by what every device
+has, the text all start from and the tape, never by its own files: what a node keeps it
+offers on, and that must say nothing of what only it holds. It learns from what it keeps,
+never judges by it, and offers it on. On the laptop a node that took 213 given
+programs by that rule read programs it had never seen in 8.7% fewer bits; holding 128 KB of
+them at a time, as a device does (a profile keeps them in the page's storage, so the tape
+outlasts its tabs), in 3.8% fewer.
+
 Next: applang's own parser as a card (what the grammar allows next, as chances); a look with
-a small table of its own (what followed this sight last time); a tape that is public because
-its text was given to be.
+a small table of its own (what followed this sight last time); more room for the tape, and
+a device that is always there to hold it.
 
 ## Evolution: prediction, lineage, selection
 

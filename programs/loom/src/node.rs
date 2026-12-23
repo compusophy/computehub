@@ -12,6 +12,15 @@
 //!   that look's sights, as a card to tell. Counts add, so a neighbor that takes it knows, for
 //!   that look, what both texts know; it is taken by the rule every card is kept by, and the
 //!   lender credited with the bits it saved.
+//! - **Take** ([`Node::take`]): a text someone gave to the public tape ([`crate::gift`]) is
+//!   kept only if every stretch of it reads about as well as the text every device holds
+//!   out ([`LIKE`]: text of the kind all read), learning it would not tell what is held out
+//!   ([`TELLS`]), and all the gifts kept would not together ([`ALL`]). One text moves the
+//!   bits too little to be judged by them, as a card is; whether it can be read tells it
+//!   from noise. It is judged by what every device has, the text all start from and the
+//!   gifts kept, never by this node's own text: what a node keeps it offers on, and that
+//!   must say nothing of what only it holds. Kept, it is learned from as the node's own
+//!   text is, and never judged by.
 //! - **Work**: it trains a network further ([`Node::train`]), half the time the best it knows
 //!   and half the time a new one, and offers the child to itself by the rule above
 //!   ([`Node::offer`]); a network has to ripen before it can add anything, so a line is dropped,
@@ -31,8 +40,9 @@ use look::Look;
 use tiny::{Config, Model, Ngram, Rng, Trainer};
 
 use crate::card::{Body, Card, Table};
+use crate::gift::Gift;
 use crate::method::{Counts, Method};
-use crate::tape::{Tape, Use, tokens};
+use crate::tape::{CHUNK, Tape, Use, tokens};
 use crate::way::Way;
 use crate::{VOCAB, mix};
 
@@ -40,6 +50,10 @@ use crate::{VOCAB, mix};
 pub const MARGIN: f64 = 0.002;
 /// The steps a line may train with nothing kept before it is dropped.
 pub const RIPEN: usize = 600;
+/// The bytes of held-out text a given text is judged by: all a node holds out to judge by, up
+/// to this. A card is tried against a few thousand bytes because a try reads them with every
+/// card; a text is tried against the counts alone, which read ten times as much as quickly.
+pub const WIDE: usize = 64 << 10;
 /// The counts' order: what follows each run of up to 6 bytes.
 pub const ORDER: usize = 7;
 /// The bytes of text a node judges by, unless its limits say fewer.
@@ -90,6 +104,98 @@ pub struct Limits {
     pub judge: usize,
 }
 
+/// A given text, and the held-out text it is judged by, are each read in stretches of this
+/// many bytes: what holds for a text as a whole can be made to hold by padding it, what holds
+/// for every stretch of it cannot.
+pub const STRETCH: usize = 512;
+/// A given text is kept only if the counts spend on every stretch of it at most [`LIKE`]
+/// times the bits a byte they spend on the held-out text: all of it is text of the kind
+/// every device reads. Programs' worst stretches read at 0.4 to 2.0 times (nineteen in
+/// twenty under 1.53); long prose and other languages at 2.2 and up, a few plain sentences
+/// at 1.7 to 1.9, which is why this is not 2.
+pub const LIKE: f64 = 1.6;
+/// And only if learning it would move what those counts spend on any stretch of the held-out
+/// text by at most [`TELLS`] bits a byte, either way: a text that saves more tells what is
+/// held out, by copying it or by being its twin, and a node that learned it could no longer
+/// judge by that text; one that costs as much is there to spoil the reading.
+pub const TELLS: f64 = 0.3;
+/// And only if all the gifts a node keeps would then, together, move what the counts spend on
+/// the text a node judges cards by, and on all that is held out, by at most this part of it,
+/// either way. A slice of the held-out text in each of many gifts tells it as surely as one
+/// copy; so what strangers give can move a node's figure by a tenth and no more, however
+/// much of it there is and whoever sends it. Gifts given in good faith stay far under it (a
+/// tape full of them saved 6% at most: docs/loom.md).
+pub const ALL: f64 = 0.1;
+
+/// What a given text would do at a node, by the counts of what every device has (the text
+/// all start from, and the gifts kept), never by the node's own text: the bytes of it to
+/// learn from; the bits those counts spend on them before learning them; the bytes of
+/// held-out text it is judged by, with the bits the counts spend on them before and after;
+/// how many times the bits a byte spent on the held-out text they spend on the stretch of
+/// the gift they read worst, and best; the most bits a byte learning it would move any
+/// stretch of the held-out text, either way; and the part of their bits that every gift
+/// kept would move with it, on the text a node judges cards by or on all that is held out,
+/// whichever is more.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Weighed {
+    pub bytes: usize,
+    pub reads: f64,
+    pub held: usize,
+    pub wide: (f64, f64),
+    pub worst: f64,
+    pub best: f64,
+    pub alone: f64,
+    pub together: f64,
+}
+
+/// What a node does with a given text: keeps it; refuses it; or would keep it if the gifts it
+/// keeps told it less of what it holds out (the oldest may make way, as when there is no room).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Taken {
+    Kept,
+    Refused,
+    Full,
+}
+
+impl Weighed {
+    /// How many times the bits a byte the counts spend on the held-out text they spend on
+    /// what there is to learn of this one, all of it.
+    pub fn like(&self) -> f64 {
+        let own = self.wide.0 / self.held.max(1) as f64;
+        self.reads / self.bytes.max(1) as f64 / own.max(f64::MIN_POSITIVE)
+    }
+
+    /// The bits learning it would save the counts on the held-out text, for each byte learned.
+    pub fn tells(&self) -> f64 {
+        (self.wide.0 - self.wide.1) / self.bytes.max(1) as f64
+    }
+
+    /// What a node does with a text that would do this: see [`LIKE`] and [`TELLS`].
+    pub fn verdict(&self) -> Taken {
+        if self.worst > LIKE || self.alone > TELLS {
+            Taken::Refused
+        } else if self.together > ALL {
+            Taken::Full
+        } else {
+            Taken::Kept
+        }
+    }
+}
+
+/// The bits spent on each stretch of a text, from the chance each of its bytes was given, with
+/// the stretch's bytes; a last stretch of under half is part of the one before.
+fn stretches(chances: &[f32]) -> Vec<(f64, usize)> {
+    let bits = |c: &[f32]| c.iter().map(|p| -f64::from(*p).max(1e-300).log2()).sum::<f64>();
+    let mut out: Vec<(f64, usize)> = chances.chunks(STRETCH).map(|c| (bits(c), c.len())).collect();
+    if out.len() > 1 && out.last().is_some_and(|l| l.1 < STRETCH / 2) {
+        let last = out.pop().unwrap_or_default();
+        if let Some(before) = out.last_mut() {
+            (before.0, before.1) = (before.0 + last.0, before.1 + last.1);
+        }
+    }
+    out
+}
+
 /// A card a node keeps, with the chance it gave each byte of the judged text, a way of
 /// looking's counts (over this node's text, and what cards lent it), and the other cards whose
 /// lent counts for the same look are folded into them.
@@ -137,6 +243,19 @@ pub struct Node {
     learn: Vec<u64>,
     judge: Vec<Vec<u32>>,
     own: Vec<f32>,
+    /// The names of the chunks of the text every device starts from ([`Node::learn_public`]).
+    public: BTreeSet<u64>,
+    /// The held-out text a given text is judged by (what every device holds out of the text
+    /// all start from), and the bits the counts of what every device has spend on each
+    /// stretch of it, with the gifts kept and with none (none: to be read anew).
+    wide: Vec<Vec<u32>>,
+    wide_now: Option<Vec<(f64, usize)>>,
+    wide_base: Option<Vec<(f64, usize)>>,
+    /// The gifts this node keeps, by name, and the names of the chunks each is learned from;
+    /// and those of these chunks that are also of this node's own text, which forgetting the
+    /// gift leaves.
+    pub gifts: BTreeMap<u64, Vec<u64>>,
+    own_too: BTreeSet<u64>,
     settled: bool,
     line: Option<Line>,
     seeds: Vec<Method>,
@@ -166,6 +285,12 @@ impl Node {
             learn: Vec::new(),
             judge: Vec::new(),
             own: Vec::new(),
+            public: BTreeSet::new(),
+            wide: Vec::new(),
+            wide_now: None,
+            wide_base: None,
+            gifts: BTreeMap::new(),
+            own_too: BTreeSet::new(),
             settled: true,
             line: None,
             seeds: Method::seeds(),
@@ -175,8 +300,24 @@ impl Node {
         }
     }
 
+    /// Takes in `text` that every device has (the text all start from): learned from as any,
+    /// and what a given text is judged by, which this node's own text never is.
+    pub fn learn_public(&mut self, text: &[u8]) {
+        self.learn(text);
+        self.public.extend(text.chunks(CHUNK).map(crate::tape::name));
+        self.settled = false;
+    }
+
     /// Takes in `text`: its chunks to learn from are counted at once.
     pub fn learn(&mut self, text: &[u8]) {
+        // A chunk a gift brought is also this node's own from now on: forgetting the gift
+        // leaves it. It stays the gift's while that is kept, counted with what every device
+        // has: whether a node holds a text of its own changes nothing a gift is judged by.
+        if !self.gifts.is_empty() {
+            let gifted: BTreeSet<u64> = self.gifts.values().flatten().copied().collect();
+            let own = text.chunks(CHUNK).map(crate::tape::name).filter(|n| gifted.contains(n));
+            self.own_too.extend(own);
+        }
         for name in self.tape.add(text) {
             if crate::tape::role(name) == Use::Learn && self.counted.insert(name) {
                 self.counts.count(&tokens(&self.tape.chunks[&name]));
@@ -194,6 +335,16 @@ impl Node {
         }
         self.judge = self.tape.texts(Use::Judge, self.limits.judge);
         self.own = self.counted(&self.judge);
+        // What every device holds out of the text all start from, in its names' order.
+        let (mut wide, mut held) = (Vec::new(), 0);
+        for (_, chunk) in self.tape.of(Use::Judge).filter(|c| self.public.contains(c.0)) {
+            if held >= WIDE {
+                break;
+            }
+            held += chunk.len();
+            wide.push(tokens(chunk));
+        }
+        (self.wide, self.wide_now, self.wide_base) = (wide, None, None);
         for i in 0..self.kept.len() {
             let mut counts = self.count(&self.kept[i].card);
             let lent = self.kept[i].with.iter().filter_map(|w| w.1.lent());
@@ -325,6 +476,210 @@ impl Node {
         if self.kept.iter().any(|k| k.name == name) {
             self.told.push(name);
         }
+        true
+    }
+
+    /// This node's own text as the counts read it: every chunk it learns from that is neither
+    /// of the text every device starts from nor a gift's.
+    fn private(&self) -> Vec<(u64, Vec<u32>)> {
+        let gifted: BTreeSet<u64> = self.gifts.values().flatten().copied().collect();
+        let own = |n: &&u64| !self.public.contains(n) && !gifted.contains(n);
+        let chunks = self.learn.iter().filter(own);
+        chunks.filter_map(|n| Some((*n, tokens(self.tape.chunks.get(n)?)))).collect()
+    }
+
+    /// The bits the counts spend on each stretch of the held-out text a given text is judged
+    /// by. Only with this node's own text taken out of the counts ([`Node::take_by`]).
+    fn wide_now(&mut self) -> Vec<(f64, usize)> {
+        if self.wide_now.is_none() {
+            self.wide_now = Some(stretches(&self.counted(&self.wide)));
+        }
+        self.wide_now.clone().unwrap_or_default()
+    }
+
+    /// The same with no gift counted either: what the text every device starts from says, by
+    /// itself, of what is held out of it. The gifts are taken out of the counts for the
+    /// reading and put back.
+    fn wide_base(&mut self) -> Vec<(f64, usize)> {
+        if self.wide_base.is_none() {
+            let names = self.gifts.values().flatten();
+            let gifts: Vec<Vec<u32>> =
+                names.filter_map(|n| self.tape.chunks.get(n)).map(|c| tokens(c)).collect();
+            gifts.iter().for_each(|g| self.counts.uncount(g));
+            self.wide_base = Some(stretches(&self.counted(&self.wide)));
+            gifts.iter().for_each(|g| self.counts.count(g));
+        }
+        self.wide_base.clone().unwrap_or_default()
+    }
+
+    /// What `text` would do here if it were learned from, with nothing kept of it: `None`
+    /// where there is nothing in it to learn (every chunk of it is of the text every device
+    /// starts from, a gift's, or held out by every device) or nothing to judge it by.
+    pub fn weigh(&mut self, text: &[u8]) -> Option<Weighed> {
+        self.settle();
+        let private = self.private();
+        private.iter().for_each(|s| self.counts.uncount(&s.1));
+        let weighed = self.weighed(text).map(|w| w.0);
+        private.iter().for_each(|s| self.counts.count(&s.1));
+        weighed
+    }
+
+    /// [`Node::weigh`], the chunks of the text to learn from, and the bits the counts would
+    /// then spend on each stretch of the held-out text. Only with this node's own text taken
+    /// out of the counts: nothing here may depend on it, since what a node keeps it offers
+    /// on, and a stranger could read from that what the node's own text says.
+    #[allow(clippy::type_complexity)]
+    fn weighed(&mut self, text: &[u8]) -> Option<(Weighed, Vec<Vec<u8>>, Vec<(f64, usize)>)> {
+        if self.wide.is_empty() {
+            return None;
+        }
+        // Every chunk that is not of the text every device starts from nor a gift's, once:
+        // all of them are read, and those no device holds out are to learn from.
+        let gifted: BTreeSet<u64> = self.gifts.values().flatten().copied().collect();
+        let mut seen = BTreeSet::new();
+        let mut fresh = |c: &&[u8]| {
+            let name = crate::tape::name(c);
+            !self.public.contains(&name) && !gifted.contains(&name) && seen.insert(name)
+        };
+        let new: Vec<&[u8]> = text.chunks(CHUNK).filter(|c| fresh(c)).collect();
+        let learns = |c: &&&[u8]| crate::tape::role(crate::tape::name(c)) == Use::Learn;
+        let learn: Vec<Vec<u8>> = new.iter().filter(learns).map(|c| c.to_vec()).collect();
+        if learn.is_empty() {
+            return None;
+        }
+        let seqs: Vec<Vec<u32>> = learn.iter().map(|c| tokens(c)).collect();
+        let all = |s: &[(f64, usize)]| s.iter().fold((0.0, 0), |a, s| (a.0 + s.0, a.1 + s.1));
+        let (reads, bytes) = all(&stretches(&self.counted(&seqs)));
+        let read = stretches(&self.counted(&new.iter().map(|c| tokens(c)).collect::<Vec<_>>()));
+        let (now, base) = (self.wide_now(), self.wide_base());
+        seqs.iter().for_each(|s| self.counts.count(s));
+        let after = stretches(&self.counted(&self.wide));
+        seqs.iter().for_each(|s| self.counts.uncount(s));
+        let (wide, held) = all(&now);
+        // Each stretch of the text against the rate of the held-out text, and each stretch
+        // of the held-out text before and after.
+        let own = (wide / held.max(1) as f64).max(f64::MIN_POSITIVE);
+        let rates = read.iter().map(|s| s.0 / s.1.max(1) as f64 / own);
+        let (worst, best) = rates.fold((0.0, f64::INFINITY), |a, r| (r.max(a.0), r.min(a.1)));
+        let moved = now.iter().zip(&after).map(|(n, a)| ((n.0 - a.0) / a.1.max(1) as f64).abs());
+        let alone = moved.fold(0.0, f64::max);
+        // What all the gifts would move with it, of the bits spent with none, saving and
+        // costing apart (one does not buy room for the other): on the stretches a node
+        // judges cards by (the first of what is held out), and on all.
+        let part = |n: usize| {
+            let n = n.min(base.len()).min(after.len());
+            let (mut less, mut more) = (0.0, 0.0);
+            for (b, a) in base[..n].iter().zip(&after[..n]) {
+                less += (b.0 - a.0).max(0.0);
+                more += (a.0 - b.0).max(0.0);
+            }
+            less.max(more) / all(&base[..n]).0.max(f64::MIN_POSITIVE)
+        };
+        let together = part(self.limits.judge.div_ceil(STRETCH).max(1)).max(part(base.len()));
+        let wide = (wide, all(&after).0);
+        let weighed = Weighed { bytes, reads, held, wide, worst, best, alone, together };
+        Some((weighed, learn, after))
+    }
+
+    /// A text given to the public tape: what this node does with it. It keeps it if every
+    /// stretch of it is text of the kind every device reads ([`LIKE`]), it does not tell
+    /// what is held out ([`TELLS`]), and the gifts kept would not with it ([`ALL`]): see
+    /// [`Weighed::verdict`]. All of that is judged by the text every device starts from and
+    /// the gifts kept, never by this node's own text, which what it keeps and offers on must
+    /// say nothing of. Kept, its chunks no device holds out are learned from as the node's
+    /// own are; it is never judged by, so no one can choose what a node judges by, by giving
+    /// it text.
+    pub fn take(&mut self, gift: &Gift) -> Taken {
+        self.take_by(std::slice::from_ref(gift), Weighed::verdict)[0]
+    }
+
+    /// [`Node::take`] of each of `gifts` in turn.
+    pub fn take_all(&mut self, gifts: &[Gift]) -> Vec<Taken> {
+        self.take_by(gifts, Weighed::verdict)
+    }
+
+    /// [`Node::take`] by another rule, for measuring one: `keep` says whether a text that
+    /// would do so much is kept. Whether it was.
+    pub fn take_if(&mut self, gift: &Gift, mut keep: impl FnMut(&Weighed) -> bool) -> bool {
+        let rule = |w: &Weighed| if keep(w) { Taken::Kept } else { Taken::Refused };
+        self.take_by(std::slice::from_ref(gift), rule)[0] == Taken::Kept
+    }
+
+    /// Judges each of `gifts` in turn by `rule`, and keeps those it says to. This node's own
+    /// text is taken out of the counts for the judging, once for them all, and put back.
+    fn take_by(&mut self, gifts: &[Gift], mut rule: impl FnMut(&Weighed) -> Taken) -> Vec<Taken> {
+        self.settle();
+        let mut verdicts = vec![Taken::Refused; gifts.len()];
+        let private = self.private();
+        private.iter().for_each(|s| self.counts.uncount(&s.1));
+        let mut learned: Vec<Vec<u8>> = Vec::new();
+        for (k, gift) in gifts.iter().enumerate() {
+            let name = gift.name();
+            if self.gifts.contains_key(&name) {
+                continue;
+            }
+            let Some((w, learn, after)) = self.weighed(&gift.text) else { continue };
+            verdicts[k] = rule(&w);
+            if verdicts[k] != Taken::Kept {
+                continue;
+            }
+            // Counted from now on, with what every device has. A chunk this node holds as
+            // its own already is the gift's too while the gift is kept, and is counted so.
+            let mut names = Vec::new();
+            self.wide_now = Some(after);
+            for chunk in learn {
+                let n = crate::tape::name(&chunk);
+                self.counts.count(&tokens(&chunk));
+                names.push(n);
+                if self.tape.chunks.contains_key(&n) {
+                    self.own_too.insert(n);
+                    continue;
+                }
+                self.tape.chunks.insert(n, chunk.clone());
+                self.counted.insert(n);
+                self.learn.push(n);
+                learned.push(chunk);
+            }
+            self.gifts.insert(name, names);
+        }
+        // This node's own text again, but for what is a gift's now and counted already.
+        let own = private.iter().filter(|s| !self.own_too.contains(&s.0));
+        own.for_each(|s| self.counts.count(&s.1));
+        if !learned.is_empty() {
+            // Every way of looking counts what was kept too, and all is read again.
+            self.own = self.counted(&self.judge);
+            for i in 0..self.kept.len() {
+                if let Some(way) = Way::of(&self.kept[i].card).filter(|w| !w.here()) {
+                    let more = way.count(learned.iter());
+                    self.kept[i].counts.fold(&more);
+                }
+                if self.kept[i].card.net().is_none() {
+                    let k = &self.kept[i];
+                    let judged = self.read(&k.card, &k.counts, &self.judge, &self.own);
+                    self.kept[i].judged = judged;
+                }
+            }
+        }
+        verdicts
+    }
+
+    /// Forgets the gift `name`: its chunks are no longer learned from, and what they said is
+    /// taken out of the counts. Whether this node kept it.
+    pub fn forget(&mut self, name: u64) -> bool {
+        let Some(chunks) = self.gifts.remove(&name) else { return false };
+        for n in chunks {
+            // What is also this node's own text stays, as its own.
+            if self.own_too.remove(&n) {
+                continue;
+            }
+            if let Some(chunk) = self.tape.chunks.remove(&n) {
+                self.counts.uncount(&tokens(&chunk));
+            }
+            self.counted.remove(&n);
+            self.learn.retain(|l| *l != n);
+        }
+        // Every way of looking counts its text anew, and all is read again.
+        (self.settled, self.wide_now) = (false, None);
         true
     }
 

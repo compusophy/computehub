@@ -14,12 +14,15 @@
 //! ([`crate::hub::public`]). Such a link is offered, and gives, only methods (a few bytes that
 //! say how to look at a text, with no text in them), never a network, which is trained on this
 //! device's text and may remember it; and a card of more than [`PUBLIC`] bytes is not taken
-//! from one.
+//! from one. And the public tape crosses it ([`tape`]): texts people gave on purpose, one at
+//! a time, and nothing else a device holds.
 //!
 //! The trail is the colony's ([`crate::colony`]), on a message of its own: a window that shows
 //! the loom, or a device let loose, renews it; it spreads from link to link, shorter at each;
 //! and the node works while it lasts here and no job or test wants the cores. A device's workers
 //! run one program at a time: the loom's node while its trail lasts, else the colony's members.
+
+pub mod tape;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -108,6 +111,8 @@ pub struct Loom {
     pub public: bool,
     pub fresh: bool,
     pub seed: Seed,
+    /// Whether the seed text is here (it may be not to be had): a given text is judged by it.
+    seeded: bool,
     texts: Vec<Vec<u8>>,
     named: BTreeSet<[u8; 32]>,
     fed: usize,
@@ -120,6 +125,8 @@ pub struct Loom {
     seeds: BTreeSet<u64>,
     shown: BTreeMap<u32, BTreeSet<u64>>,
     reading: Fetch,
+    /// The public tape here: what this person gave, and what its node keeps of others' gifts.
+    pub tape: tape::Tape,
     pub cards: Vec<(u64, Vec<u8>)>,
     inbox: VecDeque<Vec<u8>>,
     /// Cards from strangers' tabs, judged after this person's own devices' and at most
@@ -182,21 +189,28 @@ struct Fetch {
 
 impl Fetch {
     /// `link` offers `name`, of `len` bytes, at `now`: whether it is to be asked for at once.
-    /// If the link is sending another, it waits its turn; if it is coming on another link, no.
+    /// If the link is sending another, or the thing is coming on another link (which may
+    /// never send it), it waits its turn.
     fn offered(&mut self, link: u32, name: u64, len: u32, now: u64) -> bool {
-        if self.coming.values().any(|c| c.0 == name) {
-            return false;
-        }
-        if self.coming.contains_key(&link) {
-            let waiting = self.waiting.entry(link).or_default();
-            if waiting.len() < WAITING && !waiting.iter().any(|w| w.0 == name) {
-                waiting.push_back((name, len));
-            }
+        if self.coming.contains_key(&link) || self.coming.values().any(|c| c.0 == name) {
+            self.later(link, name, len);
             return false;
         }
         self.coming.insert(link, (name, len, Vec::new()));
         self.asked.insert(link, now);
         true
+    }
+
+    /// `link` offers `name`, of `len` bytes, and it is not to be asked for yet: it waits its
+    /// turn.
+    fn later(&mut self, link: u32, name: u64, len: u32) {
+        // (Not what this link is sending now: offering that again would have it asked for
+        // again when it stalls, and never of a link that would send it.)
+        let coming = self.coming.get(&link).is_some_and(|c| c.0 == name);
+        let waiting = self.waiting.entry(link).or_default();
+        if !coming && waiting.len() < WAITING && !waiting.iter().any(|w| w.0 == name) {
+            waiting.push_back((name, len));
+        }
     }
 
     /// A part of `name` from `link`, from `at` on, at `now`: taken if it is the next one of
@@ -213,7 +227,11 @@ impl Fetch {
         now: u64,
     ) -> Option<Option<Vec<u8>>> {
         let (_, len, got) = self.coming.get_mut(&link).filter(|c| c.0 == name)?;
-        let fits = at as usize == got.len() && got.len() + part.len() <= *len as usize;
+        // A part is [`PART`] bytes, or the rest: a link cannot hold a name by sending it a
+        // byte, or nothing, at a time.
+        let ends = got.len() + part.len() == *len as usize;
+        let whole = part.len() == PART && got.len() + part.len() < *len as usize;
+        let fits = at as usize == got.len() && (ends || whole);
         if fits {
             got.extend_from_slice(part);
             if got.len() < *len as usize {
@@ -238,14 +256,13 @@ impl Fetch {
             return None;
         }
         let waiting = self.waiting.get_mut(&link)?;
-        while let Some((name, len)) = waiting.pop_front() {
-            if wanted(name) && !self.coming.values().any(|c| c.0 == name) {
-                self.coming.insert(link, (name, len, Vec::new()));
-                self.asked.insert(link, now);
-                return Some(name);
-            }
-        }
-        None
+        // What is no longer wanted is dropped; what is coming on another link waits on.
+        waiting.retain(|w| wanted(w.0));
+        let at = waiting.iter().position(|w| !self.coming.values().any(|c| c.0 == w.0))?;
+        let (name, len) = waiting.remove(at)?;
+        self.coming.insert(link, (name, len, Vec::new()));
+        self.asked.insert(link, now);
+        Some(name)
     }
 
     /// The links waited on too long at `now`: what was coming on them is dropped.
@@ -287,6 +304,7 @@ impl Loom {
         let kept = self.cards.iter().map(|c| c.1.clone());
         let judging = std::mem::take(&mut self.judging).into_iter().map(|c| c.1);
         self.inbox = kept.chain(judging).chain(std::mem::take(&mut self.inbox)).collect();
+        self.tape.rest();
     }
 
     /// Text for the node: kept if it is new and there is room.
@@ -295,6 +313,8 @@ impl Loom {
         if !text.is_empty() && held + text.len() <= TEXT && self.named.insert(sha::sha256(text)) {
             self.texts.push(text.to_vec());
             self.names.push(name(text));
+            // A text this person gave is here to give again.
+            self.tape.stale |= self.tape.gave.contains(&name(text));
         }
     }
 
@@ -304,6 +324,7 @@ impl Loom {
         for text in body.unwrap_or("").split(BREAK) {
             self.seeds.insert(name(text.as_bytes()));
             self.text(text.as_bytes());
+            self.seeded |= !text.is_empty();
         }
     }
 }
@@ -339,7 +360,15 @@ impl Pool {
                 (self.loom.free, self.loom.renew) = (on == "on", now);
                 self.loom.fresh = true;
             }
-            ("public", on @ ("on" | "off")) => self.loom.public = on == "on",
+            ("public", on @ ("on" | "off")) => {
+                self.loom.public = on == "on";
+                if on == "off" {
+                    self.loom.tape.left();
+                }
+            }
+            // A text given to the public tape, by its person and on purpose; or no longer.
+            ("give", text) => return self.tape_give(text),
+            ("hold", name) => return self.tape_hold(name),
             // Sharing text from now: each link that is no stranger's is told so, and tells
             // anew what it holds if it shares too. Or no longer: what was coming is dropped.
             ("share", on @ ("on" | "off")) => {
@@ -542,6 +571,7 @@ impl Pool {
         self.loom.shown.remove(&link);
         self.loom.next.remove(&link);
         self.loom.offers.remove(&link);
+        self.loom.tape.gone(link);
     }
 
     /// Offers each link heard from the cards this device's node keeps that it was not offered,
@@ -554,10 +584,15 @@ impl Pool {
         for link in self.loom.reading.stalled(now) {
             self.loom_read(link, now);
         }
-        // And a link with cards waiting that sends none (a stranger's, held back for room).
+        // And a link with cards waiting that sends none (a stranger's, held back for room),
+        // or texts (they waited on a link that never sent them).
         for link in self.loom.getting.idle() {
             self.loom_next(link, now);
         }
+        for link in self.loom.reading.idle() {
+            self.loom_read(link, now);
+        }
+        self.tape_tend(now);
         let l = &mut self.loom;
         for p in self.peers.iter().filter(|p| p.open) {
             let next = l.next.entry(p.link).or_default();
@@ -616,7 +651,10 @@ impl Pool {
         }
         let mut room = LINE;
         while let Some(text) = l.texts.get(l.fed).filter(|t| t.len() <= room || room == LINE) {
-            next.push_str(" t");
+            // The text every device starts from is said to be so: a given text is judged by
+            // it, never by this device's own.
+            let seed = l.names.get(l.fed).is_some_and(|n| l.seeds.contains(n));
+            next.push_str(if seed { " p" } else { " t" });
             next.push_str(&sha::hex(text));
             (l.fed, room) = (l.fed + 1, room.saturating_sub(text.len()));
         }
@@ -634,6 +672,12 @@ impl Pool {
                 next.push_str(&sha::hex(&card));
                 l.judging.push((name(&card), card));
             }
+        }
+        // Gifts of the public tape to judge, and to forget: once the text is all given, the
+        // seed among it (a gift is judged by that) and the node has said it has text to judge
+        // by, since a node with nothing to read by refuses every text.
+        if room == LINE && l.seeded && l.said.judged > 0 {
+            l.tape.serve(&mut next);
         }
         l.since = now;
         self.out.push(Act::Feed(pid, next));
@@ -671,6 +715,11 @@ impl Pool {
                 "l" if ledger.len() < SHOWN => {
                     let bits = num(part()).0.unwrap_or(0);
                     ledger.push((label(part(), NAME), bits));
+                }
+                // Its word on a gift of the public tape: kept or not.
+                "g" => {
+                    let name = u64::from_str_radix(part(), 16).unwrap_or(0);
+                    l.tape.judged(name, part(), judged > 0, now);
                 }
                 // What it wrote: shown as text, its lines kept and nothing else that is no
                 // character.
@@ -724,12 +773,14 @@ impl Pool {
             lines.push([GIVES, &cores, if l.free { " on" } else { " off" }].concat());
         }
         lines.extend(l.ways().map(|card| [KEPT, &sha::hex(card)].concat()));
+        lines.extend(l.tape.gave());
         lines
     }
 
     /// A line this profile kept of the loom, as it starts: a card goes to the node to judge.
     pub fn loom_line(&mut self, line: &str) {
-        if let Some(l) = line.strip_prefix(GIVES) {
+        if self.loom.tape.line(line) {
+        } else if let Some(l) = line.strip_prefix(GIVES) {
             let (cores, free) = l.split_once(' ').unwrap_or((l, ""));
             (self.loom.cores, self.loom.free) = (cores.parse().ok(), free == "on");
         } else if let Some(card) = line.strip_prefix(KEPT).and_then(unhex) {
@@ -748,7 +799,13 @@ impl Pool {
         let (on, free, cores) = (self.loom_wanted(now), l.free, self.loom_given());
         let strangers = self.peers.iter().filter(|p| p.public).count() as u16;
         let (public, share) = (l.public, l.share);
-        Some(pool::Loom { on, free, cores, public, share, strangers, ..l.said.clone() })
+        let gave = l.tape.gave.iter().copied().collect();
+        let ((taped, givers), tape) = (l.tape.kept(), l.tape.bytes() as u32);
+        let (taped, givers) = (taped as u32, givers as u16);
+        #[rustfmt::skip]
+        let shown = pool::Loom { on, free, cores, public, share, strangers, gave, taped, tape,
+            givers, ..l.said.clone() };
+        Some(shown)
     }
 }
 

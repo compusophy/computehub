@@ -4,7 +4,9 @@
 //! how many bits; and how much of this device the loom gets.
 //! While it shows, it says so every [`RENEW`] ms ([`Request::Colony`], `loom watch`): that is
 //! what keeps the loom going. When it opens it reads the text files of the home folder and
-//! gives them to the node to learn from: what only this device knows.
+//! gives them to the node to learn from: what only this device knows. Its person may give
+//! one of them to the public tape ([`crate::gift`]): a tap, then a second to say they are
+//! sure, since what was given cannot be taken back.
 
 use std::fmt::Write;
 use std::path::Path;
@@ -23,13 +25,25 @@ pub const BEGIN: u32 = 4;
 pub const WRITE: u32 = 5;
 pub const SHARE: u32 = 6;
 pub const CORES: u32 = 1000;
+/// And for the public tape: not giving after all; no longer giving the texts given before
+/// whose files changed or are gone; and, each with the place of a text in the window's list
+/// added, giving it (asks whether), being sure, and giving it no longer.
+pub const NO: u32 = 7;
+pub const STOP: u32 = 8;
+pub const GIVE: u32 = 2000;
+pub const SURE: u32 = 3000;
+pub const HOLD: u32 = 4000;
+/// The most texts the window lists to give.
+pub const LISTED: usize = 24;
 /// The most bytes of the home folder's text given to the node, a file's most, and a request's.
 pub const TEXT: usize = 512 << 10;
 pub const FILE: usize = 128 << 10;
 pub const PART: usize = 48 << 10;
 
 /// The window: the pool as last heard, whether it has started, what to ask next, how a text
-/// to write begins as typed here, and, while one is being written, the text shown before it.
+/// to write begins as typed here, and, while one is being written, the text shown before it;
+/// the texts of the home folder that may be given to the public tape, and the one its person
+/// is asked about.
 #[derive(Debug, Default)]
 pub struct View {
     pub snap: Snap,
@@ -37,6 +51,26 @@ pub struct View {
     requests: Vec<Request>,
     begin: String,
     writing: Option<String>,
+    pub files: Vec<Listed>,
+    asking: Option<usize>,
+}
+
+/// A text of the home folder that may be given: its name under the home folder, its path
+/// (empty: not to be read again), its text as last read, and that text's name as the pool
+/// names what it gave.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Listed {
+    pub name: String,
+    pub path: String,
+    text: String,
+    named: u64,
+}
+
+impl Listed {
+    pub fn new(name: &str, path: &str, text: &str) -> Listed {
+        let named = crate::gift::named(text.as_bytes());
+        Listed { name: name.into(), path: path.into(), text: text.into(), named }
+    }
 }
 
 fn text(style: Style, text: String) -> Node {
@@ -74,8 +108,8 @@ fn name(who: &str) -> &str {
 }
 
 /// The text files under `dir` (no folder or file whose name starts with a dot), each cut to
-/// [`FILE`] bytes, until [`TEXT`] bytes in all, into `out`.
-fn texts(dir: &Path, left: &mut usize, out: &mut Vec<String>) {
+/// [`FILE`] bytes, until [`TEXT`] bytes in all, into `out`: each file's path and its text.
+fn texts(dir: &Path, left: &mut usize, out: &mut Vec<(String, String)>) {
     let mut entries: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().collect();
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
@@ -95,7 +129,7 @@ fn texts(dir: &Path, left: &mut usize, out: &mut Vec<String>) {
             });
             if let Some(t) = whole.ok().filter(|t| !t.is_empty() && !t.contains('\0')) {
                 *left -= t.len();
-                out.push(t.to_string());
+                out.push((path.to_string_lossy().into_owned(), t.to_string()));
             }
         }
     }
@@ -121,6 +155,31 @@ impl View {
         }
     }
 
+    /// Reads the listed file `k` again: whether it is still a text that may be given. One that
+    /// is not leaves the list; a file with no path is as it was.
+    fn again(&mut self, k: usize) -> bool {
+        let Some(file) = self.files.get_mut(k) else { return false };
+        if file.path.is_empty() {
+            return true;
+        }
+        let text = std::fs::read(&file.path).ok().and_then(|b| String::from_utf8(b).ok());
+        match text.filter(|t| crate::Gift::new("", t.as_bytes()).is_some()) {
+            Some(text) => *file = Listed::new(&file.name, &file.path, &text),
+            None => {
+                self.files.remove(k);
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The names of the texts given before that are no listed file as it is now: their files
+    /// changed or are gone, and this device offers them still.
+    fn old(&self, l: &pool::Loom) -> Vec<u64> {
+        let here = |name: &u64| self.files.iter().any(|f| f.named == *name);
+        l.gave.iter().filter(|n| !here(n)).copied().collect()
+    }
+
     /// Handles one event; whether the window changed.
     pub fn event(&mut self, ev: &Event) -> bool {
         match ev {
@@ -132,7 +191,18 @@ impl View {
                     let (mut left, mut found) = (TEXT, Vec::new());
                     let home = std::env::var("HOME").unwrap_or_else(|_| "/home".into());
                     texts(Path::new(&home), &mut left, &mut found);
-                    self.feed(&found);
+                    let texts: Vec<String> = found.iter().map(|f| f.1.clone()).collect();
+                    self.feed(&texts);
+                    // Those that may be given, by their names under the home folder.
+                    let short = |path: &str| {
+                        let under = path.strip_prefix(home.as_str()).unwrap_or(path);
+                        under.trim_start_matches('/').to_string()
+                    };
+                    let gift =
+                        |f: &(String, String)| crate::Gift::new("", f.1.as_bytes()).is_some();
+                    let found = found.into_iter().filter(gift).take(LISTED);
+                    let listed = |f: (String, String)| Listed::new(&short(&f.0), &f.0, &f.1);
+                    self.files = found.map(listed).collect();
                 }
             }
             Event::Tick { .. } => self.ask("watch"),
@@ -158,6 +228,36 @@ impl View {
             Event::Click { id: SHARE } => {
                 let share = self.snap.loom.as_ref().is_some_and(|l| l.share);
                 self.ask(if share { "share off" } else { "share on" });
+            }
+            Event::Click { id: NO } => self.asking = None,
+            Event::Click { id: STOP } => {
+                // The texts given before that are no file here as it is now.
+                let old = self.snap.loom.as_ref().map_or(Vec::new(), |l| self.old(l));
+                old.iter().for_each(|name| self.ask(&format!("hold {name:016x}")));
+            }
+            Event::Click { id } if (GIVE..GIVE + LISTED as u32).contains(id) => {
+                // The file as it is now, not as it was when the window opened.
+                let k = (id - GIVE) as usize;
+                self.asking = self.again(k).then_some(k);
+            }
+            Event::Click { id } if (SURE..SURE + LISTED as u32).contains(id) => {
+                // Only the text its person was just asked about is given, and only as they
+                // were shown it: if the file changed since, they are asked again.
+                let k = (id - SURE) as usize;
+                let Some(before) = self.files.get(k).filter(|_| self.asking == Some(k)) else {
+                    return false;
+                };
+                let before = before.text.clone();
+                if !self.again(k) {
+                    self.asking = None;
+                } else if self.files[k].text == before {
+                    self.ask(&["give ", &before].concat());
+                    self.asking = None;
+                }
+            }
+            Event::Click { id } if (HOLD..HOLD + LISTED as u32).contains(id) => {
+                let Some(file) = self.files.get((id - HOLD) as usize) else { return false };
+                self.ask(&format!("hold {:016x}", file.named));
             }
             Event::Click { id: FREE } => {
                 let free = self.snap.loom.as_ref().is_some_and(|l| l.free);
@@ -186,6 +286,65 @@ impl View {
             text(Style::Small, small),
             Node::Meter { id: 0, hue: 6, value: saved as u16 },
         ]
+    }
+
+    /// The public tape: what this device keeps of others' gifts, and the texts of the home
+    /// folder its person may give, each with whether it is given.
+    fn tape(&self, l: &pool::Loom) -> Vec<Node> {
+        let mut nodes = vec![text(Style::Body, "The public tape".into())];
+        let s = |n: u32| if n == 1 { "" } else { "s" };
+        let kept = match l.taped {
+            0 => "This device keeps no text others gave yet.".into(),
+            n => format!(
+                "This device keeps {} text{} others gave, {} KB, from {} giver{}.",
+                count(n.into()),
+                s(n),
+                count(u64::from(l.tape).div_ceil(1024)),
+                l.givers,
+                s(l.givers.into())
+            ),
+        };
+        nodes.push(text(Style::Small, kept));
+        if self.files.is_empty() {
+            nodes.push(text(Style::Small, NOTHING.into()));
+        }
+        // Given before, and no file here as it is now: offered still, until stopped.
+        let old = self.old(l).len();
+        if old > 0 {
+            let s = if old == 1 { "" } else { "s" };
+            let label = format!(
+                "{old} text{s} given before, whose file{s} changed or left: still offered by \
+                 this device."
+            );
+            let stop = Node::Button { id: STOP, variant: Variant::Chip, label: "Stop".into() };
+            let row = vec![text(Style::Small, label), stop];
+            nodes.push(Node::Row { id: 0, gap: 6, children: row });
+        }
+        for (k, listed) in self.files.iter().enumerate() {
+            let (k, name, file) = (k as u32, &listed.name, &listed.text);
+            let given = l.gave.contains(&listed.named);
+            let label = format!("{name} \u{b7} {} bytes", count(file.len() as u64));
+            let button = |id: u32, variant: Variant, label: &str| Node::Button {
+                id,
+                variant,
+                label: label.into(),
+            };
+            // A text every device holds out teaches no one: it is not to give.
+            let row = if !crate::Gift::teaches(file.as_bytes()) {
+                vec![text(Style::Small, [&label, HELD].concat())]
+            } else if given {
+                vec![text(Style::Small, label), button(HOLD + k, Variant::On, "Given")]
+            } else if self.asking == Some(k as usize) {
+                let sure = button(SURE + k, Variant::Primary, "Give it");
+                let ask = format!("{label}: give it to everyone? It cannot be taken back.");
+                vec![text(Style::Small, ask), sure, button(NO, Variant::Chip, "No")]
+            } else {
+                vec![text(Style::Small, label), button(GIVE + k, Variant::Chip, "Give")]
+            };
+            nodes.push(Node::Row { id: 0, gap: 6, children: row });
+        }
+        nodes.push(text(Style::Small, TAPES.into()));
+        nodes
     }
 
     pub fn frame(&mut self) -> Frame {
@@ -296,6 +455,7 @@ impl View {
                     (true, n) => format!("Linked to {n} other device{s}. "),
                 };
                 nodes.push(text(Style::Small, [&met, PUBLICLY].concat()));
+                nodes.extend(self.tape(l));
             }
         }
         nodes.push(text(Style::Small, NOTE.into()));
@@ -317,11 +477,28 @@ itself; what a text says only travels with the text. Never to the public loom. I
 again when the page loads anew.";
 
 const PUBLICLY: &str = "This tab then links to the tabs of other people who chose the same, \
-for as long as the loom runs here. Only ways to look cross, which hold no text: never your \
-files, nor a network trained on them. The ways this device keeps cross with their makers' \
-names, yours and your linked devices'. The meeting place and the other side can see this \
-device's network address and its key, as with any direct link. It is off again when the page \
-reloads.";
+for as long as the loom runs here. Two things cross. Ways to look, which hold no text, with \
+their makers' names, yours and your linked devices'. And the public tape: texts someone gave \
+to everyone, one at a time. Never a file you did not give, nor a network trained on your \
+files. The meeting place and the other side can see this device's network address and its \
+key, as with any direct link. It is off again when the page reloads.";
+
+const TAPES: &str = "A text you give goes, with this device's name and id, to every device \
+of the public loom that can read it, for its node to learn from, and from those to others: \
+it cannot be taken back. Tapping Given stops this device offering it. No one decides what \
+is on the tape. A device keeps a text others gave only if every stretch of it reads about \
+as well as the text every device starts from (at most 1.6 times the bits a byte), so noise and \
+text of another kind stop at the first device unless cut fine and mixed with text of that \
+kind; and only if what it keeps would not tell what every device holds out to judge by. \
+It judges that by the text all start from and the tape, never by your files: what a device \
+keeps it offers on, and that must say nothing of what only you hold. It learns from what \
+it keeps and never judges by it: what strangers give can move its own figure by a tenth \
+at most. It keeps 128 KB, the oldest making way.";
+
+const NOTHING: &str = "No text in your home folder can be given: a text file of 200 bytes \
+to 8 KB, such as an app made in Studio.";
+
+const HELD: &str = " \u{b7} every device holds this one out to judge by: it teaches no one";
 
 const NOTE: &str = "A model no one owns. Every device counts the text it holds, trains small \
 networks that predict the next byte, and tries ways of looking at a text (the word being \

@@ -357,6 +357,23 @@ fn the_ngram_is_a_distribution_and_backs_off() {
 }
 
 #[test]
+fn a_stream_counted_can_be_taken_out_again() {
+    let first: Vec<u32> = [EOS, 1, 2, 3, 1, 2, 4, EOS, 1, 2, 3, EOS].to_vec();
+    let second: Vec<u32> = [EOS, 1, 2, 9, 9, 1, 2, 3, 7].to_vec();
+    let before = Ngram::train(&first, 4, 260);
+    let mut g = before.clone();
+    g.count(&second);
+    assert_ne!(g, before);
+    assert!(g.prob(&[1, 2], 9) > before.prob(&[1, 2], 9));
+    // Out again: the counts are the ones before it, to the last entry.
+    g.uncount(&second);
+    assert_eq!(g, before);
+    // And all of it out leaves nothing.
+    g.uncount(&first);
+    assert_eq!(g, Ngram::new(4, 260));
+}
+
+#[test]
 fn par_map_keeps_the_items_order_on_any_threads() {
     let items: Vec<u64> = (0..100).collect();
     let squares: Vec<u64> = items.iter().map(|x| x * x).collect();

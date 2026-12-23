@@ -1,18 +1,22 @@
 //! A node of the loom on its console: the pool runs it on a core, feeds it lines and reads its
 //! answers. A line in is the steps to train, a seed, then words: `w` and the device's name (the
-//! first line's makes the node; a later one is its name from then on), `t` and text to learn from, `c` and a card heard on a link,
-//! `s` and how a text begins, for the node to write on from, each in hex. The answer is the steps trained, then what the node's mix and its counts alone
+//! first line's makes the node; a later one is its name from then on), `t` and text to learn from, `p` and text every device
+//! has (the text all start from: learned from as any, and what a given text is judged by), `c` and a card heard on a link,
+//! `s` and how a text begins, for the node to write on from, `g` and a text given to the public
+//! tape ([`crate::gift`]), each in hex, and `x` and the name of a gift to forget. The answer is the steps trained, then what the node's mix and its counts alone
 //! spend on the text it judges by, in bits, that text's bytes, the bytes it learns from and the
 //! steps of the card it is training; then a word for each card it keeps (`k`: name, parent,
 //! steps, parameters, maker, and a method's or a look's text), each card of its own it has not yet told (`c`, in hex), and each
 //! maker its ledger credits (`l`: bits, maker), and a text it was asked to write (`s`, in hex: how
 //! it began and what the node wrote after, [`WRITE`] bytes at most, ended at a line's end; held to
-//! applang's lexer and parser where it began as a program begins: see [`wrote`]). A line that brings text is only learned from;
+//! applang's lexer and parser where it began as a program begins: see [`wrote`]), and for each
+//! gift it was given, whether it keeps it (`g`: the name of the gift's bytes, then 1, 0, or 2: it would if the gifts it keeps told it less of what it holds out). A line that brings text, or a gift to keep or forget, is only learned from;
 //! any other trains the node's line, tries a method and, every [`OFFER`] steps, offers the line.
 
 use std::fmt::Write;
 
-use crate::{Card, Limits, Node};
+use crate::node::Taken;
+use crate::{Card, Gift, Limits, Node};
 
 /// What a node in a tab can hold: a network of the two smaller shapes, twelve cards, judged on a
 /// third of the text a lab node judges on (a tab has one core and no vector unit to spare).
@@ -74,6 +78,10 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
         m.node.who = who;
     }
     let mut learned = false;
+    for text in said('p') {
+        m.node.learn_public(&text);
+        learned = true;
+    }
     for text in said('t') {
         m.node.learn(&text);
         learned = true;
@@ -83,6 +91,27 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
     let cards = said('c').filter_map(|b| Card::read(&b, LIMITS.most));
     for card in cards.filter(|c| c.lent().is_none()) {
         m.node.hear(card);
+    }
+    // Gifts of the public tape to forget, then those given, each kept or refused by the
+    // node's rule for one (in that order: a gift forgotten and given again in one line is
+    // kept). Either reads all the held-out text again: no training in such a line.
+    for name in said('x').filter_map(|n| Some(u64::from_be_bytes(n.try_into().ok()?))) {
+        learned |= m.node.forget(name);
+    }
+    // (What is no gift costs nothing to refuse, and holds up no training.)
+    let given: Vec<(u64, Option<Gift>)> =
+        said('g').map(|b| (crate::gift::named(&b), Gift::read(&b))).collect();
+    let read: Vec<Gift> = given.iter().filter_map(|g| g.1.clone()).collect();
+    learned |= !read.is_empty();
+    let mut verdicts = m.node.take_all(&read).into_iter();
+    let mut gifts = String::new();
+    for (name, gift) in &given {
+        let word = match gift.as_ref().and_then(|_| verdicts.next()) {
+            Some(Taken::Kept) => 1,
+            Some(Taken::Full) => 2,
+            Some(Taken::Refused) | None => 0,
+        };
+        let _ = write!(gifts, " g{name:016x},{word}");
     }
     let mut trained = 0;
     if !learned && m.node.train(steps) {
@@ -123,6 +152,7 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
     for (maker, bits) in &m.node.ledger {
         let _ = write!(out, " l{},{}", bits.round() as u64, hex(maker.as_bytes()));
     }
+    out.push_str(&gifts);
     if let Some(begin) = said('s').next() {
         let _ = write!(out, " s{}", hex(&wrote(&mut m.node, &begin, seed)));
     }

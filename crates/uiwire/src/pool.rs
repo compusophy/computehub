@@ -22,6 +22,7 @@
 //!         | u32 judged | u32 learned
 //!         | u64 steps | u64 sent | u64 got | u16 m, m (u64 name | u64 parent | str maker
 //!         | u32 steps | u32 params | str method) | u16 k, k (str maker | u64 bits) | str wrote
+//!         | u16 g, g u64 gave | u32 taped | u32 tape | u16 givers
 //! ```
 //!
 //! Device 0 is this tab, the rest each linked tab in the order it joined. Counts (`chunks`,
@@ -32,7 +33,7 @@
 use crate::{Out, Reader};
 
 /// The format's version, a snapshot's first byte.
-pub const VERSION: u8 = 14;
+pub const VERSION: u8 = 15;
 /// A linked device's [`Bond::state`]: not reached (its tab closed, or not found yet), being
 /// reached (the link opening), here, or disconnected by this device (the link kept).
 pub const OFFLINE: u8 = 0;
@@ -98,6 +99,13 @@ pub struct Loom {
     pub ledger: Vec<(String, u64)>,
     /// The last text the node was asked to write: how it began and what the node wrote after.
     pub wrote: String,
+    /// The public tape here: the names of the texts this person gave to it; and of what
+    /// others gave, the gifts this device's node keeps, their bytes, and how many givers'
+    /// they are.
+    pub gave: Vec<u64>,
+    pub taped: u32,
+    pub tape: u32,
+    pub givers: u16,
 }
 
 /// A card a node keeps: its name, the card it grew from (0: nothing), who made it (their
@@ -287,6 +295,9 @@ impl Snap {
             o.u16(l.ledger.len() as u16);
             l.ledger.iter().for_each(|(maker, bits)| _ = o.str(maker).u64(*bits));
             o.str(&l.wrote);
+            o.u16(l.gave.len() as u16);
+            l.gave.iter().for_each(|n| _ = o.u64(*n));
+            o.u32(l.taped).u32(l.tape).u16(l.givers);
         }
         o.0
     }
@@ -407,9 +418,12 @@ impl Loom {
         };
         let cards = (0..r.u16()?).map(|_| card(r)).collect::<Option<_>>()?;
         let ledger = (0..r.u16()?).map(|_| Some((r.str()?, r.u64()?))).collect::<Option<_>>()?;
+        let wrote = r.str()?;
+        let gave = (0..r.u16()?).map(|_| r.u64()).collect::<Option<_>>()?;
+        let (taped, tape, givers) = (r.u32()?, r.u32()?, r.u16()?);
         #[rustfmt::skip]
         let loom = Loom { on, free, public, share, strangers, cores, bits, counts, judged, learned,
-            steps, sent, got, cards, ledger, wrote: r.str()? };
+            steps, sent, got, cards, ledger, wrote, gave, taped, tape, givers };
         Some(loom)
     }
 }

@@ -13,7 +13,7 @@ use crate::{Out, Reader};
 /// What the desktop tells the pool: `a`, `b` and the bytes as each says.
 pub mod to_pool {
     /// The device first: `cores ram_mb gpu touch` (0 or 1), its agent, then the pinned keys,
-    /// a line each.
+    /// a line each, and the lines kept of the public tape ([`super::to_desk::TAPE`]).
     pub const INFO: u8 = 1;
     /// Process `a` asked for a request (its bytes): Pair, Measure or Job.
     pub const ASK: u8 = 2;
@@ -68,6 +68,9 @@ pub mod to_desk {
     /// Fetch the same-origin relative URL named, as post `a` (its answer an HTTP: 200 and the
     /// body, or 0 and why not).
     pub const FETCH: u8 = 12;
+    /// Keep the bytes as what this profile holds of the loom's public tape: lines of their
+    /// own, apart from the pinned keys, given back after them in [`super::to_pool::INFO`].
+    pub const TAPE: u8 = 13;
 }
 
 /// One frame.

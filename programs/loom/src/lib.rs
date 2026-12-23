@@ -18,6 +18,10 @@
 //! is not, and what each node holds only gets better: the one rule, between a node and its own
 //! work as between nodes. It goes on when the device that began it leaves.
 //!
+//! What a text says only travels with the text, so there is a public tape: texts people gave
+//! to everyone on purpose ([`gift`]). A node keeps one only if it can read it about as well
+//! as its own text, learns from it, and never judges by it.
+//!
 //! All of that is plain Rust that asks nothing of an operating system: no clock, no file, no
 //! chance but a seed. In the browser the pool program runs a node on a core ([`member`]) and
 //! carries its cards between tabs, and [`view`] is its window.
@@ -26,6 +30,7 @@
 
 pub mod card;
 pub mod counts;
+pub mod gift;
 pub mod member;
 pub mod method;
 pub mod mix;
@@ -38,6 +43,7 @@ pub mod way;
 pub mod write;
 
 pub use card::Card;
+pub use gift::Gift;
 pub use node::{Limits, Node};
 pub use tape::Tape;
 pub use write::Writer;

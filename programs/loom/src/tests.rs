@@ -817,3 +817,444 @@ fn what_a_node_writes_is_held_to_the_language_where_it_begins_as_a_program() {
     let free = wrote(&mut node, b"))) so it goes ", 6);
     assert!(free.len() > 20 && !whole(&free));
 }
+
+#[test]
+fn a_gift_is_text_and_who_gave_it_and_travels_whole_or_not_at_all() {
+    use crate::gift::{GIFT, Gift, fits, named};
+    let text = soup(1);
+    let gift = Gift::new("id7 A giver", &text).expect("a text may be given");
+    let bytes = gift.bytes();
+    assert_eq!(Gift::read(&bytes), Some(gift.clone()));
+    assert_eq!(gift.name(), named(&bytes));
+    // Another giver's gift of the same text is another gift, and another text's is too.
+    assert_ne!(gift.name(), Gift::new("id8 B", &text).expect("a gift").name());
+    assert_ne!(gift.name(), Gift::new("id7 A giver", &soup(2)).expect("a gift").name());
+    // A giver's name is cut to a card maker's, at a character.
+    let long = Gift::new(&"\u{e9}".repeat(60), &text).expect("a gift");
+    assert_eq!(long.maker.chars().count(), crate::card::NAME / 2);
+    assert_eq!(Gift::read(&long.bytes()), Some(long));
+    // Only text may be given: none, too much, a byte that is no character's, a control
+    // character (a line's end and a tab are text).
+    let long = |with: &[u8]| [with, &[b'a'; 300][..]].concat();
+    assert!(fits(&long(b"a\n\tb")) && !fits(b"") && !fits(&[b' '; 300]));
+    assert!(!fits(&vec![b'a'; GIFT + 1]) && !fits(&[b'a'; crate::gift::LEAST - 1]));
+    assert!(fits(&[b'a'; crate::gift::LEAST]) && fits(&vec![b'a'; GIFT]));
+    assert!(!fits(&long(&[b'a', 0xff])) && !fits(&long(b"a\0b")));
+    assert!(!fits(&long(b"a\x1bb")) && !fits(&long(b"a\rb")));
+    assert_eq!(Gift::new("x", &long(b"a\0b")), None);
+    // Bytes that are no gift: another mark, cut inside the name, a name too long, a name with
+    // a control character, a text that may not be given.
+    let no = |bytes: &[u8]| assert_eq!(Gift::read(bytes), None, "{bytes:?}");
+    no(b"LOM1\x01ab");
+    no(&bytes[..8]);
+    no(&[b"GFT1\x29".as_slice(), &[b'n'; 41], b"text"].concat());
+    no(&[b"GFT1\x02a\n".as_slice(), &text].concat());
+    no(b"GFT1\x01a");
+    no(b"GFT1\x01atoo short a text to give");
+    no(&[b"GFT1\x01a".as_slice(), &text, b"\0"].concat());
+    // One chunk in four is held out by every device: a text of such chunks teaches no one.
+    let teaches = (0..40).filter(|s| Gift::teaches(&soup(*s))).count();
+    assert!((20..40).contains(&teaches), "{teaches}");
+}
+
+#[test]
+fn a_node_keeps_a_given_text_it_can_read_and_never_judges_by_it() {
+    use crate::gift::Gift;
+    use crate::node::Taken;
+    let mut node = Node::new("n", LIMITS, 3, 1);
+    (0..160).for_each(|s| node.learn_public(&soup(s)));
+    while node.kept.len() < 2 {
+        node.propose();
+    }
+    let (before, judged) = node.bits();
+    let learned = node.learned();
+    let gift = |text: &[u8]| Gift::new("id9 A giver", text).expect("a text");
+    // Text of the kind the node reads: kept, where any device could learn from it.
+    let given: Vec<Gift> = (500..540).map(|s| gift(&soup(s))).collect();
+    let weighed = node.weigh(&given[0].text).or_else(|| node.weigh(&given[1].text));
+    let weighed = weighed.or_else(|| node.weigh(&given[2].text)).expect("one teaches");
+    assert!(weighed.worst < 1.6 && weighed.alone < 0.2 && weighed.together < 0.02, "{weighed:?}");
+    let kept: Vec<&Gift> = given.iter().filter(|g| node.take(g) == Taken::Kept).collect();
+    let teach = given.iter().filter(|g| Gift::teaches(&g.text)).count();
+    assert_eq!(kept.len(), teach, "every text of its kind that teaches is kept");
+    assert!(kept.len() >= 20 && node.gifts.len() == kept.len());
+    assert!(node.learned() > learned + 20 * 900);
+    // It learns from them and never judges by them: the judged text is the same bytes.
+    let (after, same) = node.bits();
+    assert_eq!(same, judged);
+    assert!(after != before);
+    // The same gift again is refused: nothing new in it.
+    assert_eq!(node.take(kept[0]), Taken::Refused);
+    // Noise, and one letter over and over, read at several times the node's own rate.
+    let mut rng = tiny::Rng::new(5);
+    let noise: Vec<u8> = (0..1500).map(|_| b' ' + rng.below(95) as u8).collect();
+    assert!(node.weigh(&noise).is_none_or(|w| w.like() > 2.5));
+    assert_eq!(node.take(&gift(&noise)), Taken::Refused);
+    assert_eq!(node.take(&gift(&[b'a'; 1500])), Taken::Refused);
+    // Noise padded with text the node reads easily: all of it reads well enough, a stretch
+    // of it does not, and it is refused.
+    let padded = (600..).map(soup).find_map(|text| {
+        let padded = [&text[..], &text[..], &text[..], &noise[..600]].concat();
+        let w = node.weigh(&padded).filter(|_| Gift::teaches(&padded))?;
+        Some((padded, w))
+    });
+    let (padded, w) = padded.expect("one teaches");
+    assert!(w.like() < w.worst && w.worst > crate::node::LIKE, "{w:?}");
+    assert_eq!(node.take(&gift(&padded)), Taken::Refused);
+    // And noise in a chunk every device holds out, which no one would learn from, before
+    // text of the node's kind: all of a gift is read, whatever each chunk of it is for.
+    let ridden = (0u64..).find_map(|k| {
+        let noise: Vec<u8> =
+            (0..4096).map(|i| b' ' + ((i * 7 + k as usize * 13) % 95) as u8).collect();
+        let text = [&noise[..], &soup(650 + k)[..]].concat();
+        let rides = !Gift::teaches(&noise) && Gift::teaches(&text);
+        rides.then_some(text)
+    });
+    let ridden = ridden.expect("one such");
+    let w = node.weigh(&ridden).expect("its last chunk teaches");
+    assert!(w.bytes < 1000 && w.worst > crate::node::LIKE, "{w:?}");
+    assert_eq!(node.take(&gift(&ridden)), Taken::Refused);
+    // The text the node judges by, a byte in thirty-one changed: it reads like the node's
+    // own, and tells it what it holds out.
+    let held: Vec<Vec<u8>> = node.tape.of(Use::Judge).map(|c| c.1.clone()).collect();
+    let near = |text: &[u8]| -> Vec<u8> {
+        text.iter().enumerate().map(|(i, b)| if i % 31 == 30 { b'x' } else { *b }).collect()
+    };
+    let mut told = 0;
+    for text in held.iter().map(|t| near(t)).filter(|t| Gift::teaches(t)).take(4) {
+        let w = node.weigh(&text).expect("it teaches");
+        assert!(w.alone > crate::node::TELLS, "{w:?}");
+        assert_eq!(node.take(&gift(&text)), Taken::Refused);
+        told += 1;
+    }
+    assert!(told >= 2);
+    // A gift forgotten is taken out of the counts exactly: all forgotten, the node reads as
+    // it did before any was given.
+    let names: Vec<u64> = node.gifts.keys().copied().collect();
+    assert!(names.iter().all(|n| node.forget(*n)) && !node.forget(names[0]));
+    assert_eq!(node.learned(), learned);
+    let (again, _) = node.bits();
+    assert!((again - before).abs() < 1e-6 * before, "{again} {before}");
+    // A text a gift brought that the node then gets as its own stays when the gift is
+    // forgotten: nothing of it is taken out.
+    let twin = kept[1].clone();
+    assert_eq!(node.take(&twin), Taken::Kept);
+    let (with, bits) = (node.learned(), node.bits().0);
+    node.learn(&twin.text);
+    assert_eq!(node.learned(), with, "it was held already");
+    assert!(node.forget(twin.name()));
+    assert_eq!(node.learned(), with, "its own now");
+    assert!((node.bits().0 - bits).abs() < 1e-6 * bits);
+}
+
+#[test]
+fn a_member_keeps_or_refuses_a_gift_and_forgets_one_when_told() {
+    use crate::gift::{Gift, named};
+    use crate::member::{answer, hex};
+    let mut member = None;
+    let text: String = (0..160).map(|s| format!(" p{}", hex(&soup(s)))).collect();
+    answer(&format!("1 1 w{}{text}", hex(b"id1 A")), &mut member);
+    let learned = |m: &Option<crate::member::Member>| m.as_ref().map_or(0, |m| m.node.learned());
+    let before = learned(&member);
+    let gifts: Vec<Vec<u8>> = (500..512)
+        .filter(|s| Gift::teaches(&soup(*s)))
+        .map(|s| Gift::new("id2 B", &soup(s)).expect("a gift").bytes())
+        .collect();
+    let noise = Gift::new("id2 B", &[b'q'; 1200]).expect("a gift").bytes();
+    // (A node told the same text is its own, not every device's, has nothing to judge a
+    // gift by, and keeps none: a gift is never judged by a device's own text.)
+    let mut own = None;
+    answer(&format!("1 1 w{}{}", hex(b"id1 A"), text.replace(" p", " t")), &mut own);
+    let said = answer(&format!("1 2 g{}", hex(&gifts[0])), &mut own);
+    assert!(said.contains(&format!(" g{:016x},0", named(&gifts[0]))), "{said}");
+    let line: String = gifts.iter().chain([&noise]).map(|g| format!(" g{}", hex(g))).collect();
+    let said = answer(&format!("1 2{line} gzz g{}", hex(b"no gift")), &mut member);
+    // Each gift's word: its name, and whether it was kept; what is no gift is refused.
+    for g in &gifts {
+        assert!(said.contains(&format!(" g{:016x},1", named(g))), "{said}");
+    }
+    assert!(said.contains(&format!(" g{:016x},0", named(&noise))));
+    assert!(said.contains(&format!(" g{:016x},0", named(b"no gift"))));
+    assert!(said.starts_with("0 "), "a line that brings a gift trains nothing: {said}");
+    assert!(learned(&member) > before + gifts.len() * 800);
+    // One forgotten and given again in the same line is kept: it forgets first.
+    let with = learned(&member);
+    let said = answer(&format!("1 3 g{} x{:016x}", hex(&gifts[0]), named(&gifts[0])), &mut member);
+    assert!(said.contains(&format!(" g{:016x},1", named(&gifts[0]))), "{said}");
+    assert_eq!(learned(&member), with);
+    // Told to forget them all, it learns from what it did before.
+    let forget: String = gifts.iter().map(|g| format!(" x{:016x}", named(g))).collect();
+    answer(&format!("1 3{forget} x00 xzz"), &mut member);
+    assert_eq!(learned(&member), before);
+}
+
+#[test]
+fn the_window_lists_the_texts_to_give_and_gives_one_only_when_its_person_is_sure() {
+    use crate::gift::{Gift, named};
+    use crate::view::{GIVE, HOLD, Listed, NO, STOP, SURE, View};
+    use uiwire::pool::{Loom, Snap};
+    use uiwire::{Event, Node, Request};
+    let string = |s: u64| String::from_utf8(soup(s)).expect("text");
+    let teaches = |s: &u64| Gift::teaches(&soup(*s));
+    let (app, held) = ((0..).find(teaches).map(string), (0..).find(|s| !teaches(s)).map(string));
+    let (app, held) = (app.expect("one teaches"), held.expect("one is held out"));
+    let mut v = View::default();
+    v.files = vec![Listed::new("apps/todo.app", "", &app), Listed::new("notes.txt", "", &held)];
+    let shown = |v: &mut View, loom: Loom| {
+        let loom = Loom { on: true, judged: 100, bits: 150, counts: 200, ..loom };
+        let snap = Snap { at: 7, loom: Some(loom), ..Snap::default() };
+        assert!(v.event(&Event::Pool { data: snap.encode() }));
+    };
+    // Every text and button of the window, in order; and what it asks the pool.
+    fn all(nodes: &[Node], out: &mut Vec<(u32, String)>) {
+        for n in nodes {
+            match n {
+                Node::Scroll { children, .. }
+                | Node::Col { children, .. }
+                | Node::Row { children, .. } => all(children, out),
+                Node::Text { text, .. } => out.push((0, text.clone())),
+                Node::Button { id, label, .. } => out.push((*id, label.clone())),
+                _ => {}
+            }
+        }
+    }
+    let look = |v: &mut View| {
+        let f = v.frame();
+        let mut out = Vec::new();
+        all(&f.nodes, &mut out);
+        let what = |r: &Request| match r {
+            Request::Colony { what } => Some(what.clone()),
+            _ => None,
+        };
+        (out, f.requests.iter().filter_map(what).collect::<Vec<_>>())
+    };
+    let has = |seen: &[(u32, String)], id: u32, text: &str| {
+        seen.iter().any(|s| s.0 == id && s.1.contains(text))
+    };
+    shown(&mut v, Loom::default());
+    let (seen, _) = look(&mut v);
+    assert!(has(&seen, 0, "The public tape") && has(&seen, 0, "keeps no text others gave yet"));
+    assert!(has(&seen, 0, &format!("apps/todo.app \u{b7} {} bytes", app.len())));
+    assert!(has(&seen, GIVE, "Give") && !has(&seen, GIVE + 1, "Give"));
+    assert!(has(&seen, 0, "notes.txt") && has(&seen, 0, "it teaches no one"));
+    // Give asks whether; No, and nothing is given. Being sure of a text not asked about, or
+    // of one that is not listed, gives nothing either.
+    assert!(v.event(&Event::Click { id: GIVE }));
+    let (seen, asked) = look(&mut v);
+    assert!(has(&seen, 0, "give it to everyone? It cannot be taken back."));
+    assert!(has(&seen, SURE, "Give it") && has(&seen, NO, "No") && asked.is_empty());
+    assert!(v.event(&Event::Click { id: NO }));
+    assert!(!v.event(&Event::Click { id: SURE }) && !v.event(&Event::Click { id: SURE + 1 }));
+    assert!(!v.event(&Event::Click { id: SURE + 9 }));
+    let (seen, asked) = look(&mut v);
+    assert!(has(&seen, GIVE, "Give") && !has(&seen, SURE, "") && asked.is_empty());
+    // Asked and sure: the pool is asked to give that text, whole.
+    assert!(v.event(&Event::Click { id: GIVE }) && v.event(&Event::Click { id: SURE }));
+    assert_eq!(look(&mut v).1, [["loom give ", &app].concat()]);
+    // Given, the pool says so by the text's name: the button says Given, and a tap on it
+    // has this device stop offering the text.
+    let gave = vec![named(app.as_bytes())];
+    shown(&mut v, Loom { gave, taped: 3, tape: 5000, givers: 2, ..Loom::default() });
+    let (seen, _) = look(&mut v);
+    assert!(has(&seen, HOLD, "Given") && !has(&seen, GIVE, ""));
+    assert!(has(&seen, 0, "This device keeps 3 texts others gave, 5 KB, from 2 givers."));
+    assert!(v.event(&Event::Click { id: HOLD }));
+    assert_eq!(look(&mut v).1, [format!("loom hold {:016x}", named(app.as_bytes()))]);
+    assert!(!v.event(&Event::Click { id: HOLD + 7 }));
+    // A text given before whose file is not here as it was is offered still, and can be
+    // stopped.
+    let gave = vec![named(app.as_bytes()), 0xabc];
+    shown(&mut v, Loom { gave, ..Loom::default() });
+    let (seen, _) = look(&mut v);
+    assert!(
+        has(&seen, 0, "1 text given before, whose file changed or left")
+            && has(&seen, STOP, "Stop")
+    );
+    assert!(v.event(&Event::Click { id: STOP }));
+    assert_eq!(look(&mut v).1, ["loom hold 0000000000000abc"]);
+    // Give reads the file as it is now: one that changed after the window opened is given
+    // as it is, and one that changed between Give and Give it is asked about again.
+    let dir = std::env::temp_dir().join(format!("loom-view-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let path = dir.join("draft.app");
+    let mut drafts = (900..).filter(teaches).map(string);
+    let mut draft = || drafts.next().expect("one teaches");
+    let (first, second, third) = (draft(), draft(), draft());
+    std::fs::write(&path, &first).expect("a file");
+    let path = path.to_string_lossy().into_owned();
+    v.files = vec![Listed::new("draft.app", &path, &first)];
+    shown(&mut v, Loom::default());
+    std::fs::write(&path, &second).expect("a file");
+    assert!(v.event(&Event::Click { id: GIVE }));
+    let (seen, _) = look(&mut v);
+    assert!(has(&seen, 0, &format!("draft.app \u{b7} {} bytes: give it", second.len())));
+    std::fs::write(&path, &third).expect("a file");
+    assert!(v.event(&Event::Click { id: SURE }));
+    let (seen, asked) = look(&mut v);
+    assert!(asked.is_empty(), "it changed: not given, asked again");
+    assert!(has(&seen, 0, &format!("draft.app \u{b7} {} bytes: give it", third.len())));
+    assert!(v.event(&Event::Click { id: SURE }));
+    assert_eq!(look(&mut v).1, [["loom give ", &third].concat()]);
+    // A file that is no text to give any more leaves the list and is not given.
+    assert!(v.event(&Event::Click { id: GIVE }));
+    std::fs::write(&path, [0xff, 0xfe]).expect("a file");
+    assert!(v.event(&Event::Click { id: SURE }));
+    let (seen, asked) = look(&mut v);
+    assert!(asked.is_empty() && !has(&seen, 0, "draft.app"));
+    std::fs::remove_file(&path).expect("the file");
+}
+
+#[test]
+fn gifts_cannot_tell_a_node_what_it_holds_out_a_slice_at_a_time() {
+    use crate::gift::Gift;
+    use crate::node::{ALL, Taken};
+    let mut node = Node::new("n", LIMITS, 3, 1);
+    (0..160).for_each(|s| node.learn_public(&soup(s)));
+    let (before, _) = node.bits();
+    // What the node judges by, sixty-four bytes of it in each gift, the rest text of its
+    // kind: no one gift tells much, and each is kept, until together they would move the
+    // node's own figure by a tenth. Then no more is kept while they are.
+    let held: Vec<u8> = node.tape.of(Use::Judge).flat_map(|c| c.1.clone()).collect();
+    let slice = |k: usize| {
+        let at = (k * 64) % (held.len() - 64);
+        [&soup(2000 + k as u64)[..700], &held[at..at + 64]].concat()
+    };
+    let (mut kept, mut full) = (Vec::new(), 0);
+    for k in 0..400 {
+        let gift = Gift::new("id9 A stranger", &slice(k)).expect("a text");
+        match node.take(&gift) {
+            Taken::Kept => kept.push(gift.name()),
+            Taken::Full => full += 1,
+            Taken::Refused => {}
+        }
+    }
+    assert!(kept.len() > 10 && full > 100, "{} kept, {full} full", kept.len());
+    let all = node.weigh(&soup(3000)).or_else(|| node.weigh(&soup(3001)));
+    let all = all.or_else(|| node.weigh(&soup(3002))).expect("one teaches");
+    assert!(all.together <= ALL + 0.01, "{all:?}");
+    // The oldest forgotten, there is room for what they told again.
+    let Some(first) = kept.first() else { return };
+    (0..kept.len() / 2).for_each(|k| assert!(node.forget(kept[k])));
+    assert!(node.gifts.len() == kept.len() - kept.len() / 2 && !node.gifts.contains_key(first));
+    let next = (400..500).map(|k| Gift::new("id9 A stranger", &slice(k)).expect("a text"));
+    assert!(next.filter(|g| node.take(g) == Taken::Kept).count() > 3);
+    // All forgotten, the node reads as it did before any was given.
+    let names: Vec<u64> = node.gifts.keys().copied().collect();
+    names.iter().for_each(|n| _ = node.forget(*n));
+    assert!((node.bits().0 - before).abs() < 1e-6 * before);
+}
+
+#[test]
+fn a_gift_that_says_a_chunk_twice_is_counted_once_and_forgotten_whole() {
+    use crate::gift::Gift;
+    use crate::node::Taken;
+    let mut node = Node::new("n", LIMITS, 3, 1);
+    (0..160).for_each(|s| node.learn_public(&soup(s)));
+    let (before, learned) = (node.bits().0, node.learned());
+    // A chunk of text of the node's kind, twice over: the gift's two chunks are one.
+    let chunk = (700..).find_map(|s| {
+        let text: Vec<u8> = (0..5).flat_map(|k| soup(s * 10 + k)).take(4096).collect();
+        Some(text).filter(|t| t.len() == 4096 && Gift::teaches(t))
+    });
+    let chunk = chunk.expect("one teaches");
+    let twice = Gift::new("id9 A stranger", &[&chunk[..], &chunk[..]].concat()).expect("a text");
+    assert_eq!(node.take(&twice), Taken::Kept);
+    assert_eq!(node.learned(), learned + 4096, "counted once");
+    assert!(node.forget(twice.name()));
+    assert_eq!(node.learned(), learned);
+    // Nothing of it is left in the counts: the node reads as before, and takes it again as
+    // it did the first time.
+    assert!((node.bits().0 - before).abs() < 1e-9 * before);
+    let again = node.weigh(&twice.text).expect("it teaches");
+    assert_eq!(node.take(&twice), Taken::Kept);
+    assert!(node.forget(twice.name()));
+    assert_eq!(node.weigh(&twice.text), Some(again));
+}
+
+#[test]
+fn a_nodes_own_text_never_moves_what_it_does_with_a_gift() {
+    use crate::gift::Gift;
+    use crate::node::Taken;
+    // Two nodes with the text every device starts from; one also holds text of its own, a
+    // secret among it. What a node keeps it offers on, so nothing it does with a gift may
+    // say what only it holds: both do the same with every gift, to the last bit weighed.
+    let secret = b"the vault opens at 4471 on the ninth of each month, tell no one\n";
+    let own: Vec<Vec<u8>> =
+        (300..340).map(|s| [&soup(s)[..400], &secret[..], &soup(s)[400..]].concat()).collect();
+    let mut plain = Node::new("n", LIMITS, 3, 1);
+    let mut holder = Node::new("n", LIMITS, 3, 1);
+    for s in 0..160 {
+        plain.learn_public(&soup(s));
+        holder.learn_public(&soup(s));
+    }
+    own.iter().for_each(|t| holder.learn(t));
+    assert!(holder.learned() > plain.learned() + 20_000);
+    // Gifts: text of the kind all read; the holder's own texts, whole; the secret said over
+    // and over, alone and among such text; and a guess at it that is wrong.
+    let wrong = b"the vault opens at 9999 on the first of each month, tell no one\n";
+    let among = |what: &[u8], s: u64| [&soup(s)[..500], what, &soup(s)[500..]].concat();
+    let mut gifts: Vec<Vec<u8>> = (700..720).map(soup).collect();
+    gifts.extend(own.iter().take(6).cloned());
+    gifts.extend([secret.repeat(6), wrong.repeat(6)]);
+    gifts.extend((800..806).flat_map(|s| [among(secret, s), among(wrong, s)]));
+    let mut kept = 0;
+    for (k, text) in gifts.iter().enumerate() {
+        let gift = Gift::new("id9 A stranger", text).expect("a text");
+        assert_eq!(plain.weigh(text), holder.weigh(text), "gift {k}");
+        let (a, b) = (plain.take(&gift), holder.take(&gift));
+        assert_eq!(a, b, "gift {k}");
+        kept += usize::from(a == Taken::Kept);
+        let names = |n: &Node| n.gifts.keys().copied().collect::<Vec<_>>();
+        assert_eq!(names(&plain), names(&holder));
+    }
+    assert!(kept > 10, "{kept}");
+    // Forgetting them leaves each as it was: the holder with all its own text.
+    let (was, holds) = (plain.learned(), holder.learned());
+    let names: Vec<u64> = plain.gifts.keys().copied().collect();
+    for n in &names {
+        assert!(plain.forget(*n) && holder.forget(*n));
+    }
+    assert!(was - plain.learned() >= holds - holder.learned());
+    let own_bytes = |t: &Vec<u8>| -> usize {
+        let learn = |c: &&[u8]| role(crate::tape::name(c)) == Use::Learn;
+        t.chunks(crate::tape::CHUNK).filter(learn).map(<[u8]>::len).sum()
+    };
+    assert_eq!(holder.learned() - plain.learned(), own.iter().map(own_bytes).sum::<usize>());
+}
+
+#[test]
+fn a_node_as_a_tab_has_it_keeps_an_app_given_and_refuses_prose() {
+    use crate::gift::{Gift, named};
+    use crate::member::{answer, hex};
+    // The page's seed, fed as the pool feeds it: the text every device has, a few texts a
+    // line.
+    let seed = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/tape/seed.txt");
+    let seed = std::fs::read_to_string(seed).expect("the page's seed");
+    let texts: Vec<&str> = seed.split("\n\u{c}\n").filter(|t| !t.is_empty()).collect();
+    let mut member = None;
+    let mut said = String::new();
+    for (k, some) in texts.chunks(30).enumerate() {
+        let words: String = some.iter().map(|t| format!(" p{}", hex(t.as_bytes()))).collect();
+        let who = if k == 0 { format!(" w{}", hex(b"id1 A")) } else { String::new() };
+        said = answer(&format!("1 {k}{who}{words}"), &mut member);
+    }
+    let judged: u64 = said.split(' ').nth(2).and_then(|w| w.parse().ok()).unwrap_or(0);
+    assert!(judged > 4000, "{said}");
+    // A small app of the kind the seed is made of (one of its own, its buttons named anew,
+    // so that it is no text any device holds), and a note in prose.
+    let anew = |t: &&str| t.replace("button \"", "button \"My ");
+    let fresh = |t: &String| t.len() < 2000 && Gift::teaches(t.as_bytes());
+    let learns = |t: &&&str| Gift::teaches(t.as_bytes()) && t.contains("button \"");
+    let app = texts.iter().filter(learns).map(anew).find(fresh).expect("one teaches");
+    let app = app.as_str();
+    let note = "Remember to water the plants on Thursday and to call the landlord about the \
+                heating before the weekend; the number is on the fridge, under the magnet \
+                shaped like a lemon, next to the list of things we never get round to.\n";
+    assert!(Gift::teaches(app.as_bytes()), "an app every device holds out teaches no one");
+    let gift =
+        |text: &str| Gift::new("id2 Windows \u{b7} Chrome", text.as_bytes()).expect("a gift");
+    let (app, note) = (gift(app).bytes(), gift(note).bytes());
+    let said = answer(&format!("1 99 g{} g{}", hex(&app), hex(&note)), &mut member);
+    assert!(said.contains(&format!(" g{:016x},1", named(&app))), "{said}");
+    assert!(said.contains(&format!(" g{:016x},0", named(&note))), "{said}");
+}
