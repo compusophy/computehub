@@ -20,7 +20,7 @@
 //! loom:   u8 on | u8 free | u8 public | u16 strangers | u16 cores | u64 bits | u64 counts
 //!         | u32 judged | u32 learned
 //!         | u64 steps | u64 sent | u64 got | u16 m, m (u64 name | u64 parent | str maker
-//!         | u32 steps | u32 params | str method) | u16 k, k (str maker | u64 bits)
+//!         | u32 steps | u32 params | str method) | u16 k, k (str maker | u64 bits) | str wrote
 //! ```
 //!
 //! Device 0 is this tab, the rest each linked tab in the order it joined. Counts (`chunks`,
@@ -31,7 +31,7 @@
 use crate::{Out, Reader};
 
 /// The format's version, a snapshot's first byte.
-pub const VERSION: u8 = 12;
+pub const VERSION: u8 = 13;
 /// A linked device's [`Bond::state`]: not reached (its tab closed, or not found yet), being
 /// reached (the link opening), here, or disconnected by this device (the link kept).
 pub const OFFLINE: u8 = 0;
@@ -93,6 +93,8 @@ pub struct Loom {
     pub got: u64,
     pub cards: Vec<Card>,
     pub ledger: Vec<(String, u64)>,
+    /// The last text the node was asked to write: how it began and what the node wrote after.
+    pub wrote: String,
 }
 
 /// A card a node keeps: its name, the card it grew from (0: nothing), who made it (their
@@ -280,6 +282,7 @@ impl Snap {
             }
             o.u16(l.ledger.len() as u16);
             l.ledger.iter().for_each(|(maker, bits)| _ = o.str(maker).u64(*bits));
+            o.str(&l.wrote);
         }
         o.0
     }
@@ -401,7 +404,7 @@ impl Loom {
         let ledger = (0..r.u16()?).map(|_| Some((r.str()?, r.u64()?))).collect::<Option<_>>()?;
         #[rustfmt::skip]
         let loom = Loom { on, free, public, strangers, cores, bits, counts, judged, learned,
-            steps, sent, got, cards, ledger };
+            steps, sent, got, cards, ledger, wrote: r.str()? };
         Some(loom)
     }
 }

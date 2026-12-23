@@ -292,3 +292,32 @@ fn a_profile_keeps_what_it_gives_the_loom() {
     (0..200).for_each(|_| w.tick());
     assert_eq!(w.programs(0), vec![PROGRAM]);
 }
+
+#[test]
+fn a_text_asked_for_goes_to_the_node_once_and_what_it_wrote_stays_shown() {
+    let mut w = World::new(1, &[]);
+    assert!(w.devices[0].pool.loom(7, "watch", w.now));
+    w.settle();
+    w.devices[0].fed.clear();
+    // Asked while the node works a slice: the beginning goes with its next line.
+    assert!(w.devices[0].pool.loom(7, "write state score", w.now));
+    w.answer(0, "20 5000 4000 6400 30000 20");
+    let line = w.devices[0].fed.pop().expect("its next line").1;
+    assert!(line.ends_with(&format!(" s{}", hex(b"state score"))), "{line}");
+    // The node's answer brings the text: shown with its lines, and nothing else that is no
+    // character; the next line asks for none. (No applang program here: the lab's corpus takes
+    // up every one it finds in the repo.)
+    let text = hex(b"one two\nthree \x07four\n");
+    w.answer(0, &format!("20 5000 4000 6400 30000 20 s{text}"));
+    assert!(!w.devices[0].fed.pop().expect("its next line").1.contains(" s"));
+    let shown = |w: &World| w.devices[0].pool.loom_shown(w.now).map(|l| l.wrote);
+    assert_eq!(shown(&w).as_deref(), Some("one two\nthree four\n"));
+    // It stays shown while the node goes on, until another is written; no beginning is one too.
+    w.answer(0, "20 5000 4000 6400 30000 20");
+    assert_eq!(shown(&w).as_deref(), Some("one two\nthree four\n"));
+    assert!(w.devices[0].pool.loom(7, "write", w.now));
+    w.answer(0, "20 5000 4000 6400 30000 20");
+    assert!(w.devices[0].fed.pop().expect("its next line").1.ends_with(" s"));
+    w.answer(0, &format!("20 5000 4000 6400 30000 20 s{}", hex(b"five six\n")));
+    assert_eq!(shown(&w).as_deref(), Some("five six\n"));
+}

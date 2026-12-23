@@ -134,6 +134,15 @@ fn a_member_learns_trains_and_says_what_it_keeps() {
         assert_eq!(numbers(&out)[0], 40);
         made.extend(out.split(' ').filter_map(|w| w.strip_prefix('c')).filter_map(unhex));
     }
+    // Asked to write, it answers with a text: begun as given, gone on by its own mix, ended
+    // at a line's end; the same for the same seed.
+    let asked = format!("0 11 s{}", hex(b"state "));
+    let text = |out: &str| out.split(' ').find_map(|w| w.strip_prefix('s')).and_then(unhex);
+    let wrote = text(&answer(&asked, &mut a)).expect("a text");
+    assert!(wrote.starts_with(b"state ") && wrote.ends_with(b"\n"), "{wrote:?}");
+    assert!(wrote.len() > 20 && wrote.len() <= 6 + crate::member::WRITE);
+    assert_eq!(text(&answer(&asked, &mut a)), Some(wrote));
+    assert_eq!(text(&answer("0 12", &mut a)), None, "unasked, it writes nothing");
     let node = &a.as_ref().expect("a member").node;
     assert_eq!((node.who.as_str(), node.steps()), ("id0 A", 200));
     // Any card it told is its own, whole, and one it keeps or kept.
@@ -256,6 +265,46 @@ fn the_window_shows_the_node_and_asks_for_what_is_tapped() {
     assert!(v.event(&Event::Tick { ms: 0 }) && v.event(&Event::Click { id: PUBLIC }));
     let asked = asks(&v.frame());
     assert_eq!(asked, ["loom free on", "loom cores 0", "loom watch", "loom public on"]);
+    // A beginning typed and Write tapped, or Enter: the pool is asked for a text, the button
+    // says so until the text shown is another, and the text is shown as it was written.
+    use crate::view::{BEGIN, WRITE};
+    let button = |f: &uiwire::Frame| {
+        let [Node::Scroll { children, .. }] = &f.nodes[..] else { panic!("a scroller") };
+        let [Node::Col { children, .. }] = &children[..] else { panic!("a column") };
+        let rows = children.iter().filter_map(|n| match n {
+            Node::Row { children, .. } => Some(children),
+            _ => None,
+        });
+        let label = |n: &Node| match n {
+            Node::Button { id: WRITE, label, .. } => Some(label.clone()),
+            _ => None,
+        };
+        rows.flatten().find_map(label)
+    };
+    let wrote = |text: &str| {
+        let loom = Loom { on: true, judged: 100, bits: 150, counts: 200, ..Loom::default() };
+        let loom = Loom { wrote: text.into(), ..loom };
+        Snap { at: 7, loom: Some(loom), ..Snap::default() }.encode()
+    };
+    assert!(v.event(&Event::Pool { data: wrote("") }));
+    assert_eq!(button(&v.frame()).as_deref(), Some("Write"));
+    assert!(v.event(&Event::Change { id: BEGIN, version: 1, text: "fn ".into() }));
+    assert!(v.event(&Event::Click { id: WRITE }));
+    let f = v.frame();
+    assert_eq!(
+        (asks(&f), button(&f).as_deref()),
+        (vec!["loom write fn ".to_string()], Some("Writing"))
+    );
+    assert!(v.event(&Event::Pool { data: wrote("fn scene() {\n  label total;\n") }));
+    let f = v.frame();
+    assert!(
+        texts(&f).contains("What it writes\nfn scene() {\n  label total;\n\n"),
+        "{}",
+        texts(&f)
+    );
+    assert_eq!(button(&f).as_deref(), Some("Write"));
+    assert!(v.event(&Event::Submit { id: BEGIN }));
+    assert_eq!(asks(&v.frame()), ["loom write fn "]);
     // Joined, it says how many other people's devices it is linked to, and what crosses.
     let joined = Loom { on: true, public: true, strangers: 2, ..Loom::default() };
     let snap = Snap { at: 6, loom: Some(joined), ..Snap::default() };

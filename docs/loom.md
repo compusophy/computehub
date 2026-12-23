@@ -259,6 +259,14 @@ run of marks and spaces being read), `r = wordy && !word ? r << 8 | mark : r` (t
 stood before each of the last words), `r = letter ? 0 : !wordy && word ? word : r` (the word
 just ended, held while the marks after it are read), a count of the blanks in the line.
 
+**For scale.** Ordinary compressors on the same 1.5 MB (the last 198 KB as the test, primed
+with the rest, each free to go on learning from the test text as it reads, which the loom's
+4 KB chunks are not): `zstd -19` 1.56 bits a byte, `xz -9e` 1.51, PPMd at order 10 1.26. The
+node's counts alone read at 1.54, with eight looks 1.10. Left alone longer (one seed, 21
+minutes, 12,000 tries): 1.098 with 8 cards kept, 1.075 with 16; with the text it judges by
+four times as long (64 KB), 1.090 at 8,000 tries where 16 KB gives 1.100: a longer judged text
+costs a way of looking almost nothing and chooses better.
+
 **The rule to keep a card got stricter**, from what the browser showed: a look and the method
 it is like were both kept. The mix starts every card at the same weight, so the same card
 twice is that card weighed twice, which saves a few bits and says nothing new; a method could
@@ -311,6 +319,15 @@ fn scene() {
 Lines of the language, each likely after the last, and no program: it knows what code looks
 like a line at a time and nothing of what a program is for. At a low heat it falls into
 saying one line again and again. It is not held to applang's parser yet.
+
+In the Loom window a beginning can be typed (or none) and the tab's own node writes on from
+it: 360 bytes, drawn a little surer than the chances say, ended at a line's end, shown as it
+was written. The window asks the pool (`loom write`), the pool gives the node the beginning
+with its next slice (`s` and the text, as it gives it text and cards), and the node's answer
+carries the text back. Seen in a browser: a tab a minute old, begun with `state `, wrote
+`state turns = [1, 1, 2, 3, 4, 5, 5, ...];` and six lines of `for`, `if` and `return` that
+no parser would take. What a visitor sees is what the model is: it gets better as the cards
+do.
 
 ## In the OS
 

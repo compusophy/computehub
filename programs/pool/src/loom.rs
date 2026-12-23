@@ -62,6 +62,9 @@ const STEPS: u64 = 500;
 const NAME: usize = 40;
 const METHOD: usize = 400;
 const SHOWN: usize = 32;
+/// The most characters of how a text to write begins, and of a text the node wrote.
+const WRITE: usize = 200;
+const WROTE: usize = 1200;
 
 /// The seed text: not wanted yet, wanted (the hub fetches it), being fetched, or here (or not
 /// to be had).
@@ -108,6 +111,10 @@ pub struct Loom {
     told: BTreeMap<u32, BTreeSet<u64>>,
     next: BTreeMap<u32, u64>,
     pub said: pool::Loom,
+    /// How a text the window asked the node to write begins (until the node is told), and the
+    /// last text it wrote.
+    write: Option<String>,
+    wrote: String,
     steps: u64,
     since: u64,
     who: String,
@@ -206,6 +213,11 @@ impl Pool {
             }
             ("public", on @ ("on" | "off")) => self.loom.public = on == "on",
             ("text", text) => self.loom.text(text.as_bytes()),
+            // A text for the node to write on from: how it begins, cut to what the node takes.
+            ("write", begin) => {
+                self.loom.write = Some(begin.chars().take(WRITE).collect());
+                self.loom_want(now);
+            }
             _ => return false,
         }
         self.staff(now);
@@ -372,6 +384,13 @@ impl Pool {
             next.push_str(&sha::hex(text));
             (l.fed, room) = (l.fed + 1, room.saturating_sub(text.len()));
         }
+        // A text to write, once the node has its text.
+        if room == LINE {
+            if let Some(begin) = l.write.take() {
+                next.push_str(" s");
+                next.push_str(&sha::hex(begin.as_bytes()));
+            }
+        }
         // A card to judge, once the text is all given: the node judges by that text.
         if room == LINE {
             if let Some(card) = l.inbox.pop_front().or_else(|| l.strangers.pop_front()) {
@@ -416,6 +435,14 @@ impl Pool {
                     let bits = num(part()).0.unwrap_or(0);
                     ledger.push((label(part(), NAME), bits));
                 }
+                // What it wrote: shown as text, its lines kept and nothing else that is no
+                // character.
+                "s" => {
+                    let bytes = unhex(rest).unwrap_or_default();
+                    let text = String::from_utf8_lossy(&bytes);
+                    let shown = text.chars().filter(|c| *c == '\n' || !c.is_control());
+                    l.wrote = shown.take(WROTE).collect();
+                }
                 _ => {}
             }
         }
@@ -434,7 +461,7 @@ impl Pool {
         let (sent, got) = (l.said.sent, l.said.got);
         #[rustfmt::skip]
         let said = pool::Loom { bits, counts, judged, learned, steps, sent, got, cards, ledger,
-            ..pool::Loom::default() };
+            wrote: l.wrote.clone(), ..pool::Loom::default() };
         l.said = said;
     }
 

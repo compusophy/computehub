@@ -1,11 +1,12 @@
 //! A node of the loom on its console: the pool runs it on a core, feeds it lines and reads its
 //! answers. A line in is the steps to train, a seed, then words: `w` and the device's name (the
 //! first line's makes the node; a later one is its name from then on), `t` and text to learn from, `c` and a card heard on a link,
-//! each in hex. The answer is the steps trained, then what the node's mix and its counts alone
+//! `s` and how a text begins, for the node to write on from, each in hex. The answer is the steps trained, then what the node's mix and its counts alone
 //! spend on the text it judges by, in bits, that text's bytes, the bytes it learns from and the
 //! steps of the card it is training; then a word for each card it keeps (`k`: name, parent,
 //! steps, parameters, maker, and a method's or a look's text), each card of its own it has not yet told (`c`, in hex), and each
-//! maker its ledger credits (`l`: bits, maker). A line that brings text is only learned from;
+//! maker its ledger credits (`l`: bits, maker), and a text it was asked to write (`s`, in hex: how
+//! it began and what the node wrote after, [`WRITE`] bytes at most, ended at a line's end). A line that brings text is only learned from;
 //! any other trains the node's line, tries a method and, every [`OFFER`] steps, offers the line.
 
 use std::fmt::Write;
@@ -19,6 +20,11 @@ pub const LIMITS: Limits = Limits { most: 80_000, keep: 12, judge: 5000 };
 pub const OFFER: usize = 100;
 /// The most steps of one line in, whatever it asks.
 pub const MOST: usize = 500;
+/// The most bytes of a text's beginning that are taken, the most the node writes after it, and
+/// how it draws: by chance, a little surer than the chances say.
+pub const BEGIN: usize = 200;
+pub const WRITE: usize = 360;
+pub const HEAT: f32 = 0.75;
 
 /// The node, the steps trained since its line was offered, and how many of the cards it kept it
 /// has told.
@@ -111,7 +117,22 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
     for (maker, bits) in &m.node.ledger {
         let _ = write!(out, " l{},{}", bits.round() as u64, hex(maker.as_bytes()));
     }
+    if let Some(begin) = said('s').next() {
+        let _ = write!(out, " s{}", hex(&wrote(&mut m.node, &begin, seed)));
+    }
     out
+}
+
+/// A text begun with `begin` (its first [`BEGIN`] bytes) and written on by `node`'s mix, the
+/// dice set by `seed`: up to [`WRITE`] bytes more, ended at the last line's end if it has one.
+pub fn wrote(node: &mut Node, begin: &[u8], seed: u64) -> Vec<u8> {
+    let begin = &begin[..begin.len().min(BEGIN)];
+    let (mut w, mut rng) = (node.writer(), tiny::Rng::new(seed));
+    begin.iter().for_each(|b| _ = w.push(*b));
+    (0..WRITE).for_each(|_| _ = w.draw(HEAT, &mut rng));
+    let text = w.text();
+    let end = text.iter().rposition(|b| *b == b'\n').filter(|at| *at >= begin.len());
+    text[..end.map_or(text.len(), |at| at + 1)].to_vec()
 }
 
 /// The program's `work`: echo off, `ready`, then each line answered, until the console ends.

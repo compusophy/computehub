@@ -1344,12 +1344,12 @@ or kept, and can neither run a job here nor start a node (`programs/pool/src/hub
 `docs/loom.md` has what a review found before it shipped).
 
 The loom can write: a node's mix gives every next byte a chance as it gives each byte read
-one, and a text is drawn from them (`programs/loom/src/write.rs`; what it writes reads like
-code and is not yet a program).
+one, and a text is drawn from them (`programs/loom/src/write.rs`). Its window takes a
+beginning and shows what the tab's own node writes on from it: lines that read like code and
+are not yet a program.
 
-Next: the loom writing in its window, held to applang's parser; applang's own parser as a
-card; cards kept across a reload; a look with a small table of its own (what followed this
-sight last time).
+Next: what it writes held to applang's parser; applang's own parser as a card; cards kept
+across a reload; a look with a small table of its own (what followed this sight last time).
 
 ## Evolution: prediction, lineage, selection
 

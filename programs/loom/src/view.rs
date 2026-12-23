@@ -1,6 +1,7 @@
 //! The loom's window: how many bits a byte this device's mix spends on the text it judges by,
-//! beside its counts alone; what it learns from and trains; the cards it keeps and what each
-//! grew from; whose cards saved it how many bits; and how much of this device the loom gets.
+//! beside its counts alone; what it learns from and trains; a text it writes when asked, from
+//! a beginning typed here; the cards it keeps and what each grew from; whose cards saved it
+//! how many bits; and how much of this device the loom gets.
 //! While it shows, it says so every [`RENEW`] ms ([`Request::Colony`], `loom watch`): that is
 //! what keeps the loom going. When it opens it reads the text files of the home folder and
 //! gives them to the node to learn from: what only this device knows.
@@ -13,22 +14,27 @@ use uiwire::{Event, Frame, Node, Request, Style, Variant};
 
 /// The ms between two words that the window shows.
 pub const RENEW: u32 = 20_000;
-/// Node ids: whether the loom is let loose, whether this tab joins the public loom, and the
-/// cores given (`CORES` + how many).
+/// Node ids: whether the loom is let loose, whether this tab joins the public loom, how a text
+/// to write begins and the button that asks for it, and the cores given (`CORES` + how many).
 pub const FREE: u32 = 2;
 pub const PUBLIC: u32 = 3;
+pub const BEGIN: u32 = 4;
+pub const WRITE: u32 = 5;
 pub const CORES: u32 = 1000;
 /// The most bytes of the home folder's text given to the node, a file's most, and a request's.
 pub const TEXT: usize = 512 << 10;
 pub const FILE: usize = 128 << 10;
 pub const PART: usize = 48 << 10;
 
-/// The window: the pool as last heard, whether it has started, and what to ask next.
+/// The window: the pool as last heard, whether it has started, what to ask next, how a text
+/// to write begins as typed here, and, while one is being written, the text shown before it.
 #[derive(Debug, Default)]
 pub struct View {
     pub snap: Snap,
     started: bool,
     requests: Vec<Request>,
+    begin: String,
+    writing: Option<String>,
 }
 
 fn text(style: Style, text: String) -> Node {
@@ -119,6 +125,17 @@ impl View {
             Event::Pool { data } => {
                 let Some(s) = Snap::decode(data) else { return false };
                 self.snap = s;
+                // The text asked for has come when the one shown is another.
+                let wrote = self.snap.loom.as_ref().map(|l| &l.wrote);
+                if self.writing.as_ref().is_some_and(|before| Some(before) != wrote) {
+                    self.writing = None;
+                }
+            }
+            Event::Change { id: BEGIN, text, .. } => self.begin.clone_from(text),
+            Event::Click { id: WRITE } | Event::Submit { id: BEGIN } => {
+                let shown = self.snap.loom.as_ref().map(|l| l.wrote.clone());
+                self.writing = Some(shown.unwrap_or_default());
+                self.ask(&["write ", &self.begin].concat());
             }
             Event::Click { id: PUBLIC } => {
                 let public = self.snap.loom.as_ref().is_some_and(|l| l.public);
@@ -168,6 +185,19 @@ impl View {
                     _ = write!(does, " \u{b7} cards sent {} KB, got {} KB", kb(l.sent), kb(l.got));
                 }
                 nodes.push(text(Style::Small, does));
+                if l.judged > 0 {
+                    nodes.push(text(Style::Body, "What it writes".into()));
+                    let (value, hint) = (self.begin.clone(), "How it begins, or nothing".into());
+                    let field = Node::Input { id: BEGIN, value, placeholder: hint };
+                    let label = if self.writing.is_some() { "Writing" } else { "Write" };
+                    let (variant, label) = (Variant::Primary, label.into());
+                    let button = Node::Button { id: WRITE, variant, label };
+                    nodes.push(Node::Row { id: 0, gap: 6, children: vec![field, button] });
+                    if !l.wrote.is_empty() {
+                        nodes.push(text(Style::Mono, l.wrote.clone()));
+                    }
+                    nodes.push(text(Style::Small, WRITES.into()));
+                }
                 if !l.cards.is_empty() {
                     nodes.push(text(Style::Body, "Cards it keeps".into()));
                 }
@@ -253,6 +283,9 @@ impl View {
         Frame { seq: 0, title: "Loom".into(), nodes, requests }
     }
 }
+
+const WRITES: &str = "Each byte is drawn from what the mix expects next, by the same counts and \
+cards it reads with: it writes as well as it reads, and no better.";
 
 const PUBLICLY: &str = "This tab then links to the tabs of other people who chose the same, \
 for as long as the loom runs here. Only ways to look cross, which hold no text: never your \
