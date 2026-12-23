@@ -12,6 +12,9 @@ use crate::node::Node;
 use crate::way::{Place, Way};
 use crate::{VOCAB, mix};
 
+/// The most bytes a writer draws again in the place of one refused.
+pub const REFUSALS: usize = 24;
+
 /// A card the node keeps, where the text being written stands: a network and its working
 /// room, or a way of looking.
 enum Pen<'a> {
@@ -153,22 +156,48 @@ impl Writer<'_> {
     /// The next byte, drawn and written: the likeliest at `heat` 0, else by chance, each
     /// byte's chance raised to 1 / `heat` (under 1: surer; over 1: wilder).
     pub fn draw(&mut self, heat: f32, rng: &mut Rng) -> u8 {
+        self.draw_where(heat, rng, &mut |_, _| true).unwrap_or(0)
+    }
+
+    /// [`Writer::draw`], among the bytes `allowed` lets follow the text so far: a byte it
+    /// refuses is drawn again without it, [`REFUSALS`] times; then every byte left is judged
+    /// and the likeliest it allows is written. None, and nothing written, if it allows none:
+    /// a dead end.
+    pub fn draw_where(
+        &mut self,
+        heat: f32,
+        rng: &mut Rng,
+        allowed: &mut dyn FnMut(&[u8], u8) -> bool,
+    ) -> Option<u8> {
         let spread = self.spread();
-        let bytes = &spread[..256];
-        let most = |p: &[f32]| (0..256).max_by(|&a, &b| p[a].total_cmp(&p[b])).unwrap_or(0);
-        let byte = if heat <= 0.0 {
-            most(bytes)
-        } else {
-            let sharp: Vec<f64> =
-                bytes.iter().map(|p| f64::from(*p).powf(1.0 / f64::from(heat))).collect();
-            let mut left = rng.unit() * sharp.iter().sum::<f64>();
-            let pick = sharp.iter().position(|p| {
-                left -= p;
-                left < 0.0
+        let sharpen = |p: &f32| match heat <= 0.0 {
+            true => f64::from(*p),
+            false => f64::from(*p).powf(1.0 / f64::from(heat)),
+        };
+        let mut left: Vec<f64> = spread[..256].iter().map(sharpen).collect();
+        for _ in 0..REFUSALS {
+            let all: f64 = left.iter().sum();
+            if all <= 0.0 {
+                return None;
+            }
+            let most = (0..256).max_by(|&a, &b| left[a].total_cmp(&left[b])).unwrap_or(0);
+            let mut at = if heat <= 0.0 { 0.0 } else { rng.unit() * all };
+            let pick = left.iter().position(|p| {
+                at -= p;
+                at < 0.0
             });
-            pick.unwrap_or_else(|| most(bytes))
-        } as u8;
+            let byte = if heat <= 0.0 { most } else { pick.unwrap_or(most) } as u8;
+            if allowed(&self.text, byte) {
+                self.push(byte);
+                return Some(byte);
+            }
+            left[usize::from(byte)] = 0.0;
+        }
+        // Every byte left is judged, the likeliest first.
+        let mut rest: Vec<usize> = (0..256).filter(|b| left[*b] > 0.0).collect();
+        rest.sort_by(|a, b| left[*b].total_cmp(&left[*a]));
+        let byte = rest.into_iter().find(|b| allowed(&self.text, *b as u8))? as u8;
         self.push(byte);
-        byte
+        Some(byte)
     }
 }

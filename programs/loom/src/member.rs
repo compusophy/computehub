@@ -6,7 +6,8 @@
 //! steps of the card it is training; then a word for each card it keeps (`k`: name, parent,
 //! steps, parameters, maker, and a method's or a look's text), each card of its own it has not yet told (`c`, in hex), and each
 //! maker its ledger credits (`l`: bits, maker), and a text it was asked to write (`s`, in hex: how
-//! it began and what the node wrote after, [`WRITE`] bytes at most, ended at a line's end). A line that brings text is only learned from;
+//! it began and what the node wrote after, [`WRITE`] bytes at most, ended at a line's end; held to
+//! applang's lexer and parser where it began as a program begins: see [`wrote`]). A line that brings text is only learned from;
 //! any other trains the node's line, tries a method and, every [`OFFER`] steps, offers the line.
 
 use std::fmt::Write;
@@ -23,8 +24,10 @@ pub const MOST: usize = 500;
 /// The most bytes of a text's beginning that are taken, the most the node writes after it, and
 /// how it draws: by chance, a little surer than the chances say.
 pub const BEGIN: usize = 200;
-pub const WRITE: usize = 360;
+pub const WRITE: usize = 480;
 pub const HEAT: f32 = 0.75;
+/// The bytes written past which a text held to the language ends where it first parses whole.
+pub const WHOLE: usize = 200;
 
 /// The node, the steps trained since its line was offered, and how many of the cards it kept it
 /// has told.
@@ -127,15 +130,46 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
 }
 
 /// A text begun with `begin` (its first [`BEGIN`] bytes) and written on by `node`'s mix, the
-/// dice set by `seed`: up to [`WRITE`] bytes more, ended at the last line's end if it has one.
+/// dice set by `seed`: up to [`WRITE`] bytes more.
+///
+/// Where `begin` is how an applang program can begin (nothing is), the writing is held to
+/// the language: only a byte that its lexer takes and after which its parser finds no error in
+/// what is whole is written (`applang_syntax::prefix`; names and types are not looked at), and
+/// the text ends at the last line's end where it parses as a whole program, at the first such
+/// past [`WHOLE`] bytes written. Else, and where nothing parsed whole, it ends at the last
+/// line's end.
 pub fn wrote(node: &mut Node, begin: &[u8], seed: u64) -> Vec<u8> {
+    use applang_syntax::prefix::{Lex, parses};
     let begin = &begin[..begin.len().min(BEGIN)];
     let (mut w, mut rng) = (node.writer(), tiny::Rng::new(seed));
     begin.iter().for_each(|b| _ = w.push(*b));
-    (0..WRITE).for_each(|_| _ = w.draw(HEAT, &mut rng));
+    let mut lex = Lex::default();
+    let program = |text: &[u8], lex: &Lex, end: bool| {
+        std::str::from_utf8(text).is_ok_and(|t| parses(t, lex, end))
+    };
+    let held = lex.feed(begin) && program(begin, &lex, false);
+    let mut whole = None;
+    for _ in 0..WRITE {
+        // A byte the language allows after the text so far: plain characters only.
+        let mut allowed = |text: &[u8], b: u8| {
+            let (mut after, mut next) = (lex.clone(), text.to_vec());
+            next.push(b);
+            !held || (b.is_ascii() && after.feed(&[b]) && program(&next, &after, false))
+        };
+        let Some(b) = w.draw_where(HEAT, &mut rng, &mut allowed) else { break };
+        if held {
+            lex.feed(&[b]);
+            if b == b'\n' && program(w.text(), &lex, true) {
+                whole = Some(w.text().len());
+                if w.text().len() >= begin.len() + WHOLE {
+                    break;
+                }
+            }
+        }
+    }
     let text = w.text();
-    let end = text.iter().rposition(|b| *b == b'\n').filter(|at| *at >= begin.len());
-    text[..end.map_or(text.len(), |at| at + 1)].to_vec()
+    let line = text.iter().rposition(|b| *b == b'\n').filter(|at| *at >= begin.len());
+    text[..whole.unwrap_or(line.map_or(text.len(), |at| at + 1))].to_vec()
 }
 
 /// The program's `work`: echo off, `ready`, then each line answered, until the console ends.

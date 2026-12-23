@@ -1352,8 +1352,10 @@ or kept, and can neither run a job here nor start a node (`programs/pool/src/hub
 
 The loom can write: a node's mix gives every next byte a chance as it gives each byte read
 one, and a text is drawn from them (`programs/loom/src/write.rs`). Its window takes a
-beginning and shows what the tab's own node writes on from it: lines that read like code and
-are not yet a program.
+beginning and shows what the tab's own node writes on from it, held a byte at a time to
+applang's lexer and parser where it begins as a program can, with the language's word on the
+result: lines that read like code, a third of the time a whole program by its grammar, and
+not yet one that means anything.
 
 A profile keeps the ways of looking its node keeps: after a reload the new node judges them
 again and goes on from where the old one was.
@@ -1368,8 +1370,8 @@ one device knows joins the rest when its text is given on purpose.
 A person's linked devices share the text they hold where each says so (a switch in the
 window, off until turned on, never to a stranger): each then reads by what all of them hold.
 
-Next: what it writes held to applang's parser; applang's own parser as a card; a look with a
-small table of its own (what followed this sight last time); a tape that is public because
+Next: applang's own parser as a card (what the grammar allows next, as chances); a look with
+a small table of its own (what followed this sight last time); a tape that is public because
 its text was given to be.
 
 ## Evolution: prediction, lineage, selection

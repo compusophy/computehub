@@ -7,6 +7,7 @@
 //! [`compile`] builds a [`Program`], so every one has been type-checked. [`codes`] is the one
 //! diagnostic table for both crates. [`highlight`] classes every token and comment for an
 //! editor, and never fails. [`literals`] reads `name = literal;` lines (a saved state).
+//! [`prefix`] says whether a text being written can still become a program.
 //!
 //! Forked from litelite's applite 0.2.0 (commit 4f5e056), whose parser and
 //! checker this crate holds (its lexer and codes: `applang-lex`).
@@ -15,6 +16,7 @@
 
 mod check;
 mod parse;
+pub mod prefix;
 #[cfg(test)]
 mod tests;
 

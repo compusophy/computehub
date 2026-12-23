@@ -16,6 +16,7 @@ name = "loom"
 path = "src/main.rs"
 
 [dependencies]
+compusophy-applang-syntax.workspace = true
 compusophy-look.workspace = true
 compusophy-sha.workspace = true
 compusophy-tiny.workspace = true

@@ -277,6 +277,7 @@ dependencies = [
 name = "compusophy-loom"
 version = "0.1.0"
 dependencies = [
+ "compusophy-applang-syntax",
  "compusophy-look",
  "compusophy-sha",
  "compusophy-tiny",

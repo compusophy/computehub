@@ -43,6 +43,18 @@ fn text(style: Style, text: String) -> Node {
     Node::Text { id: 0, style, text }
 }
 
+/// What the language says of a text the node wrote: whether it is a whole program by applang's
+/// parser, and whether its names and types check, which the writing is not held to.
+fn verdict(wrote: &str) -> String {
+    match applang_syntax::compile(wrote) {
+        Ok(_) => "A whole program: it parses, and its names and types check.".into(),
+        Err(d) if d.code.is_some_and(|c| c >= applang_syntax::codes::DUP_STATE) => {
+            format!("It parses as a whole program. It would not run: {}.", d.message)
+        }
+        Err(d) => format!("Not a whole program: {}.", d.message),
+    }
+}
+
 /// A count with its thousands apart.
 fn count(n: u64) -> String {
     let digits = n.to_string();
@@ -201,6 +213,7 @@ impl View {
                     nodes.push(Node::Row { id: 0, gap: 6, children: vec![field, button] });
                     if !l.wrote.is_empty() {
                         nodes.push(text(Style::Mono, l.wrote.clone()));
+                        nodes.push(text(Style::Small, verdict(&l.wrote)));
                     }
                     nodes.push(text(Style::Small, WRITES.into()));
                 }
@@ -294,7 +307,8 @@ impl View {
 }
 
 const WRITES: &str = "Each byte is drawn from what the mix expects next, by the same counts and \
-cards it reads with: it writes as well as it reads, and no better.";
+cards it reads with: it writes as well as it reads, and no better. Begun as a program can \
+begin, it is held to the language's grammar a byte at a time, never to its meaning.";
 
 const SHARES: &str = "This device then gives the devices linked to it the text it learns from \
 (the text files of its home folder, and what they gave it), and takes theirs, where they \

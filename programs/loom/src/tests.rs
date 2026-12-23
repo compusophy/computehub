@@ -304,6 +304,7 @@ fn the_window_shows_the_node_and_asks_for_what_is_tapped() {
         "{}",
         texts(&f)
     );
+    assert!(texts(&f).contains("\nNot a whole program: "), "the language's word on it");
     assert_eq!(button(&f).as_deref(), Some("Write"));
     assert!(v.event(&Event::Submit { id: BEGIN }));
     assert_eq!(asks(&v.frame()), ["loom write fn "]);
@@ -781,4 +782,38 @@ fn the_looks_dice_found_are_looks_and_a_node_begins_with_them() {
     let found = |n: &Node| n.kept.iter().filter(|k| k.card.maker == FINDER).count();
     assert!(found(&with) >= 1 && found(&without) == 0, "{} kept", found(&with));
     assert!(with.ledger.get(FINDER).is_some_and(|bits| *bits > 0.0));
+}
+
+#[test]
+fn what_a_node_writes_is_held_to_the_language_where_it_begins_as_a_program() {
+    use crate::member::{WRITE, wrote};
+    use applang_syntax::prefix::{Lex, parses};
+    let named = |i: usize| {
+        let name: String =
+            (0..6).map(|k| char::from(b'a' + ((i * 7 + k * 11) % 26) as u8)).collect();
+        format!(
+            "state {name}{i} = {i};\nlabel {name}{i};\nbutton \"Add\" {{ {name}{i} = {name}{i} + 1; }}\n"
+        )
+    };
+    let mut node = Node::new("a", Limits { keep: 6, ..LIMITS }, 3, 1);
+    node.looks = true;
+    (0..300).for_each(|i| node.learn(named(i).as_bytes()));
+    (0..30).for_each(|_| _ = node.propose());
+    // From nothing, and from the first words of a program: what it writes parses whole, by
+    // the language's own parser, whatever the dice.
+    let whole = |text: &[u8]| {
+        let (mut lex, text) = (Lex::default(), std::str::from_utf8(text).expect("plain text"));
+        lex.feed(text.as_bytes()) && parses(text, &lex, true)
+    };
+    let begins = [(1, ""), (2, ""), (3, "state "), (4, "label "), (5, "state k = 2;\nbutton ")];
+    for (seed, begin) in begins {
+        let text = wrote(&mut node, begin.as_bytes(), seed);
+        let shown = String::from_utf8_lossy(&text).into_owned();
+        assert!(text.starts_with(begin.as_bytes()) && text.len() > begin.len(), "{shown}");
+        assert!(text.len() <= begin.len() + WRITE && whole(&text), "{shown}");
+        assert_eq!(wrote(&mut node, begin.as_bytes(), seed), text, "the same dice, the same text");
+    }
+    // Begun as no program begins, it is held to nothing, and still writes.
+    let free = wrote(&mut node, b"))) so it goes ", 6);
+    assert!(free.len() > 20 && !whole(&free));
 }

@@ -345,7 +345,7 @@ fn scene() {
 
 Lines of the language, each likely after the last, and no program: it knows what code looks
 like a line at a time and nothing of what a program is for. At a low heat it falls into
-saying one line again and again. It is not held to applang's parser yet.
+saying one line again and again.
 
 In the Loom window a beginning can be typed (or none) and the tab's own node writes on from
 it: 360 bytes, drawn a little surer than the chances say, ended at a line's end, shown as it
@@ -355,6 +355,21 @@ carries the text back. Seen in a browser: a tab a minute old, begun with `state 
 `state turns = [1, 1, 2, 3, 4, 5, 5, ...];` and six lines of `for`, `if` and `return` that
 no parser would take. What a visitor sees is what the model is: it gets better as the cards
 do.
+
+**Held to the language's grammar.** Where a text begins as an applang program can begin
+(nothing is), the node now writes only a byte that applang's lexer takes and after which its
+parser finds no error in what is whole (`applang_syntax::prefix`, which the lab's measures of
+`tiny` used and the language's own crate holds now); a byte refused is drawn again without
+it, and after 24 refusals the likeliest byte the language allows is written. It writes up to
+480 bytes and ends at the last line's end where the text parses as a whole program, at the
+first such past 200 bytes. Names and types are not looked at, and the window says what the
+language says of the result: a whole program that also checks, one that parses and would not
+run, or not a whole program. On the tab's text and limits, of twenty texts from nothing:
+seven parse whole (the rest run out of room inside an open block, or in the comments the
+seed's programs are full of), and one also passes the check, by being only a comment. Seen
+in a browser: `state me = false;` and `state car = 0;` between two comments, and the window's
+word on it: "A whole program: it parses, and its names and types check." Grammar can be
+held; meaning has to be learned.
 
 ## The weakest adds to the strongest
 

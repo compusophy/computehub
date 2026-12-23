@@ -5,7 +5,9 @@
 //! dice), and writes: three texts of 600 bytes, each begun as a text held out for testing
 //! begins (its first line), or all begun with BEGIN. HEAT 0 writes the likeliest byte each
 //! time; 0.7 draws by chance, surer than the chances say. It prints the bits a byte the node
-//! reads the test text at, then each text, what was given first between `[` and `]`.
+//! reads the test text at, then each text, what was given first between `[` and `]`; then, as
+//! a tab's node writes (from nothing, held to applang's lexer and parser), twenty texts: how
+//! many parse whole, how many also pass the check of names and types.
 //! `KEEP=n` and `SEED=n` in the environment are the node's cards and its dice.
 
 #![forbid(unsafe_code)]
@@ -68,4 +70,22 @@ fn main() {
             String::from_utf8_lossy(&begin)
         );
     }
+    // Held to the language, as a tab's node writes: twenty texts from nothing, how many parse
+    // whole, how many also pass the check of names and types, and the first of each kind.
+    let (mut whole, mut checked, mut shown) = (0, 0, [false; 3]);
+    for seed in 0..20 {
+        let text = loom::member::wrote(&mut node, b"", seed);
+        let text = String::from_utf8_lossy(&text).into_owned();
+        let kind = match applang::compile(&text) {
+            Ok(_) => 2,
+            Err(d) if d.code.is_some_and(|c| c >= applang::codes::DUP_STATE) => 1,
+            Err(_) => 0,
+        };
+        (whole, checked) = (whole + usize::from(kind >= 1), checked + usize::from(kind == 2));
+        if !std::mem::replace(&mut shown[kind], true) {
+            let says = ["no whole program", "parses whole, would not run", "parses and checks"];
+            println!("\n----- held to the language ({}):\n{text}", says[kind]);
+        }
+    }
+    println!("\nheld to the language, of 20 texts: {whole} parse whole, {checked} also check");
 }
