@@ -4,7 +4,7 @@
 //! each in hex. The answer is the steps trained, then what the node's mix and its counts alone
 //! spend on the text it judges by, in bits, that text's bytes, the bytes it learns from and the
 //! steps of the card it is training; then a word for each card it keeps (`k`: name, parent,
-//! steps, parameters, maker, and a method's text), each card of its own it has not yet told (`c`, in hex), and each
+//! steps, parameters, maker, and a method's or a look's text), each card of its own it has not yet told (`c`, in hex), and each
 //! maker its ledger credits (`l`: bits, maker). A line that brings text is only learned from;
 //! any other trains the node's line, tries a method and, every [`OFFER`] steps, offers the line.
 
@@ -56,7 +56,9 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
         |kind: char| words.iter().filter_map(move |w| w.strip_prefix(kind)).filter_map(unhex);
     let who = said('w').next().map(|w| String::from_utf8_lossy(&w).into_owned());
     let m = member.get_or_insert_with(|| {
-        let node = Node::new(who.as_deref().unwrap_or(""), LIMITS, seed, 1);
+        let mut node = Node::new(who.as_deref().unwrap_or(""), LIMITS, seed, 1);
+        // What it keeps it changes as programs: they reach what no method says (docs/loom.md).
+        node.looks = true;
         Member { node, since: 0, told: 0 }
     });
     if let Some(who) = who {
@@ -73,7 +75,7 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
     let mut trained = 0;
     if !learned && m.node.train(steps) {
         (trained, m.since) = (steps, m.since + steps);
-        // A method costs a count of the text to try, and has saved more than any network.
+        // A way of looking costs a count of the text to try, and has saved more than any network.
         m.node.propose();
         if m.since >= OFFER {
             m.node.offer();
@@ -99,7 +101,7 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
             c.steps,
             c.params(),
             hex(c.maker.as_bytes()),
-            hex(c.method().map_or(String::new(), |m| m.text()).as_bytes())
+            hex(c.text().unwrap_or_default().as_bytes())
         );
     }
     for k in m.node.news(m.told).filter(|k| k.card.maker == m.node.who) {

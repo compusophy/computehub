@@ -344,3 +344,189 @@ fn a_node_keeps_a_method_that_saves_it_bits_and_passes_it_on() {
     assert!(told.into_iter().filter(|c| b.hear(c.clone())).count() >= 1);
     assert!(b.bits().0 < 0.95 * before && b.ledger["a"] > 0.0);
 }
+
+/// A text of words, marks, brackets, quotes, indents, tabs and lines short and long, the same
+/// for the same seed: nothing in particular, with everything a way of looking looks at.
+fn soup(seed: u64) -> Vec<u8> {
+    const WORDS: [&str; 12] = [
+        "alpha",
+        "be",
+        "Gamma9",
+        "d",
+        "_e",
+        "zeta_long_name",
+        "x1",
+        "IF",
+        "then",
+        "42",
+        "q",
+        "wyrm",
+    ];
+    const MARKS: [&str; 16] =
+        [" ", " ", " ", "(", ")", "[", "]", "{", "}", "\"", ", ", ";", "\n", "\n  ", "\n\t", " = "];
+    let mut rng = tiny::Rng::new(seed);
+    let mut out = String::new();
+    while out.len() < 900 {
+        out += WORDS[rng.below(WORDS.len())];
+        for _ in 0..1 + rng.below(2) {
+            out += MARKS[rng.below(MARKS.len())];
+        }
+    }
+    out.into_bytes()
+}
+
+#[test]
+fn a_method_as_a_look_gives_every_byte_the_same_chance() {
+    let learned: Vec<Vec<u8>> = (0..30).map(soup).collect();
+    let judged = [crate::tape::tokens(&soup(100)), crate::tape::tokens(&soup(101))];
+    let base = vec![0.01; judged.iter().map(|w| w.len() - 1).sum()];
+    // Every part alone and each seed, in both places; then methods by chance.
+    let mut methods = Method::seeds();
+    for part in [
+        "last1", "last3", "last8", "skip1.1", "skip2.2", "skip4.4", "skip1.8", "skip4.8",
+        "skip3.6", "skip4.7", "word", "prev", "first", "line", "indent", "column", "depth",
+        "quote", "mark",
+    ] {
+        methods.extend(["tape", "here"].map(|at| Method::parse(&format!("{part}@{at}")).unwrap()));
+    }
+    let mut rng = tiny::Rng::new(9);
+    let mut m = methods[0].clone();
+    for _ in 0..150 {
+        m = m.changed(&mut rng);
+        methods.push(m.clone());
+    }
+    let mut long = 0;
+    for m in &methods {
+        let Some(look) = m.look() else {
+            long += 1;
+            continue;
+        };
+        let card = Card { parent: 0, maker: String::new(), steps: 0, body: Body::Look(look) };
+        let way = crate::way::Way::of(&card).expect("a way of looking");
+        let (mine, its) = (m.count(learned.iter()), way.count(learned.iter()));
+        assert_eq!(mine.len(), its.len(), "{}", m.text());
+        let (a, b) = (m.chances(&mine, &judged, &base), way.chances(&its, &judged, &base));
+        assert!(a == b, "{} is not {}", m.text(), card.text().unwrap_or_default());
+        assert!(a != base, "{} saw nothing", m.text());
+    }
+    assert!(long * 20 < methods.len(), "{long} of {} too long to be looks", methods.len());
+}
+
+#[test]
+fn a_look_is_a_card_that_travels_only_as_it_writes_itself() {
+    let text = "word = wordy ? mix(word, b) : 0; see word, back(1) @here";
+    let look = look::Look::parse(text).expect("a look");
+    let card = Card { parent: 3, maker: "id0 A".into(), steps: 0, body: Body::Look(look) };
+    let bytes = card.bytes();
+    assert!(bytes.len() < 100 && Card::read(&bytes, 0) == Some(card.clone()));
+    assert_eq!((card.params(), card.text().as_deref(), card.method()), (0, Some(text), None));
+    let head = &bytes[..bytes.len() - text.len()];
+    // Written another way, with a register nothing sees, past a limit, or no look: no card.
+    for no in [
+        "word=wordy?mix(word,b):0;see word,back(1)@here",
+        "word = wordy ? mix(word, b) : 0; idle = b; see word, back(1) @here",
+        "see back(1), back(2), back(3), back(4), back(5) @here",
+        "word = wordy ? mix(word, b) : 0; see word, b @here",
+        "see nothing",
+    ] {
+        assert!(
+            look::Look::parse(no).is_err()
+                || Card::read(&[head, no.as_bytes()].concat(), 0).is_none(),
+            "{no}"
+        );
+    }
+    // It reads a text as the method it is like does: the names already written are known.
+    let said = "set zxqvkw to 1\nshow zxqvkw\nadd zxqvkw to zxqvkw twice\nshow zxqvkw\n";
+    let window = crate::tape::tokens(said.as_bytes());
+    let base = vec![1.0 / 257.0; said.len()];
+    let way = crate::way::Way::of(&card).expect("a way of looking");
+    let read = way.chances(&Default::default(), std::slice::from_ref(&window), &base);
+    assert!(mix::bits(&[&read]) < 0.8 * mix::bits(&[&base]));
+}
+
+#[test]
+fn a_node_that_changes_looks_keeps_programs_and_passes_them_on() {
+    let named = |i: usize| {
+        let name: String =
+            (0..6).map(|k| char::from(b'a' + ((i * 7 + k * 11) % 26) as u8)).collect();
+        format!(
+            "state {name}{i} = {i};\nlabel {name}{i};\nbutton \"Add\" {{ {name}{i} = {name}{i} + 1; }}\n"
+        )
+    };
+    let mut a = Node::new("a", Limits { keep: 6, ..LIMITS }, 1, 1);
+    a.looks = true;
+    (0..200).for_each(|i| a.learn(named(i).as_bytes()));
+    let before = a.bits().0;
+    let kept = (0..60).filter(|_| a.propose()).count();
+    assert!(kept >= 2 && a.bits().0 < 0.9 * before, "{kept} kept: {} of {before}", a.bits().0);
+    let looks: Vec<String> =
+        a.kept.iter().filter(|k| k.card.look().is_some()).filter_map(|k| k.card.text()).collect();
+    assert!(!looks.is_empty(), "past the seeds, what it keeps is programs");
+    // A neighbor that changes only methods runs them as they come, on its own text.
+    let mut b = Node::new("b", LIMITS, 2, 1);
+    (200..400).for_each(|i| b.learn(named(i).as_bytes()));
+    let before = b.bits().0;
+    let told: Vec<Card> = a.news(0).map(|k| k.card.clone()).collect();
+    assert!(told.iter().all(|c| c.bytes().len() <= 512));
+    assert!(told.into_iter().filter(|c| b.hear(c.clone())).count() >= 1);
+    assert!(b.bits().0 < 0.95 * before && b.ledger["a"] > 0.0);
+    // The same seed, the same looks: nothing here draws from anything but the node's seed.
+    let mut again = Node::new("a", Limits { keep: 6, ..LIMITS }, 1, 1);
+    again.looks = true;
+    (0..200).for_each(|i| again.learn(named(i).as_bytes()));
+    (0..60).for_each(|_| _ = again.propose());
+    let texts = |n: &Node| n.kept.iter().filter_map(|k| k.card.text()).collect::<Vec<_>>();
+    assert_eq!(texts(&again), texts(&a));
+}
+
+/// `cargo test --release -p compusophy-loom -- --ignored --nocapture how_long`: what a count of
+/// the seed text costs, for a method, the look it is, and a look the dice made.
+#[test]
+#[ignore]
+fn how_long_a_count_takes() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/tape/seed.txt");
+    let text = std::fs::read(path).expect("the seed text");
+    let texts: Vec<Vec<u8>> = text.chunks(4096).map(<[u8]>::to_vec).collect();
+    let time = |name: &str, card: &Card| {
+        let way = crate::way::Way::of(card).expect("a way of looking");
+        let start = std::time::Instant::now();
+        let counts = way.count(texts.iter());
+        println!(
+            "{:>7.1} ms, {:>6} sights: {name}",
+            start.elapsed().as_secs_f64() * 1e3,
+            counts.len()
+        );
+    };
+    let card = |body| Card { parent: 0, maker: String::new(), steps: 0, body };
+    for m in [
+        "last2@tape",
+        "last3+depth@tape",
+        "word+last1@tape",
+        "prev+word@tape",
+        "last3+first+depth+mark@tape",
+        "line@tape",
+    ] {
+        let m = Method::parse(m).expect("a method");
+        time(&m.text(), &card(Body::Method(m.clone())));
+        time("  as a look", &card(Body::Look(m.look().expect("a look"))));
+    }
+    let made = "word = wordy ? mix(word, b) : 0; depth = open ? min(depth + 1, 255) : close ? max(depth, 1) - 1 : depth; r = !wordy ? mix(r, b) : 0; r2 = b == ':' ? 0 : wordy && !word ? r : r2; last = last << 8 | b; see r, r2, last, min(depth, 15) @tape";
+    time("a look the dice made", &card(Body::Look(look::Look::parse(made).expect("a look"))));
+    // The machine alone: every sight of the text, nothing counted.
+    let look = look::Look::parse(made).expect("a look");
+    let code = look::Code::new(&look);
+    let start = std::time::Instant::now();
+    let mut sum = 0u64;
+    for t in &texts {
+        let mut m = look::Machine::new(&code);
+        for at in 0..t.len() {
+            sum = sum.wrapping_add(m.sight(t, at));
+            m.step(t, at);
+        }
+    }
+    println!(
+        "{:>7.1} ms: its machine alone, {} steps a byte ({sum})",
+        start.elapsed().as_secs_f64() * 1e3,
+        code.cost()
+    );
+}

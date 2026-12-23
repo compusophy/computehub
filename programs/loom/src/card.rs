@@ -1,9 +1,10 @@
 //! A card: something that gives each next byte a chance, who made it, and the card it grew
 //! from. It is a small network ([`Body::Net`], trained, heavy to send, the same on every
-//! device) or a method ([`Body::Method`], a few bytes that say how to look, which each device
-//! fills with what its own text knows). Its name is the hash of its bytes, so the same card is
+//! device) or a way of looking, which each device fills with what its own text knows: a method
+//! ([`Body::Method`], a few words) or a look ([`Body::Look`], a small program). Its name is the hash of its bytes, so the same card is
 //! the same everywhere and a card cannot be passed off as another.
 
+use look::Look;
 use tiny::{Acts, Model, Tokenizer};
 
 use crate::VOCAB;
@@ -13,12 +14,14 @@ use crate::method::Method;
 pub const NAME: usize = 40;
 const MAGIC: &[u8; 4] = b"LOM1";
 const METHOD: &[u8; 4] = b"MTH1";
+const LOOK: &[u8; 4] = b"LOK1";
 
 /// What a card is.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Body {
     Net(Model),
     Method(Method),
+    Look(Look),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -34,7 +37,7 @@ pub struct Card {
 impl Card {
     /// The card as it travels: `LOM1`, its parent, its steps, its maker's name after its length,
     /// then a network as tiny's weights file, which ends in its own hash, or `MTH1` and a
-    /// method's text.
+    /// method's text, or `LOK1` and a look's.
     pub fn bytes(&self) -> Vec<u8> {
         let maker: String = self.maker.chars().take(NAME).collect();
         let maker = &maker.as_bytes()[..maker.len().min(255)];
@@ -51,13 +54,17 @@ impl Card {
                 out.extend_from_slice(METHOD);
                 out.extend_from_slice(m.text().as_bytes());
             }
+            Body::Look(l) => {
+                out.extend_from_slice(LOOK);
+                out.extend_from_slice(l.text().as_bytes());
+            }
         }
         out
     }
 
     /// The card `bytes` are, if they are one: whole; a network that reads bytes, of at most
     /// `most` parameters (read from its header, before anything of that size is made), or a
-    /// method as it writes itself.
+    /// method or a look as it writes itself (a look with nothing in it that nothing sees).
     pub fn read(bytes: &[u8], most: usize) -> Option<Card> {
         let rest = bytes.strip_prefix(MAGIC)?;
         let (parent, rest) = rest.split_first_chunk::<8>()?;
@@ -73,6 +80,11 @@ impl Card {
             // Only as it writes itself: one method, one name.
             let whole = m.text().as_bytes() == text;
             return whole.then_some(Card { parent, maker, steps, body: Body::Method(m) });
+        }
+        if let Some(text) = file.strip_prefix(LOOK) {
+            let l = Look::parse(std::str::from_utf8(text).ok()?).ok()?;
+            let whole = l.text().as_bytes() == text && l.tidy() == l;
+            return whole.then_some(Card { parent, maker, steps, body: Body::Look(l) });
         }
         // tiny's file: its magic and version, then vocab, ctx, dim, layers and heads.
         let n = |i: usize| {
@@ -98,7 +110,7 @@ impl Card {
     pub fn params(&self) -> usize {
         match &self.body {
             Body::Net(model) => model.cfg.params(),
-            Body::Method(_) => 0,
+            Body::Method(_) | Body::Look(_) => 0,
         }
     }
 
@@ -106,7 +118,24 @@ impl Card {
     pub fn method(&self) -> Option<&Method> {
         match &self.body {
             Body::Method(m) => Some(m),
+            Body::Net(_) | Body::Look(_) => None,
+        }
+    }
+
+    /// The card's look, if it is one.
+    pub fn look(&self) -> Option<&Look> {
+        match &self.body {
+            Body::Look(l) => Some(l),
+            Body::Net(_) | Body::Method(_) => None,
+        }
+    }
+
+    /// A method's or a look's text; a network has none.
+    pub fn text(&self) -> Option<String> {
+        match &self.body {
             Body::Net(_) => None,
+            Body::Method(m) => Some(m.text()),
+            Body::Look(l) => Some(l.text()),
         }
     }
 
@@ -114,7 +143,7 @@ impl Card {
     pub fn net(&self) -> Option<&Model> {
         match &self.body {
             Body::Net(model) => Some(model),
-            Body::Method(_) => None,
+            Body::Method(_) | Body::Look(_) => None,
         }
     }
 }

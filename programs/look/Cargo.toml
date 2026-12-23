@@ -1,0 +1,15 @@
+[package]
+name = "compusophy-look"
+description = "compusophyOS's looks: the language of the loom's cards that are programs. A look is a few registers, each with the rule it changes by at every byte of a text, and what of them is seen before the next byte; it has no loop, no call out and whole numbers only, so it always ends and is the same on every device. Its text parses with coded, spanned failures and writes itself one way; it runs on a small interpreter; and it changes by chance into another look that still runs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "look"
+
+[dependencies]
+compusophy-lang.workspace = true

@@ -18,7 +18,11 @@
 //!
 //! An arm's name may end in `+`: every node also tries a method each tick (`loom::method`: a
 //! card that is a way of looking, not a network). Or in `*`: methods only, no network trained.
-//! `KEEP=n` in the environment lets a strong node keep n cards.
+//! Or in `~`: as `*`, and what a node keeps it changes as looks (`look`: programs), not as
+//! methods. `KEEP=n` in the environment lets a strong node keep n cards, `SEED=n` gives the nodes
+//! other dice. An arm of ways only
+//! ends by reading the test text with every method kept as the look it is, which must give the
+//! same bits.
 //!
 //! Every tenth of the run it prints each node's bits a byte on text held out for testing (never
 //! used to choose anything), the bytes of cards sent so far, and at the end who saved whom how
@@ -50,8 +54,9 @@ fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let n = |i: usize| a.get(i).and_then(|x| x.parse::<u64>().ok());
     let named = a.get(3).map(String::as_str).unwrap_or("");
-    let arm = named.trim_end_matches(['+', '*']);
-    let (methods, nets) = (named.ends_with(['+', '*']), !named.ends_with('*'));
+    let arm = named.trim_end_matches(['+', '*', '~']);
+    let (methods, nets) = (named.ends_with(['+', '*', '~']), !named.ends_with(['*', '~']));
+    let looks = named.ends_with('~');
     let (count, ticks) = match (arm, a.len()) {
         ("alone", 5) => (Some(1), n(4)),
         ("pair", 5) => (Some(2), n(4)),
@@ -74,7 +79,10 @@ fn main() {
             let keep = std::env::var("KEEP").ok().and_then(|k| k.parse().ok());
             let strong = Limits { keep: keep.unwrap_or(STRONG.keep), ..STRONG };
             let limits = if weak { WEAK } else { strong };
-            let mut node = Node::new(&format!("n{i}"), limits, 1 + i as u64, THREADS);
+            let seed = std::env::var("SEED").ok().and_then(|s| s.parse::<u64>().ok());
+            let seed = seed.unwrap_or(0) * 1000 + 1 + i as u64;
+            let mut node = Node::new(&format!("n{i}"), limits, seed, THREADS);
+            node.looks = looks;
             for (k, t) in texts.iter().enumerate() {
                 // Split: text to learn from goes to one node each; text to judge and test by, to all.
                 let mine = parts == 1 || k % parts == i;
@@ -156,18 +164,52 @@ fn main() {
             .node
             .kept
             .iter()
-            .map(|k| match k.card.method() {
-                Some(m) => format!("{}:{}", k.card.maker, m.text()),
-                None => format!("{}:{}p/{}s", k.card.maker, k.card.params(), k.card.steps),
+            .map(|k| match k.card.text() {
+                Some(text) => format!("\n  {}: {text}", k.card.maker),
+                None => format!("\n  {}: {}p/{}s", k.card.maker, k.card.params(), k.card.steps),
             })
             .collect();
-        println!(
-            "{} was saved bits by: {}; keeps {}",
-            m.node.who,
-            ledger.join(", "),
-            kept.join(" ")
-        );
+        println!("{} was saved bits by: {}; keeps{}", m.node.who, ledger.join(", "), kept.concat());
     }
+    if !nets {
+        same(&members[0].node, &test, &counted[0], tested);
+    }
+}
+
+/// Reads the test text with every method `node` keeps as itself and as the look it is: the
+/// bits of both mixes, which must be the same, and how long each reading took.
+fn same(node: &Node, test: &[Vec<u32>], counted: &[f32], tested: usize) {
+    use loom::card::Body;
+    use loom::way::Way;
+    let learn: Vec<&Vec<u8>> = node.tape.of(Use::Learn).map(|c| c.1).collect();
+    let (mut as_methods, mut as_looks) = (vec![counted.to_vec()], vec![counted.to_vec()]);
+    let (mut slow, mut fast) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
+    for k in &node.kept {
+        let Some(look) = k.card.method().and_then(|m| m.look()) else { continue };
+        let card = loom::Card { body: Body::Look(look), ..k.card.clone() };
+        let read = |c: &loom::Card| {
+            let start = std::time::Instant::now();
+            let way = Way::of(c).expect("a way of looking");
+            let counts = way.count(learn.iter().copied());
+            (way.chances(&counts, test, counted), start.elapsed())
+        };
+        let ((a, t), (b, u)) = (read(&k.card), read(&card));
+        as_methods.push(a);
+        as_looks.push(b);
+        (fast, slow) = (fast + t, slow + u);
+    }
+    let bits = |cards: &[Vec<f32>]| {
+        mix::bits(&cards.iter().map(Vec::as_slice).collect::<Vec<_>>()) / tested as f64
+    };
+    println!(
+        "{} methods kept, read as methods {:.6} in {:.2}s, as the looks they are {:.6} in {:.2}s: {}",
+        as_methods.len() - 1,
+        bits(&as_methods),
+        fast.as_secs_f64(),
+        bits(&as_looks),
+        slow.as_secs_f64(),
+        if as_methods == as_looks { "the same, byte for byte" } else { "NOT THE SAME" }
+    );
 }
 
 /// The files under `dir` ending in `suffix`, in their paths' order, until `most` bytes.

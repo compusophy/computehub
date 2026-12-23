@@ -57,10 +57,10 @@ pub const TELL: u64 = 30_000;
 /// The ms a slice of the node's training should take, and the most steps of one.
 const SLICE: u64 = 1000;
 const STEPS: u64 = 500;
-/// The most characters of a maker's name and of a method's text, and the most cards and makers
-/// a node's answer names.
+/// The most characters of a maker's name and of a method's or a look's text, and the most cards
+/// and makers a node's answer names.
 const NAME: usize = 40;
-const METHOD: usize = 64;
+const METHOD: usize = 448;
 const SHOWN: usize = 32;
 
 /// The seed text: not wanted yet, wanted (the hub fetches it), being fetched, or here (or not
@@ -127,14 +127,15 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
     s.as_bytes().chunks(2).map(pair).collect()
 }
 
-/// A maker's name or a method's text out of a node's answer: no control character, `most`
+/// A maker's name or a way of looking's text out of a node's answer: no control character, `most`
 /// characters at most.
 fn label(hex: &str, most: usize) -> String {
     let bytes = unhex(hex).unwrap_or_default();
     String::from_utf8_lossy(&bytes).chars().filter(|c| !c.is_control()).take(most).collect()
 }
 
-/// Whether the card `name` is a method, by what the node last said of it.
+/// Whether the card `name` is a way of looking (a method or a look: a few bytes that hold no
+/// text), by what the node last said of it.
 fn method(said: &pool::Loom, name: u64) -> bool {
     said.cards.iter().any(|c| c.name == name && !c.method.is_empty())
 }

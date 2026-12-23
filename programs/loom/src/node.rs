@@ -9,20 +9,23 @@
 //! - **Work**: it trains a network further ([`Node::train`]), half the time the best it knows
 //!   and half the time a new one, and offers the child to itself by the rule above
 //!   ([`Node::offer`]); a network has to ripen before it can add anything, so a line is dropped,
-//!   and another begun, only after [`RIPEN`] steps with nothing kept. And it tries a method
-//!   ([`Node::propose`]): one known to help somewhere, or one it keeps changed a little by
-//!   chance, offered by the same rule.
+//!   and another begun, only after [`RIPEN`] steps with nothing kept. And it tries a way of
+//!   looking ([`Node::propose`]): a method known to help somewhere, or one it keeps changed a
+//!   little by chance (as a method, or as a look: a program, which can become what no method
+//!   is), offered by the same rule.
 //!
 //! A card that only repeats what the node's cards know saves no bits and is refused, so what is
 //! kept differs: who learns what, and which ways of looking last, is nobody's decision.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use look::Look;
 use tiny::{Config, Model, Ngram, Rng, Trainer};
 
 use crate::card::{Body, Card};
 use crate::method::{Counts, Method};
 use crate::tape::{Tape, Use, tokens};
+use crate::way::Way;
 use crate::{VOCAB, mix};
 
 /// The least part of its bits a card must save to be kept.
@@ -83,6 +86,8 @@ pub struct Node {
     pub ledger: BTreeMap<String, f64>,
     /// The names of the cards kept, in the order they were: what there is to tell.
     pub told: Vec<u64>,
+    /// Whether this node changes what it keeps as looks (programs) or as methods.
+    pub looks: bool,
     seen: BTreeSet<u64>,
     counts: Ngram,
     counted: BTreeSet<u64>,
@@ -106,6 +111,7 @@ impl Node {
             kept: Vec::new(),
             ledger: BTreeMap::new(),
             told: Vec::new(),
+            looks: false,
             seen: BTreeSet::new(),
             counts: Ngram::new(ORDER, VOCAB),
             counted: BTreeSet::new(),
@@ -158,18 +164,20 @@ impl Node {
         out
     }
 
-    /// A method's counts over the text this node learns from (a network has none).
+    /// A way of looking's counts over the text this node learns from (a network has none).
     fn count(&self, card: &Card) -> Counts {
         let texts = self.learn.iter().map(|n| &self.tape.chunks[n]);
-        card.method().map_or_else(Counts::default, |m| m.count(texts))
+        Way::of(card).map_or_else(Counts::default, |w| w.count(texts))
     }
 
     /// The chance `card` gives each token of each window after its first, in turn: `counts` its
-    /// own over this node's text if it is a method, `base` what the node's plain counts give.
+    /// own over this node's text if it is a way of looking, `base` what the node's plain counts
+    /// give.
     fn read(&self, card: &Card, counts: &Counts, windows: &[Vec<u32>], base: &[f32]) -> Vec<f32> {
-        match &card.body {
-            Body::Net(model) => crate::card::chances(model, windows),
-            Body::Method(m) => m.chances(counts, windows, base),
+        match (&card.body, Way::of(card)) {
+            (Body::Net(model), _) => crate::card::chances(model, windows),
+            (_, Some(way)) => way.chances(counts, windows, base),
+            _ => Vec::new(),
         }
     }
 
@@ -201,6 +209,7 @@ impl Node {
         let fits = match &card.body {
             Body::Net(model) => model.cfg.vocab == VOCAB && model.cfg.params() <= self.limits.most,
             Body::Method(_) => true,
+            Body::Look(l) => l.fits(),
         };
         let name = card.name();
         if !fits || self.judge.is_empty() || !self.seen.insert(name) {
@@ -285,13 +294,16 @@ impl Node {
         self.train(steps) && self.offer()
     }
 
-    /// Tries a method: one of those known to help somewhere while any is untried, else one this
-    /// node keeps (or one of those) changed a little by chance; offered by the rule every card
-    /// is kept by. Whether it was kept.
+    /// Tries a way of looking: a method known to help somewhere while any is untried, else one
+    /// this node keeps (or one of those) changed a little by chance, as a look if this node
+    /// changes looks; offered by the rule every card is kept by. Whether it was kept.
     pub fn propose(&mut self) -> bool {
         self.settle();
         if self.learn.is_empty() {
             return false;
+        }
+        if self.looks && self.seeds.is_empty() {
+            return self.program();
         }
         let (method, parent) = match self.seeds.pop() {
             Some(m) => (m, 0),
@@ -306,6 +318,29 @@ impl Node {
             }
         };
         let body = Body::Method(method);
+        self.hear(Card { parent, maker: self.who.clone(), steps: 0, body })
+    }
+
+    /// Tries a look: a way of looking this node keeps, a method's as the look it is, changed a
+    /// little by chance (it may take a thing to see from another it keeps); or a known one
+    /// changed. Whether it was kept.
+    fn program(&mut self) -> bool {
+        let look =
+            |k: &Kept| Some((k.card.look().cloned().or_else(|| k.card.method()?.look())?, k.name));
+        let kept: Vec<(Look, u64)> = self.kept.iter().filter_map(look).collect();
+        let pool: Vec<Look> = kept.iter().map(|k| k.0.clone()).collect();
+        let rng = &mut self.rng;
+        let at = rng.below(kept.len() + 1);
+        let mut dice = |n: usize| rng.below(n.max(1));
+        let (look, parent) = match kept.get(at) {
+            Some((look, name)) => (look.changed(&mut dice, &pool), *name),
+            None => {
+                let known = Look::known();
+                let from = &known[dice(known.len())];
+                (from.changed(&mut dice, &pool), 0)
+            }
+        };
+        let body = Body::Look(look);
         self.hear(Card { parent, maker: self.who.clone(), steps: 0, body })
     }
 

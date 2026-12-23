@@ -120,6 +120,7 @@ programs/    wasm32-wasip1 programs (dist/bin/), app language, dev crates
              demo, hash
   circles/   the colony's first problem: search, exact check, its window
   loom/      the colony's model: cards, the mix, a node's rules, its window
+  look/      its cards that are programs: their language, machine, dice
   clock/     the fractal shown: a face, a grandfather clock holding one, a shop
   terminal/  the Terminal; vt/ term/: its parser, screen model
   sh/ agent/ shell: editor, commands, jobs; AI coder

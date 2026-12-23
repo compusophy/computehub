@@ -11,15 +11,15 @@
 //! plain counts say: where it has seen nothing it says what they say, so it cannot do much
 //! harm, and it is kept by the rule every card is kept by.
 
-use std::collections::BTreeMap;
-
+use look::Look;
 use tiny::Rng;
+
+pub use crate::counts::{Counts, SIGHTS};
+use crate::way::Way;
 
 /// The most parts of a method, and the most bytes of its text.
 pub const PARTS: usize = 4;
 pub const TEXT: usize = 64;
-/// The most sights a method's counts hold: past it, new ones are not taken up.
-pub const SIGHTS: usize = 400_000;
 
 /// One thing a method looks at before a byte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -170,67 +170,13 @@ impl Method {
     }
 }
 
-/// What followed one sight: how often, and how often each byte.
-#[derive(Clone, Debug, Default)]
-struct Next {
-    total: u32,
-    by: Vec<(u8, u32)>,
-}
-
-/// A method's counts: what followed each sight.
-#[derive(Clone, Debug, Default)]
-pub struct Counts(BTreeMap<u64, Next>);
-
-impl Counts {
-    fn add(&mut self, sight: u64, byte: u8) {
-        if self.0.len() >= SIGHTS && !self.0.contains_key(&sight) {
-            return;
-        }
-        let next = self.0.entry(sight).or_default();
-        next.total += 1;
-        match next.by.binary_search_by_key(&byte, |b| b.0) {
-            Ok(at) => next.by[at].1 += 1,
-            Err(at) => next.by.insert(at, (byte, 1)),
-        }
-    }
-
-    /// The chance of `byte` after `sight`, where the plain counts give it `base`: theirs where
-    /// the sight is new, else what followed it, the more it was seen the more.
-    fn chance(&self, sight: u64, byte: u8, base: f32) -> f32 {
-        let Some(next) = self.0.get(&sight) else { return base };
-        let kinds = next.by.len() as f32;
-        let seen = next.by.binary_search_by_key(&byte, |b| b.0).map_or(0, |at| next.by[at].1);
-        (seen as f32 + kinds * base) / (next.total as f32 + kinds)
-    }
-
-    /// The chance of every token after `sight`, into `out`, where the plain counts give them
-    /// `base`: [`Counts::chance`] of each, all at once (the end token is no byte: only theirs).
-    fn spread(&self, sight: u64, base: &[f32], out: &mut [f32]) {
-        out.copy_from_slice(base);
-        let Some(next) = self.0.get(&sight) else { return };
-        let all = next.total as f32 + next.by.len() as f32;
-        out.iter_mut().for_each(|p| *p *= next.by.len() as f32 / all);
-        for &(b, c) in &next.by {
-            out[usize::from(b)] += c as f32 / all;
-        }
-    }
-
-    pub fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
 fn wordy(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
 /// A text as a method reads it, a byte at a time: where the line and the word began, the word
 /// before and the line's first, the brackets open, whether a quote is, and the last mark.
-struct Scan<'a> {
+pub(crate) struct Scan<'a> {
     text: &'a [u8],
     at: usize,
     line: usize,
@@ -243,13 +189,13 @@ struct Scan<'a> {
 }
 
 impl<'a> Scan<'a> {
-    fn new(text: &'a [u8]) -> Scan<'a> {
+    pub(crate) fn new(text: &'a [u8]) -> Scan<'a> {
         let (at, line, word, prev, first) = (0, 0, None, (0, 0), None);
         Scan { text, at, line, word, prev, first, depth: 0, quote: false, mark: 0 }
     }
 
     /// The next byte is read.
-    fn step(&mut self) {
+    pub(crate) fn step(&mut self) {
         let Some(&b) = self.text.get(self.at) else { return };
         if wordy(b) {
             self.word.get_or_insert(self.at);
@@ -274,7 +220,7 @@ impl<'a> Scan<'a> {
     }
 
     /// What `m` sees here: its parts' sights, hashed together (FNV-1a).
-    fn sight(&self, m: &Method) -> u64 {
+    pub(crate) fn sight(&self, m: &Method) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let mut eat = |bytes: &[u8]| {
             for &b in bytes.iter().chain(&[0xff]) {
@@ -310,7 +256,7 @@ impl<'a> Scan<'a> {
 }
 
 /// The bytes of a window: its tokens but the end token it begins with.
-fn bytes(window: &[u32]) -> Vec<u8> {
+pub(crate) fn bytes(window: &[u32]) -> Vec<u8> {
     window.iter().filter(|t| **t < 256).map(|t| *t as u8).collect()
 }
 
@@ -318,77 +264,76 @@ impl Method {
     /// This method's counts over `texts`: what followed each sight in them. A method that looks
     /// only `here` has none to make.
     pub fn count<'a>(&self, texts: impl Iterator<Item = &'a Vec<u8>>) -> Counts {
-        let mut counts = Counts::default();
-        if self.here {
-            return counts;
-        }
-        for text in texts {
-            let mut scan = Scan::new(text);
-            for &b in text {
-                counts.add(scan.sight(self), b);
-                scan.step();
-            }
-        }
-        counts
+        Way::Method(self).count(texts)
     }
 
     /// The chance this method gives each token of each window after its first, in turn: `base`
     /// is what the plain counts give each, `counts` this method's over the text learned from
     /// (for one that looks only `here`, each window is counted as it is read).
     pub fn chances(&self, counts: &Counts, windows: &[Vec<u32>], base: &[f32]) -> Vec<f32> {
-        let mut out = Vec::with_capacity(base.len());
-        let mut base = base.iter().copied();
-        for w in windows {
-            let text = bytes(w);
-            // A window that begins with a byte, not the end token: that byte is only read.
-            let skip = usize::from(w.first().is_some_and(|t| *t < 256));
-            let mut scan = Scan::new(&text);
-            let mut here = Counts::default();
-            for (i, &b) in text.iter().enumerate() {
-                if i >= skip {
-                    let sight = scan.sight(self);
-                    let p = base.next().unwrap_or(crate::card::LEAST);
-                    let seen = if self.here { &here } else { counts };
-                    out.push(seen.chance(sight, b, p).max(crate::card::LEAST));
-                    if self.here {
-                        here.add(sight, b);
-                    }
-                } else if self.here {
-                    here.add(scan.sight(self), b);
-                }
-                scan.step();
-            }
-        }
-        out
+        Way::Method(self).chances(counts, windows, base)
     }
-}
 
-impl Method {
     /// The chance this method gives every token after each token of each window but its last,
     /// in turn, a row of `VOCAB` each: `base` is the plain counts' rows for the same places.
     /// What [`Method::chances`] says of the token that came is in its row.
     pub fn spreads(&self, counts: &Counts, windows: &[Vec<u32>], base: &[f32]) -> Vec<f32> {
-        let v = crate::VOCAB;
-        let mut out = vec![0.0; base.len()];
-        let mut rows = base.chunks_exact(v).zip(out.chunks_exact_mut(v));
-        for w in windows {
-            let text = bytes(w);
-            let skip = usize::from(w.first().is_some_and(|t| *t < 256));
-            let mut scan = Scan::new(&text);
-            let mut here = Counts::default();
-            for (i, &b) in text.iter().enumerate() {
-                let sight = scan.sight(self);
-                if i >= skip {
-                    let Some((base, row)) = rows.next() else { return out };
-                    let seen = if self.here { &here } else { counts };
-                    seen.spread(sight, base, row);
+        Way::Method(self).spreads(counts, windows, base)
+    }
+
+    /// This method as a look ([`look`]): a program that sees, before every byte of any text,
+    /// what this method sees there, so a device counts the same after both. None for the few
+    /// methods whose look would be too long.
+    pub fn look(&self) -> Option<Look> {
+        const RULES: [(&str, &str); 11] = [
+            ("word", "word = wordy ? mix(word, b) : 0"),
+            ("prev", "prev = !wordy && word ? word : prev"),
+            ("first", "first = nl ? 0 : !wordy && word && !first ? word : first"),
+            ("col", "col = nl ? 0 : col + 1"),
+            (
+                "line",
+                "line = nl ? 0 : line * 1099511628211 + b + 1 \
+                 - (col >= 24 ? (back(24) + 1) * 2785380968597940833 : 0)",
+            ),
+            ("ind", "ind = nl ? 0 : ind == col && b == ' ' ? ind + 1 : ind"),
+            ("depth", "depth = open ? min(depth + 1, 255) : close ? max(depth, 1) - 1 : depth"),
+            ("quote", "quote = nl ? 0 : b == '\"' ? !quote : quote"),
+            ("mark", "mark = wordy || blank || nl ? mark : b"),
+            ("last", "last = last << 8 | b"),
+            ("far", "far = far << 8 | last >> 56"),
+        ];
+        // The bytes of a run of n as a mask, and what each part sees with the registers it needs.
+        let mask = |n: u8| if n >= 8 { u64::MAX } else { (1u64 << (8 * n)) - 1 };
+        let mut needs: Vec<&str> = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
+        for part in &self.parts {
+            let (regs, sees): (&[&str], String) = match *part {
+                Part::Last(8) => (&["last"], "last".into()),
+                Part::Last(n) => (&["last"], format!("last & {}", mask(n))),
+                Part::Skip(n, gap) if n + gap <= 8 => {
+                    (&["last"], format!("last >> {} & {}", 8 * gap, mask(n)))
                 }
-                if self.here {
-                    here.add(sight, b);
+                Part::Skip(n, 8) => (&["last", "far"], format!("far & {}", mask(n))),
+                Part::Skip(n, gap) => {
+                    let (down, up) = (8 * gap, 64 - 8 * u32::from(gap));
+                    (&["last", "far"], format!("(last >> {down} | far << {up}) & {}", mask(n)))
                 }
-                scan.step();
-            }
+                Part::Word => (&["word"], "word".into()),
+                Part::Prev => (&["word", "prev"], "prev".into()),
+                Part::First => (&["word", "first"], "first".into()),
+                Part::Line => (&["col", "line"], "line".into()),
+                Part::Indent => (&["col", "ind"], "min(ind, 31)".into()),
+                Part::Column => (&["col"], "min(col, 63)".into()),
+                Part::Depth => (&["depth"], "min(depth, 15)".into()),
+                Part::Quote => (&["quote"], "quote".into()),
+                Part::Mark => (&["mark"], "mark".into()),
+            };
+            needs.extend(regs);
+            seen.push(sees);
         }
-        out
+        let rules = RULES.iter().filter(|r| needs.contains(&r.0));
+        let mut text: String = rules.map(|r| format!("{}; ", r.1)).collect();
+        text += &format!("see {} @{}", seen.join(", "), if self.here { "here" } else { "tape" });
+        Look::parse(&text).ok()
     }
 }

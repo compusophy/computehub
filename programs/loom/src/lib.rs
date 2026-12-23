@@ -1,8 +1,9 @@
 //! The loom: a model no one owns, made by whatever devices join.
 //!
 //! Knowledge is kept apart from any one machine. A [`card::Card`] gives each next byte a chance:
-//! a small network, or a [`method`], a few bytes that say how to look at a text, which each
-//! device fills with what its own text knows. A card names the card it grew from, so cards
+//! a small network, or a way of looking at a text, which each device fills with what its own
+//! text knows: a [`method`], a few words for one, or a look ([`look`]), a small program that
+//! anyone can write and any device can run as it comes. A card names the card it grew from, so cards
 //! form a tree anyone can inherit from. A device also counts the text it holds ([`node::Node`]'s own counts), which
 //! costs it almost nothing. A node's [`mix`] weighs every card it holds by what that card has
 //! predicted so far: cards of any size, shape and maker mix, because only their chances meet,
@@ -24,6 +25,7 @@
 #![forbid(unsafe_code)]
 
 pub mod card;
+pub mod counts;
 pub mod member;
 pub mod method;
 pub mod mix;
@@ -32,6 +34,7 @@ pub mod tape;
 #[cfg(test)]
 mod tests;
 pub mod view;
+pub mod way;
 
 pub use card::Card;
 pub use node::{Limits, Node};

@@ -191,11 +191,21 @@ impl View {
                             count(c.params.into()),
                             count(c.steps.into())
                         )
+                    } else if c.method.contains("see ") {
+                        // A look's line is its program: its registers' rules and what it sees.
+                        let from = match (c.parent, parent) {
+                            (0, _) => "",
+                            (_, Some(_)) => ", changed from one above or below",
+                            _ => ", changed from an earlier one",
+                        };
+                        format!("{} \u{b7} a program{from}: {}", by(&c.maker), c.method)
                     } else {
                         // A method's line is its own text: how it looks, and where.
                         let from = match (c.parent, parent) {
                             (0, _) => String::new(),
-                            (_, Some(p)) => format!(" \u{b7} changed from {}", p.method),
+                            (_, Some(p)) if !p.method.contains("see ") => {
+                                format!(" \u{b7} changed from {}", p.method)
+                            }
                             _ => " \u{b7} changed from an earlier one".into(),
                         };
                         format!("{} \u{b7} a way to look: {}{from}", by(&c.maker), c.method)
@@ -253,8 +263,9 @@ reloads.";
 
 const NOTE: &str = "A model no one owns. Every device counts the text it holds, trains small \
 networks that predict the next byte, and tries ways of looking at a text (the word being \
-written, the first word of the line, what this text said before); each is a card, and a \
-device's mix weighs its cards by what they have predicted. \
+written, the first word of the line, what this text said before), which it writes as small \
+programs and changes by chance; each is a card, and a device's mix weighs its cards by what \
+they have predicted. \
 None is in charge: a device keeps a card, its own or another's, only if its mix then reads its \
 held-out text in fewer bits, credits the maker with the bits saved, and tells its links what \
 it kept. Text files in your home folder are read when this opens: what only this device knows.";

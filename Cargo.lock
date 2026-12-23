@@ -266,9 +266,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "compusophy-look"
+version = "0.1.0"
+dependencies = [
+ "compusophy-lang",
+]
+
+[[package]]
 name = "compusophy-loom"
 version = "0.1.0"
 dependencies = [
+ "compusophy-look",
  "compusophy-sha",
  "compusophy-tiny",
  "compusophy-uiwire",

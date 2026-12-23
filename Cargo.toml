@@ -41,6 +41,7 @@ members = [
     "programs/pool",
     "programs/fractal",
     "programs/circles",
+    "programs/look",
     "programs/loom",
     "programs/clock",
     "programs/sha",
@@ -115,6 +116,7 @@ compusophy-activity = { path = "programs/activity", version = "0.1.0" }
 compusophy-pool = { path = "programs/pool", version = "0.1.0" }
 compusophy-fractal = { path = "programs/fractal", version = "0.1.0" }
 compusophy-circles = { path = "programs/circles", version = "0.1.0" }
+compusophy-look = { path = "programs/look", version = "0.1.0" }
 compusophy-loom = { path = "programs/loom", version = "0.1.0" }
 compusophy-clock = { path = "programs/clock", version = "0.1.0" }
 compusophy-sha = { path = "programs/sha", version = "0.1.0" }
@@ -159,8 +161,15 @@ opt-level = 3
 [profile.release.package.compusophy-circles]
 opt-level = 3
 
-# The loom's node reads every card it hears over all its judged text: speed again.
+# The loom's node reads every card it hears over all its judged text: speed again; a card that
+# is a program runs on look's machine, a step for every byte.
 [profile.dev.package.compusophy-loom]
+opt-level = 3
+
+[profile.dev.package.compusophy-look]
+opt-level = 3
+
+[profile.release.package.compusophy-look]
 opt-level = 3
 
 [profile.release.package.compusophy-loom]
