@@ -205,7 +205,9 @@ fn main() {
         ("rule", Box::new(move |w| reads_like(w) && !tells(w))),
     ];
     let test = first.tape.texts(Use::Test, 32 << 10);
-    // As a device does it: the node's own rule, 128 KB kept, the oldest making way.
+    // As a device does it: the node's own rule, 256 KB kept (or `ROOM` KB, to measure what
+    // more or less room is worth), the oldest making way.
+    let room = std::env::var("ROOM").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(256);
     {
         let mut node = node(&seed, tries);
         let mut held = std::collections::VecDeque::new();
@@ -218,7 +220,7 @@ fn main() {
                     Taken::Kept => {
                         held.push_back((gift.name(), text.len()));
                         most = most.max(together);
-                        while held.iter().map(|h| h.1).sum::<usize>() > 128 << 10 {
+                        while held.iter().map(|h| h.1).sum::<usize>() > room << 10 {
                             node.forget(held.pop_front().map_or(0, |h| h.0));
                         }
                         return true;

@@ -48,9 +48,12 @@ pub const WHO: usize = 40;
 pub const GIFT: usize = GIVEN + 5 + WHO;
 /// The most bytes of others' gifts a device keeps, and the most gifts; the ms a gift kept
 /// stays at least; and the most gifts in [`STAY`] ms that others may make way for while the
-/// node tries whether it would then keep them.
-pub const TAPE: usize = 128 << 10;
-pub const KEPT: usize = 96;
+/// node tries whether it would then keep them. (On the laptop the same gifts were worth
+/// 3.8% on programs never seen with 128 KB kept, 6.7% with 256 KB and 8.7% with all 391 KB
+/// of them: docs/loom.md. A profile keeps them in the page's storage, and both of a
+/// device's nodes count them.)
+pub const TAPE: usize = 256 << 10;
+pub const KEPT: usize = 192;
 pub const STAY: u64 = 600_000;
 pub const TRIED: u32 = 8;
 /// The most strangers' gifts that wait for the node or are on their way; the most gifts asked

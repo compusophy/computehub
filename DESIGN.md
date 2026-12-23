@@ -1396,9 +1396,9 @@ give can move a node's own figure by a tenth at most. It judges that by what eve
 has, the text all start from and the tape, never by its own files: what a node keeps it
 offers on, and that must say nothing of what only it holds. It learns from what it keeps,
 never judges by it, and offers it on. On the laptop a node that took 213 given
-programs by that rule read programs it had never seen in 8.7% fewer bits; holding 128 KB of
+programs by that rule read programs it had never seen in 8.7% fewer bits; holding 256 KB of
 them at a time, as a device does (a profile keeps them in the page's storage, so the tape
-outlasts its tabs), in 3.8% fewer.
+outlasts its tabs), in 6.7% fewer (with the 128 KB a device kept at first, 3.8%).
 
 A device let loose that joined the public loom joins again by itself when its page loads
 anew: one left running is there for whoever joins, holding the tape and the open loom's

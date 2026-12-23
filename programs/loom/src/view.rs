@@ -534,7 +534,7 @@ kind; and only if what it keeps would not tell what every device holds out to ju
 It judges that by the text all start from and the tape, never by your files: what a device \
 keeps it offers on, and that must say nothing of what only you hold. It learns from what \
 it keeps and never judges by it: what strangers give can move its own figure by a tenth \
-at most. It keeps 128 KB, the oldest making way.";
+at most. It keeps 256 KB, the oldest making way.";
 
 const NOTHING: &str = "No text in your home folder can be given: a text file of 200 bytes \
 to 8 KB, such as an app made in Studio.";

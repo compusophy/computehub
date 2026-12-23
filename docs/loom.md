@@ -661,6 +661,7 @@ of programs no node was given, and the seed's test text:
 | what it can read | 220 programs, 3 others | 1.400 | 1.245 | 1.330 |
 | by the rule | 213 programs (391 KB), 3 others | 1.480 | 1.248 | 1.332 |
 | by the rule, 128 KB at a time | 122 KB at the end | 1.492 | 1.292 | 1.404 |
+| by the rule, 256 KB at a time | 249 KB at the end | 1.467 | 1.268 | 1.361 |
 
 By the rule a node reads programs it never saw in 8.7% fewer bits, and its test text in
 6.2% fewer, for text other people gave: all that taking everything gives, to half a
@@ -672,9 +673,13 @@ was judged by what a gift taught, below: before that the judged column read 0.82
 never seen is as it was; what it can do to a node's own figure is less.) The three others the rule
 kept are of the kind all read (programs with their lines in another order); every text of
 another kind was refused, a line of a program said over and over, and all three near
-copies of the judged text. A device keeps 128 KB of others' gifts, the oldest making way
-(below): so held, the same gifts gave 3.8% on programs never seen and 2.9% on the test
-text. The room, not the rule, is what limits a device now.
+copies of the judged text. A device kept 128 KB of others' gifts at first, the oldest
+making way (below): so held, the same gifts gave 3.8% on programs never seen and 2.9% on
+the test text, the room and not the rule being what limited it. With 256 KB kept they
+gave 6.7% and 4.7%, and that is what a device keeps now (192 gifts at most); with room for
+all 391 KB, the 8.7% and 6.2% above. All of them together then save a node 8.9% on what it
+judges by, close to the tenth the rule allows: past that it is the rule that says how
+much a tape may be worth to a node's own figure.
 
 **Carrying** (`programs/pool/src/loom/tape.rs`). A gift crosses public links only, by
 three messages of its own (`Gave`, `Take`, `Gift`): the text a device shares with its
@@ -688,7 +693,7 @@ judges them anew when the page loads again, so the tape outlasts its tabs. A nod
 nothing to judge by (its seed has not come) is given no gift, and none is lost for it.
 
 What strangers can use up is a stranger's share, whoever they are and however often they
-come back. A device keeps 128 KB of others' gifts, ninety-six gifts at most, the oldest
+come back. A device keeps 256 KB of others' gifts, 192 gifts at most, the oldest
 making way for a new one once it has stayed ten minutes, so the tape turns over no faster
 than that whatever is sent.
 Four gifts are on their way or wait for the node at most. Forty-eight gifts are asked of
@@ -719,7 +724,7 @@ Known and left:
 - Who gave a text is what the gift says, as a card's maker is.
 - Text of the kind all read that says nothing passes the rule: a program's lines in
   another order, what a loom itself writes. It costs a device no
-  reading (measured above) but takes room on its tape; the turnover bounds it (128 KB in
+  reading (measured above) but takes room on its tape; the turnover bounds it (256 KB in
   ten minutes at most, however many strangers send) and ends it when the sender leaves.
 - Text of another kind passes if it is cut fine and mixed with text of the kind all read,
   about a third of every stretch: the rule reads stretches, not sentences. And what the
@@ -727,8 +732,9 @@ Known and left:
 - Only text like what every device starts from is kept, since a gift is judged by nothing
   else: a device whose own files are prose keeps no more prose than any other. A tape for
   another kind of text needs a seed of that kind.
-- The room is small: 128 KB a device, because a profile keeps it in the page's storage.
-  Held whole, the same gifts were worth more than twice as much (above).
+- The room is 256 KB a device: a profile keeps it in the page's storage (half a million
+  characters of it, a tenth of what a page may keep), and both of a device's nodes count
+  it. Held whole, the same gifts were worth a third more (above).
 - Any program of the OS can ask the pool to give a text, as it can ask it to join the
   public loom; only the Loom window does. A program from elsewhere cannot ask.
 - The cards of the public loom were older than this and were still judged by a device's
