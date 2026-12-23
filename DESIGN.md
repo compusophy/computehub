@@ -1358,9 +1358,12 @@ holds it all (1.14 bits a byte against 1.34 apart and 1.10 whole), but the count
 matter are the rare ones, most of the table, larger than the text and as telling. What only
 one device knows joins the rest when its text is given on purpose.
 
-Next: a person's own devices sharing the text they hold, if the person says so; what it
-writes held to applang's parser; applang's own parser as a card; a look with a small table of
-its own (what followed this sight last time).
+A person's linked devices share the text they hold where each says so (a switch in the
+window, off until turned on, never to a stranger): each then reads by what all of them hold.
+
+Next: what it writes held to applang's parser; applang's own parser as a card; a look with a
+small table of its own (what followed this sight last time); a tape that is public because
+its text was given to be.
 
 ## Evolution: prediction, lineage, selection
 

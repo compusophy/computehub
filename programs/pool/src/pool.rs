@@ -682,9 +682,12 @@ impl Pool {
                 self.tell();
             }
             Msg::Loom { left } => self.loom_trailed(link, left, now),
-            Msg::Have { name, len } => self.loom_have(link, name, len),
+            Msg::Have { name, len } => self.loom_have(link, name, len, now),
             Msg::Get { name } => self.loom_get(link, name),
-            Msg::Part { name, at, part } => self.loom_part(link, name, at, &part),
+            Msg::Part { name, at, part } => self.loom_part(link, name, at, &part, now),
+            Msg::Holds { name, len } => self.loom_holds(link, name, len, now),
+            Msg::Lacks { name } => self.loom_lacks(link, name),
+            Msg::Piece { name, at, part } => self.loom_piece(link, name, at, &part, now),
             Msg::Ask { ask, text } => self.write(link, ask, &text),
             Msg::Words { ask, text } => self.words(link, ask, &text),
             Msg::Answered { ask, tok, why } => self.finished(link, ask, tok, why),

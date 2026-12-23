@@ -137,6 +137,22 @@ pub enum Msg {
         at: u32,
         part: Vec<u8>,
     },
+    /// The sender holds the text `name`, of `len` bytes, for its node to learn from, and gives
+    /// it to a linked device that asks: only where both said they share text (`crate::loom`).
+    Holds {
+        name: u64,
+        len: u32,
+    },
+    /// Send the text `name`, please: the sender lacks it.
+    Lacks {
+        name: u64,
+    },
+    /// The bytes of the text `name` from `at` on: its parts come in order.
+    Piece {
+        name: u64,
+        at: u32,
+        part: Vec<u8>,
+    },
 }
 
 impl Msg {
@@ -197,6 +213,9 @@ impl Msg {
             Msg::Have { name, len } => o.u8(20).u64(*name).u32(*len),
             Msg::Get { name } => o.u8(21).u64(*name),
             Msg::Part { name, at, part } => o.u8(22).u64(*name).u32(*at).bytes(part),
+            Msg::Holds { name, len } => o.u8(23).u64(*name).u32(*len),
+            Msg::Lacks { name } => o.u8(24).u64(*name),
+            Msg::Piece { name, at, part } => o.u8(25).u64(*name).u32(*at).bytes(part),
         };
         o.0
     }
@@ -254,6 +273,9 @@ impl Msg {
             20 => Msg::Have { name: r.u64()?, len: r.u32()? },
             21 => Msg::Get { name: r.u64()? },
             22 => Msg::Part { name: r.u64()?, at: r.u32()?, part: r.bytes()?.to_vec() },
+            23 => Msg::Holds { name: r.u64()?, len: r.u32()? },
+            24 => Msg::Lacks { name: r.u64()? },
+            25 => Msg::Piece { name: r.u64()?, at: r.u32()?, part: r.bytes()?.to_vec() },
             _ => return None,
         };
         r.0.is_empty().then_some(m)

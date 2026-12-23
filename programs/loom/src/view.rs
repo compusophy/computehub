@@ -15,11 +15,13 @@ use uiwire::{Event, Frame, Node, Request, Style, Variant};
 /// The ms between two words that the window shows.
 pub const RENEW: u32 = 20_000;
 /// Node ids: whether the loom is let loose, whether this tab joins the public loom, how a text
-/// to write begins and the button that asks for it, and the cores given (`CORES` + how many).
+/// to write begins and the button that asks for it, whether this device shares its text with
+/// the devices linked to it, and the cores given (`CORES` + how many).
 pub const FREE: u32 = 2;
 pub const PUBLIC: u32 = 3;
 pub const BEGIN: u32 = 4;
 pub const WRITE: u32 = 5;
+pub const SHARE: u32 = 6;
 pub const CORES: u32 = 1000;
 /// The most bytes of the home folder's text given to the node, a file's most, and a request's.
 pub const TEXT: usize = 512 << 10;
@@ -141,6 +143,10 @@ impl View {
                 let public = self.snap.loom.as_ref().is_some_and(|l| l.public);
                 self.ask(if public { "public off" } else { "public on" });
             }
+            Event::Click { id: SHARE } => {
+                let share = self.snap.loom.as_ref().is_some_and(|l| l.share);
+                self.ask(if share { "share off" } else { "share on" });
+            }
             Event::Click { id: FREE } => {
                 let free = self.snap.loom.as_ref().is_some_and(|l| l.free);
                 self.ask(if free { "free off" } else { "free on" });
@@ -182,7 +188,7 @@ impl View {
                 }
                 if l.sent + l.got > 0 {
                     let kb = |b: u64| count(b.div_ceil(1024));
-                    _ = write!(does, " \u{b7} cards sent {} KB, got {} KB", kb(l.sent), kb(l.got));
+                    _ = write!(does, " \u{b7} sent {} KB, got {} KB", kb(l.sent), kb(l.got));
                 }
                 nodes.push(text(Style::Small, does));
                 if l.judged > 0 {
@@ -265,6 +271,9 @@ impl View {
                 nodes.push(Node::Row { id: 0, gap: 6, children: vec![chip(0), chip(1)] });
                 let label = "Keep going with every window closed".into();
                 nodes.push(Node::Toggle { id: FREE, on: l.free, label });
+                let label = "Share text with linked devices".into();
+                nodes.push(Node::Toggle { id: SHARE, on: l.share, label });
+                nodes.push(text(Style::Small, SHARES.into()));
                 let label = "Join the public loom".into();
                 nodes.push(Node::Toggle { id: PUBLIC, on: l.public, label });
                 let s = if l.strangers == 1 { "" } else { "s" };
@@ -286,6 +295,12 @@ impl View {
 
 const WRITES: &str = "Each byte is drawn from what the mix expects next, by the same counts and \
 cards it reads with: it writes as well as it reads, and no better.";
+
+const SHARES: &str = "This device then gives the devices linked to it the text it learns from \
+(the text files of its home folder, and what they gave it), and takes theirs, where they \
+chose the same: each then reads by what all of them hold. A way of looking travels by \
+itself; what a text says only travels with the text. Never to the public loom. It is off \
+again when the page loads anew.";
 
 const PUBLICLY: &str = "This tab then links to the tabs of other people who chose the same, \
 for as long as the loom runs here. Only ways to look cross, which hold no text: never your \

@@ -356,3 +356,124 @@ fn the_ways_of_looking_a_node_keeps_outlast_its_tab() {
     again.answer(0, "20 5000 4000 6400 30000 20");
     assert!(!again.devices[0].fed.pop().expect("its next line").1.contains(" c"));
 }
+
+#[test]
+fn every_card_offered_at_once_is_fetched_one_after_another() {
+    let mut w = World::new(2, &[(0, 1)]);
+    assert!(w.devices[0].pool.loom(7, "watch", w.now));
+    w.settle();
+    // Device 0's node keeps three cards at once: all three are offered together.
+    let cards: Vec<Vec<u8>> = (1..=3u8).map(|k| vec![k; 300 + usize::from(k)]).collect();
+    let all: Vec<&[u8]> = cards.iter().map(Vec::as_slice).collect();
+    w.answer(0, &keeps(3700, &all));
+    let asked = |w: &World| {
+        let get = |m: &Msg| matches!(m, Msg::Get { .. });
+        w.devices[1].said.iter().filter(|m| get(m)).count()
+    };
+    assert_eq!(asked(&w), 3, "each is asked for once the one before it came");
+    let got: usize = cards.iter().map(Vec::len).sum();
+    assert_eq!(w.devices[1].pool.loom.said.got, got as u64);
+    // A card asked for that never comes holds the link for a while only: the next is asked.
+    let (lost, next) = (vec![9u8; 100], vec![8u8; 100]);
+    let p = &mut w.devices[1].pool;
+    p.heard(1, Msg::Have { name: name(&lost), len: 100 }, w.now);
+    p.heard(1, Msg::Have { name: name(&next), len: 100 }, w.now);
+    w.settle();
+    assert_eq!(asked(&w), 4, "the first of the two is asked for, the other waits");
+    (0..25).for_each(|_| w.tick());
+    assert_eq!(asked(&w), 5);
+    assert!(w.devices[1].said.contains(&Msg::Get { name: name(&next) }));
+}
+
+#[test]
+fn linked_devices_that_both_say_so_share_the_text_they_hold_and_no_other_does() {
+    let mut w = World::new(3, &[(0, 1), (0, 2)]);
+    for d in 0..3 {
+        assert!(w.devices[d].pool.loom(7, "watch", w.now));
+        w.devices[d].pool.loom.seeded(Some("the seed every device has"));
+    }
+    w.settle();
+    // Device 0 holds two texts of its own; it and device 1 share, device 2 does not.
+    assert!(w.devices[0].pool.loom(7, "text what only the first device read", w.now));
+    assert!(w.devices[0].pool.loom(7, "text and a second text of its own", w.now));
+    assert!(w.devices[0].pool.loom(7, "share on", w.now));
+    assert!(w.devices[1].pool.loom(7, "share on", w.now));
+    (0..=TELL / 1000).for_each(|_| w.tick());
+    let fed = |w: &mut World, d: usize| {
+        w.answer(d, "0 0 0 0 0 0");
+        w.devices[d].fed.iter().map(|f| f.1.clone()).collect::<Vec<_>>().join(" ")
+    };
+    let (first, second) =
+        (hex(b"what only the first device read"), hex(b"and a second text of its own"));
+    let got = fed(&mut w, 1);
+    assert!(got.contains(&format!(" t{first}")) && got.contains(&format!(" t{second}")), "{got}");
+    assert!(!fed(&mut w, 2).contains(&first), "a device that did not say so is given none");
+    // A device that says so later says it to its links, which tell it anew what they hold.
+    assert!(w.devices[2].pool.loom(7, "share on", w.now));
+    w.settle();
+    w.tick();
+    assert!(fed(&mut w, 2).contains(&first), "asked for once it shares");
+    assert!(w.devices[2].pool.loom(7, "share off", w.now));
+    // The seed is no news to anyone, and what a device was given it does not offer back.
+    let holds = |w: &World, d: usize| {
+        w.devices[d].said.iter().filter(|m| matches!(m, Msg::Holds { .. })).count()
+    };
+    // (Two texts told to two links, and again to each link when it said it shares.)
+    assert_eq!((holds(&w, 0), holds(&w, 1), holds(&w, 2)), (8, 0, 0));
+    // A text is given to no one who did not say it shares, whatever they ask; none of it is
+    // for a stranger (the hub drops these messages on a public link: `Msg::public`).
+    let text = name(b"what only the first device read");
+    w.devices[0].said.clear();
+    w.devices[0].pool.heard(3, Msg::Lacks { name: text }, w.now);
+    w.settle();
+    assert!(w.devices[0].said.iter().any(|m| matches!(m, Msg::Piece { .. })), "it shares: sent");
+    assert!(w.devices[0].pool.loom(7, "share off", w.now));
+    w.devices[0].said.clear();
+    w.devices[0].pool.heard(3, Msg::Lacks { name: text }, w.now);
+    w.settle();
+    assert!(!w.devices[0].said.iter().any(|m| matches!(m, Msg::Piece { .. })));
+    let texts = [Msg::Holds { name: 1, len: 2 }, Msg::Lacks { name: 1 }];
+    assert!(texts.iter().all(|m| !m.public() && Msg::decode(&m.encode()).as_ref() == Some(m)));
+    let piece = Msg::Piece { name: 1, at: 0, part: vec![1, 2] };
+    assert!(!piece.public() && Msg::decode(&piece.encode()) == Some(piece));
+}
+
+#[test]
+fn a_slow_link_a_late_part_and_many_texts_lose_nothing() {
+    let mut w = World::new(2, &[(0, 1)]);
+    assert!(w.devices[0].pool.loom(7, "watch", w.now));
+    w.settle();
+    // A card of three parts on a slow link: each part that comes has the link waited on anew,
+    // and a late part of something no longer waited for does not spoil what is coming.
+    let (slow, next) = (vec![5u8; 2 * PART + 10], vec![6u8; 50]);
+    let p = &mut w.devices[1].pool;
+    p.heard(1, Msg::Have { name: name(&slow), len: slow.len() as u32 }, w.now);
+    p.heard(1, Msg::Have { name: name(&next), len: 50 }, w.now);
+    let mut at = 0;
+    for part in slow.chunks(PART) {
+        (0..15).for_each(|_| w.tick());
+        let piece = Msg::Part { name: name(&slow), at: at as u32, part: part.to_vec() };
+        w.devices[1].pool.heard(1, Msg::Part { name: 77, at: 0, part: vec![1] }, w.now);
+        w.devices[1].pool.heard(1, piece, w.now);
+        at += part.len();
+    }
+    w.settle();
+    assert_eq!(w.devices[1].pool.loom.said.got, slow.len() as u64, "45 s, and it came whole");
+    assert!(w.devices[1].said.contains(&Msg::Get { name: name(&next) }), "then the next");
+    // A hundred texts: told of some at a time, all of them given in the end.
+    for d in 0..2 {
+        assert!(w.devices[d].pool.loom(7, "share on", w.now));
+    }
+    for i in 0..100 {
+        assert!(w.devices[0].pool.loom(7, &format!("text a text numbered {i} of its own"), w.now));
+    }
+    (0..5 * TELL / 1000).for_each(|_| w.tick());
+    let got =
+        |w: &World| w.devices[1].said.iter().filter(|m| matches!(m, Msg::Lacks { .. })).count();
+    assert_eq!(got(&w), 101, "each asked for once, after saying it shares");
+    // Sharing no longer, nothing more is asked for, whatever is said to be held.
+    assert!(w.devices[1].pool.loom(7, "share off", w.now));
+    w.devices[1].pool.heard(1, Msg::Holds { name: 5, len: 9 }, w.now);
+    (0..30).for_each(|_| w.tick());
+    assert_eq!(got(&w), 101);
+}

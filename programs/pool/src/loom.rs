@@ -54,6 +54,14 @@ pub const OFFERS: u32 = 256;
 pub const STRANGERS: usize = 16;
 pub const PART: usize = 48 << 10;
 pub const TEXT: usize = 2 << 20;
+/// The most things a link may have waiting to be asked for, and the ms a link is waited on
+/// for the one it is sending before the next is asked for.
+const WAITING: usize = 64;
+const STALL: u64 = 20_000;
+/// The most texts a link is told of at a time, and the name that asks for all of them: a
+/// device that begins to share text says it lacks `ALL`, and is told anew what its link holds.
+const TOLD: usize = 32;
+const ALL: u64 = 0;
 const LINE: usize = 64 << 10;
 /// The ms between two offers to a link: a line that gains makes a card every few seconds, and
 /// only the ones that last are worth a link's bytes.
@@ -103,6 +111,15 @@ pub struct Loom {
     texts: Vec<Vec<u8>>,
     named: BTreeSet<[u8; 32]>,
     fed: usize,
+    /// Whether this device shares the text it holds with the devices linked to it, giving and
+    /// taking: asked for anew each time the page loads. Each text's name, as a link asks for
+    /// it; the names of the seed's texts, which every device has; what each link was told this
+    /// device holds, or told it holds itself; and the texts coming.
+    pub share: bool,
+    names: Vec<u64>,
+    seeds: BTreeSet<u64>,
+    shown: BTreeMap<u32, BTreeSet<u64>>,
+    reading: Fetch,
     pub cards: Vec<(u64, Vec<u8>)>,
     inbox: VecDeque<Vec<u8>>,
     /// Cards from strangers' tabs, judged after this person's own devices' and at most
@@ -111,7 +128,7 @@ pub struct Loom {
     offers: BTreeMap<u32, u32>,
     judging: Vec<(u64, Vec<u8>)>,
     seen: BTreeSet<u64>,
-    getting: BTreeMap<u32, (u64, u32, Vec<u8>)>,
+    getting: Fetch,
     told: BTreeMap<u32, BTreeSet<u64>>,
     next: BTreeMap<u32, u64>,
     pub said: pool::Loom,
@@ -146,9 +163,108 @@ fn label(hex: &str, most: usize) -> String {
 }
 
 /// Whether the card `name` is a way of looking (a method or a look: a few bytes that hold no
-/// text), by what the node last said of it.
+/// text), by what the node last said of it. One that lends counts is none: it says what a
+/// device's text said.
 fn method(said: &pool::Loom, name: u64) -> bool {
-    said.cards.iter().any(|c| c.name == name && !c.method.is_empty())
+    let way = |c: &&pool::Card| !c.method.is_empty() && !c.method.starts_with("lent ");
+    said.cards.iter().filter(way).any(|c| c.name == name)
+}
+
+/// Things fetched from links by name, one at a time on each link: the one coming on each (its
+/// name, its length and the bytes so far), when it was asked for, and those the link offered
+/// meanwhile, in turn. A device that offers several at once gives them all, one after another.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Fetch {
+    coming: BTreeMap<u32, (u64, u32, Vec<u8>)>,
+    asked: BTreeMap<u32, u64>,
+    waiting: BTreeMap<u32, VecDeque<(u64, u32)>>,
+}
+
+impl Fetch {
+    /// `link` offers `name`, of `len` bytes, at `now`: whether it is to be asked for at once.
+    /// If the link is sending another, it waits its turn; if it is coming on another link, no.
+    fn offered(&mut self, link: u32, name: u64, len: u32, now: u64) -> bool {
+        if self.coming.values().any(|c| c.0 == name) {
+            return false;
+        }
+        if self.coming.contains_key(&link) {
+            let waiting = self.waiting.entry(link).or_default();
+            if waiting.len() < WAITING && !waiting.iter().any(|w| w.0 == name) {
+                waiting.push_back((name, len));
+            }
+            return false;
+        }
+        self.coming.insert(link, (name, len, Vec::new()));
+        self.asked.insert(link, now);
+        true
+    }
+
+    /// A part of `name` from `link`, from `at` on, at `now`: taken if it is the next one of
+    /// what is coming (a part of anything else is not heeded: a late one of what the link was
+    /// no longer waited on for). Once the link is done with it, the bytes if they came whole,
+    /// else none (a part out of turn, or more than was offered); until then, nothing, and the
+    /// link is waited on anew.
+    fn part(
+        &mut self,
+        link: u32,
+        name: u64,
+        at: u32,
+        part: &[u8],
+        now: u64,
+    ) -> Option<Option<Vec<u8>>> {
+        let (_, len, got) = self.coming.get_mut(&link).filter(|c| c.0 == name)?;
+        let fits = at as usize == got.len() && got.len() + part.len() <= *len as usize;
+        if fits {
+            got.extend_from_slice(part);
+            if got.len() < *len as usize {
+                self.asked.insert(link, now);
+                return None;
+            }
+        }
+        self.asked.remove(&link);
+        let whole = self.coming.remove(&link).map(|c| c.2);
+        Some(whole.filter(|_| fits))
+    }
+
+    /// The links that send nothing and have something waiting.
+    fn idle(&self) -> Vec<u32> {
+        let waits = self.waiting.iter().filter(|w| !w.1.is_empty()).map(|w| *w.0);
+        waits.filter(|l| !self.coming.contains_key(l)).collect()
+    }
+
+    /// The next thing `link` offered that is still `wanted`: to be asked for at `now`.
+    fn next(&mut self, link: u32, now: u64, wanted: impl Fn(u64) -> bool) -> Option<u64> {
+        if self.coming.contains_key(&link) {
+            return None;
+        }
+        let waiting = self.waiting.get_mut(&link)?;
+        while let Some((name, len)) = waiting.pop_front() {
+            if wanted(name) && !self.coming.values().any(|c| c.0 == name) {
+                self.coming.insert(link, (name, len, Vec::new()));
+                self.asked.insert(link, now);
+                return Some(name);
+            }
+        }
+        None
+    }
+
+    /// The links waited on too long at `now`: what was coming on them is dropped.
+    fn stalled(&mut self, now: u64) -> Vec<u32> {
+        let late = self.asked.iter().filter(|a| now >= *a.1 + STALL).map(|a| *a.0);
+        let late: Vec<u32> = late.collect();
+        for link in &late {
+            self.coming.remove(link);
+            self.asked.remove(link);
+        }
+        late
+    }
+
+    /// `link` is gone.
+    fn gone(&mut self, link: u32) {
+        self.coming.remove(&link);
+        self.asked.remove(&link);
+        self.waiting.remove(&link);
+    }
 }
 
 impl Loom {
@@ -178,6 +294,7 @@ impl Loom {
         let held: usize = self.texts.iter().map(Vec::len).sum();
         if !text.is_empty() && held + text.len() <= TEXT && self.named.insert(sha::sha256(text)) {
             self.texts.push(text.to_vec());
+            self.names.push(name(text));
         }
     }
 
@@ -185,6 +302,7 @@ impl Loom {
     pub fn seeded(&mut self, body: Option<&str>) {
         self.seed = Seed::Done;
         for text in body.unwrap_or("").split(BREAK) {
+            self.seeds.insert(name(text.as_bytes()));
             self.text(text.as_bytes());
         }
     }
@@ -222,6 +340,14 @@ impl Pool {
                 self.loom.fresh = true;
             }
             ("public", on @ ("on" | "off")) => self.loom.public = on == "on",
+            // Sharing text from now: each link that is no stranger's is told so, and tells
+            // anew what it holds if it shares too. Or no longer: what was coming is dropped.
+            ("share", on @ ("on" | "off")) => {
+                self.loom.share = on == "on";
+                self.loom.reading = Fetch::default();
+                let links = self.peers.iter().filter(|p| !p.public && on == "on").map(|p| p.link);
+                self.out.extend(links.map(|l| Act::Send(l, Msg::Lacks { name: ALL })));
+            }
             ("text", text) => self.loom.text(text.as_bytes()),
             // A text for the node to write on from: how it begins, cut to what the node takes.
             ("write", begin) => {
@@ -270,7 +396,7 @@ impl Pool {
 
     /// `link` keeps the card `name`, of `len` bytes: asked for, if this device never held it and
     /// the link is sending nothing else.
-    pub(crate) fn loom_have(&mut self, link: u32, name: u64, len: u32) {
+    pub(crate) fn loom_have(&mut self, link: u32, name: u64, len: u32, now: u64) {
         let public = self.peers.iter().any(|p| p.link == link && p.public);
         let l = &mut self.loom;
         if public {
@@ -284,11 +410,10 @@ impl Pool {
         l.told.entry(link).or_default().insert(name);
         let most = if public { PUBLIC } else { CARD };
         let fits = (1..=most).contains(&(len as usize));
-        // Asked for unless it is held, was judged, or is on its way: a name is held to be seen
-        // only once its card came whole (`loom_part`), so no one can spoil it by offering it.
-        let coming = l.getting.values().any(|g| g.0 == name);
-        if fits && !coming && !l.getting.contains_key(&link) && !l.seen.contains(&name) {
-            l.getting.insert(link, (name, len, Vec::new()));
+        // Asked for unless it is held, was judged, or is on its way; after what the link is
+        // sending now, if it is sending. A name is held to be seen only once its card came
+        // whole (`loom_part`), so no one can spoil it by offering it.
+        if fits && !l.seen.contains(&name) && l.getting.offered(link, name, len, now) {
             self.out.push(Act::Send(link, Msg::Get { name }));
         }
     }
@@ -310,18 +435,12 @@ impl Pool {
     }
 
     /// A part of the card `link` is sending: taken if it is the next one. Whole, the card goes
-    /// to the node to judge if its bytes have the name it was offered by.
-    pub(crate) fn loom_part(&mut self, link: u32, name: u64, at: u32, part: &[u8]) {
+    /// to the node to judge if its bytes have the name it was offered by; then the next card
+    /// the link offered is asked for.
+    pub(crate) fn loom_part(&mut self, link: u32, name: u64, at: u32, part: &[u8], now: u64) {
         let l = &mut self.loom;
-        let Some((want, len, got)) = l.getting.get_mut(&link) else { return };
-        let next = *want == name && at as usize == got.len();
-        if !next || got.len() + part.len() > *len as usize {
-            l.getting.remove(&link);
-            return;
-        }
-        got.extend_from_slice(part);
-        if got.len() == *len as usize {
-            let (_, _, card) = l.getting.remove(&link).unwrap_or_default();
+        let Some(done) = l.getting.part(link, name, at, part, now) else { return };
+        if let Some(card) = done {
             l.said.got += card.len() as u64;
             if self::name(&card) == name && l.seen.insert(name) {
                 let public = self.peers.iter().any(|p| p.link == link && p.public);
@@ -331,12 +450,96 @@ impl Pool {
                 }
             }
         }
+        self.loom_next(link, now);
+    }
+
+    /// Asks `link` for the next card it offered that this device still lacks: a stranger's
+    /// only while there is room for it to wait to be judged.
+    fn loom_next(&mut self, link: u32, now: u64) {
+        let public = self.peers.iter().any(|p| p.link == link && p.public);
+        if public && self.loom.strangers.len() >= STRANGERS {
+            return;
+        }
+        let Loom { getting, seen, .. } = &mut self.loom;
+        if let Some(name) = getting.next(link, now, |n| !seen.contains(&n)) {
+            self.out.push(Act::Send(link, Msg::Get { name }));
+        }
+    }
+
+    /// `link` holds the text `name`, of `len` bytes: asked for, where this device shares text,
+    /// the link is no stranger's, and the text is not held here.
+    pub(crate) fn loom_holds(&mut self, link: u32, name: u64, len: u32, now: u64) {
+        let public = self.peers.iter().any(|p| p.link == link && p.public);
+        let l = &mut self.loom;
+        if public {
+            return;
+        }
+        // Where this device does not share text, nothing is kept of what a link holds: when
+        // it begins to, it says so, and the link tells it anew.
+        if !l.share {
+            return;
+        }
+        l.shown.entry(link).or_default().insert(name);
+        let fits = (1..=PART).contains(&(len as usize));
+        if fits && !l.names.contains(&name) && l.reading.offered(link, name, len, now) {
+            self.out.push(Act::Send(link, Msg::Lacks { name }));
+        }
+    }
+
+    /// Asks `link` for the next text it said it holds that this device lacks, where this
+    /// device shares text.
+    fn loom_read(&mut self, link: u32, now: u64) {
+        let Loom { reading, names, share, .. } = &mut self.loom;
+        if !*share {
+            return;
+        }
+        if let Some(name) = reading.next(link, now, |n| !names.contains(&n)) {
+            self.out.push(Act::Send(link, Msg::Lacks { name }));
+        }
+    }
+
+    /// `link` asks for the text `name`: sent, where this device shares text and the link is
+    /// no stranger's.
+    pub(crate) fn loom_lacks(&mut self, link: u32, name: u64) {
+        let public = self.peers.iter().any(|p| p.link == link && p.public);
+        let l = &mut self.loom;
+        // The link shares text from now: it is told anew what this device holds, at once.
+        if name == ALL && !public {
+            l.shown.remove(&link);
+            l.next.remove(&link);
+            return;
+        }
+        let at = l.names.iter().position(|n| *n == name).filter(|_| l.share && !public);
+        let Some(text) = at.and_then(|at| l.texts.get(at)) else { return };
+        for (i, part) in text.chunks(PART).enumerate() {
+            let at = (i * PART) as u32;
+            self.out.push(Act::Send(link, Msg::Piece { name, at, part: part.to_vec() }));
+        }
+        l.said.sent += text.len() as u64;
+    }
+
+    /// A part of the text `link` is sending. Whole and rightly named, it is held for the node
+    /// to learn from; then the next text the link said it holds is asked for.
+    pub(crate) fn loom_piece(&mut self, link: u32, name: u64, at: u32, part: &[u8], now: u64) {
+        let public = self.peers.iter().any(|p| p.link == link && p.public);
+        let l = &mut self.loom;
+        if public || !l.share {
+            return;
+        }
+        let Some(done) = l.reading.part(link, name, at, part, now) else { return };
+        if let Some(text) = done.filter(|t| self::name(t) == name) {
+            l.said.got += text.len() as u64;
+            l.text(&text);
+        }
+        self.loom_read(link, now);
     }
 
     /// `link` is gone: what it was sending is dropped.
     pub(crate) fn loom_unlinked(&mut self, link: u32) {
-        self.loom.getting.remove(&link);
+        self.loom.getting.gone(link);
+        self.loom.reading.gone(link);
         self.loom.told.remove(&link);
+        self.loom.shown.remove(&link);
         self.loom.next.remove(&link);
         self.loom.offers.remove(&link);
     }
@@ -344,6 +547,17 @@ impl Pool {
     /// Offers each link heard from the cards this device's node keeps that it was not offered,
     /// if it was offered none for [`TELL`] ms.
     pub(crate) fn loom_offer(&mut self, now: u64) {
+        // A link that never sent what it was asked for is asked for the next thing.
+        for link in self.loom.getting.stalled(now) {
+            self.loom_next(link, now);
+        }
+        for link in self.loom.reading.stalled(now) {
+            self.loom_read(link, now);
+        }
+        // And a link with cards waiting that sends none (a stranger's, held back for room).
+        for link in self.loom.getting.idle() {
+            self.loom_next(link, now);
+        }
         let l = &mut self.loom;
         for p in self.peers.iter().filter(|p| p.open) {
             let next = l.next.entry(p.link).or_default();
@@ -358,6 +572,18 @@ impl Pool {
                     let have = Msg::Have { name: *name, len: card.len() as u32 };
                     self.out.push(Act::Send(p.link, have));
                     *next = now + TELL;
+                }
+            }
+            // The text this device holds that is not the seed's, where it shares text: never
+            // to a stranger, and [`TOLD`] texts at a time, so none is offered to a link that
+            // has no room to remember it.
+            let shown = l.shown.entry(p.link).or_default();
+            let mut said = 0;
+            for (name, text) in l.names.iter().zip(&l.texts).filter(|_| l.share && !p.public) {
+                if said < TOLD && !l.seeds.contains(name) && shown.insert(*name) {
+                    let holds = Msg::Holds { name: *name, len: text.len() as u32 };
+                    self.out.push(Act::Send(p.link, holds));
+                    (*next, said) = (now + TELL, said + 1);
                 }
             }
         }
@@ -521,7 +747,8 @@ impl Pool {
         }
         let (on, free, cores) = (self.loom_wanted(now), l.free, self.loom_given());
         let strangers = self.peers.iter().filter(|p| p.public).count() as u16;
-        Some(pool::Loom { on, free, cores, public: l.public, strangers, ..l.said.clone() })
+        let (public, share) = (l.public, l.share);
+        Some(pool::Loom { on, free, cores, public, share, strangers, ..l.said.clone() })
     }
 }
 

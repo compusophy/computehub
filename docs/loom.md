@@ -362,7 +362,34 @@ So lending counts is true and not worth its bytes, and it keeps nothing private 
 the text would not: what only one device knows is exactly what is its own. Knowledge joins
 when text is given, on purpose: between a person's own devices, or to a tape that is public
 because its text was meant to be. The lending stays in the node and the simulator, measured
-and unused by the tab.
+and unused by the tab (a tab's node takes no card that lends counts).
+
+**Sharing text between linked devices** is therefore a switch in the Loom window, off until
+a person turns it on and off again when the page loads: "Share text with linked devices". A
+device that shares tells each device linked to it (never a stranger's: the hub drops these
+messages on a public link, and the pool checks again) the names of the texts it holds that
+are not the seed's, thirty-two at a time; one that shares too and lacks a text asks for it,
+checks the bytes against the name and gives it to its node to learn from. A device that does
+not share is told nothing it remembers and is sent nothing; one that begins to share says
+so, and its links tell it anew. Seen in a browser: two linked tabs, the first with a note of
+148 bytes in its home folder; it switched sharing on, then the second did, and the second's
+node went from learning from 274,232 bytes to 274,380.
+
+**Every card offered is fetched.** Reading the transport for this showed that a device which
+offered several cards at once had only the first taken: the rest were never asked for and
+never offered again, and a card asked for that never came held its link for good. With
+methods and looks a node keeps several new cards a minute, so most never crossed. Now a link
+has one card coming and up to 64 waiting their turn, a part that comes has the link waited on
+anew, and after 20 seconds of nothing the next is asked for. In the same two tabs: the
+second, a minute after its window opened, read at 1.539 bits a byte with the first's cards,
+38.5% under counting, where it had stood at 29.6%.
+
+A review of all this before it shipped found no way for a stranger to get, give or learn of
+text, nor for a device that does not share to hold or send any, and six faults that were
+then fixed, each with a test: sharing went one way when the two switched on in the wrong
+order; more than 65 texts told at once lost the rest; on a slow link a late part of one card
+spoiled the next; a device that stopped sharing went on asking; a stranger's waiting cards
+could pass the sixteen meant to wait; and a stranger could send a card that lends counts.
 
 ## In the OS
 

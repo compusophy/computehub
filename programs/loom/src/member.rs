@@ -75,7 +75,10 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
         m.node.learn(&text);
         learned = true;
     }
-    for card in said('c').filter_map(|b| Card::read(&b, LIMITS.most)) {
+    // Counts lent are measured in the lab and not taken in a tab: what a card lends is what a
+    // text said, and no link here is asked for that by a card.
+    let cards = said('c').filter_map(|b| Card::read(&b, LIMITS.most));
+    for card in cards.filter(|c| c.lent().is_none()) {
         m.node.hear(card);
     }
     let mut trained = 0;

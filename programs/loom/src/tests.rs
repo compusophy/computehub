@@ -263,8 +263,10 @@ fn the_window_shows_the_node_and_asks_for_what_is_tapped() {
     // Taps ask the pool, and the window says it shows every so often.
     assert!(v.event(&Event::Click { id: FREE }) && v.event(&Event::Click { id: CORES }));
     assert!(v.event(&Event::Tick { ms: 0 }) && v.event(&Event::Click { id: PUBLIC }));
+    assert!(v.event(&Event::Click { id: crate::view::SHARE }));
     let asked = asks(&v.frame());
-    assert_eq!(asked, ["loom free on", "loom cores 0", "loom watch", "loom public on"]);
+    let all = ["loom free on", "loom cores 0", "loom watch", "loom public on", "loom share on"];
+    assert_eq!(asked, all);
     // A beginning typed and Write tapped, or Enter: the pool is asked for a text, the button
     // says so until the text shown is another, and the text is shown as it was written.
     use crate::view::{BEGIN, WRITE};
