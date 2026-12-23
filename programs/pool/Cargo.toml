@@ -20,3 +20,8 @@ compusophy-circles.workspace = true
 compusophy-coder.workspace = true
 compusophy-sha.workspace = true
 compusophy-uiwire.workspace = true
+
+# A real node behind the pool, for the test that a stranger is told nothing of a device's own.
+[dev-dependencies]
+compusophy-look.workspace = true
+compusophy-loom.workspace = true

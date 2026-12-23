@@ -1350,6 +1350,22 @@ links that carry only cards (and of those only ways of looking, which hold no te
 or kept, and can neither run a job here nor start a node (`programs/pool/src/hub/public.rs`;
 `docs/loom.md` has what a review found before it shipped).
 
+What a stranger is told says nothing of what only a device holds: which cards a node keeps
+says what its text is like, so a device runs two nodes (`programs/loom/src/member.rs`). The
+node reads by everything, and what it keeps goes to its person's own devices. The open node
+is given only what every device has (the text all start from, the public tape, the cards
+strangers sent), tries ways of looking by dice of its own while the tab joins, and what it
+keeps is all a stranger is offered or given, and its word on a given text is the device's.
+Every open node judges by the same text, so its figure means the same everywhere: the model
+no one owns, as one device has it. It costs a laptop 4% of the node's time and some 45 MB.
+Neither side waits on the other (a line to the worker carries both, and strangers are asked
+and told once a second, never when a node answers), so not even when a device asks a
+stranger for a card follows from what it holds for itself: with a real node behind the
+pool, a stranger is told the same, message for message and second for second, whatever the
+device holds of its own. And no card is judged by what a gift taught a way of looking: the
+gift rule bounds what a text tells the plain counts of the held-out text, and a text
+written for a look could have told that look everything.
+
 The loom can write: a node's mix gives every next byte a chance as it gives each byte read
 one, and a text is drawn from them (`programs/loom/src/write.rs`). Its window takes a
 beginning and shows what the tab's own node writes on from it, held a byte at a time to

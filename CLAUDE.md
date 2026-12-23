@@ -25,7 +25,8 @@ that gives the next byte a chance: counts, small networks, an open LLM, and ways
 looking, a few bytes or a small program (a look) that say how to look, which each device
 fills from its own text) mixed by what they have predicted; devices share predictions,
 never weights; a node keeps a card only if its own mix then reads held-out text in fewer
-bits; a weak device adds by what only it knows (its text, given on purpose to the public
+bits, and strangers are told only what a second node keeps that is given public text alone
+(the open loom: one figure on every device); a weak device adds by what only it knows (its text, given on purpose to the public
 tape, where a node keeps a text only if it reads like what every device has, and what its
 dice find). Circle packing is done and was never the goal: the goal is the model.
 Experiments run on the weak devices (the laptop, old

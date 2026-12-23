@@ -802,8 +802,19 @@ fn the_meshs_snapshots_and_frames_come_back_whole() {
         learned: 1 << 20,
         steps: 2600,
         sent: 1 << 33,
+        got: 1 << 34,
         cards: vec![card],
         ledger: vec![("4fc03512 a".into(), 3617)],
+        wrote: "state n\n".into(),
+        // Each its own value: fields read back in another order would not match.
+        gave: vec![u64::MAX - 1, 3],
+        taped: 11,
+        tape: 12_345,
+        givers: 4,
+        open_bits: 7581,
+        open_counts: 12_510,
+        open_judged: 5000,
+        open_cards: 12,
         ..Default::default()
     };
     let job = Job {

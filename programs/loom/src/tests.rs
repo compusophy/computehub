@@ -939,9 +939,11 @@ fn a_node_keeps_a_given_text_it_can_read_and_never_judges_by_it() {
     // forgotten: nothing of it is taken out.
     let twin = kept[1].clone();
     assert_eq!(node.take(&twin), Taken::Kept);
-    let (with, bits) = (node.learned(), node.bits().0);
+    let with = node.learned();
     node.learn(&twin.text);
     assert_eq!(node.learned(), with, "it was held already");
+    // (Its own from now on, it is among what the node's cards are judged by.)
+    let bits = node.bits().0;
     assert!(node.forget(twin.name()));
     assert_eq!(node.learned(), with, "its own now");
     assert!((node.bits().0 - bits).abs() < 1e-6 * bits);
@@ -1257,4 +1259,351 @@ fn a_node_as_a_tab_has_it_keeps_an_app_given_and_refuses_prose() {
     let said = answer(&format!("1 99 g{} g{}", hex(&app), hex(&note)), &mut member);
     assert!(said.contains(&format!(" g{:016x},1", named(&app))), "{said}");
     assert!(said.contains(&format!(" g{:016x},0", named(&note))), "{said}");
+}
+
+/// A small text of the kind a way of looking helps with: names that differ from text to text.
+fn named(i: usize) -> Vec<u8> {
+    let name: String = (0..6).map(|k| char::from(b'a' + ((i * 7 + k * 11) % 26) as u8)).collect();
+    format!(
+        "state {name}{i} = {i};\nlabel {name}{i};\nbutton \"Add\" {{ {name}{i} = {name}{i} + 1; }}\n"
+    )
+    .into_bytes()
+}
+
+/// The words of a member's answer that say what its open node holds, and its word on each
+/// gift: all a stranger's tab is ever told by.
+fn shown(answer: &str) -> Vec<String> {
+    let open = |w: &&str| w.starts_with(['b', 'o', 'd', 'g']);
+    answer.split(' ').skip(6).filter(open).map(String::from).collect()
+}
+
+/// The names a member's answer says after `kind`: the cards the node (`k`) or the open node
+/// (`o`) keeps.
+fn says(answer: &str, kind: char) -> Vec<u64> {
+    let words = answer.split(' ').skip(6).filter_map(|w| w.strip_prefix(kind));
+    words.filter_map(|w| u64::from_str_radix(w.get(..16)?, 16).ok()).collect()
+}
+
+/// A way of looking as a stranger signs it.
+fn sent(look: &str) -> Card {
+    let body = Body::Look(look::Look::parse(look).expect("a look"));
+    Card { parent: 0, maker: "id9 A stranger".into(), steps: 0, body }
+}
+
+#[test]
+fn what_a_device_shows_strangers_says_nothing_of_its_own_text() {
+    use crate::gift::Gift;
+    use crate::member::{Member, answer, hex};
+    use crate::node::FOUND;
+    // Two devices with the text every device has. One also holds text of its own, in which a
+    // phrase comes over and over. Strangers send both the same cards and give both the same
+    // texts, and both join the public loom: in every answer the open node of each says the
+    // same, word for word, and so does each on every gift. A stranger is told by that alone.
+    let phrase = b"the vault opens at 4471 on the ninth of each month, tell no one\n";
+    let own = |i: usize| [&named(i)[..], &phrase.repeat(3)[..], &named(i + 1)[..]].concat();
+    let public: String = (0..300).map(|i| format!(" p{}", hex(&named(i)))).collect();
+    let private: String = (1000..1200).map(|i| format!(" t{}", hex(&own(i)))).collect();
+    let (mut plain, mut holder): (Option<Member>, Option<Member>) = (None, None);
+    {
+        let mut both = |line: &str, more: &str| {
+            let a = answer(line, &mut plain);
+            let b = answer(&[line, more].concat(), &mut holder);
+            assert_eq!(shown(&a), shown(&b), "{line:.60}");
+            assert!(a.contains(" b"), "{a:.80}");
+        };
+        both(&format!("0 5 w{} j{public}", hex(b"id1 A")), &private);
+        // Strangers' cards: looks that dice found, and ones that see far back, as a card
+        // made to gain where a phrase is would.
+        let far = ["see last, prev @tape", "see last, word @tape", "see last, prev, word @here"];
+        let looks = FOUND.iter().take(8).chain(&far);
+        for (k, look) in looks.enumerate() {
+            both(&format!("0 {k} j o{}", hex(&sent(look).bytes())), "");
+        }
+        // Gifts: text of the kind all read, the holder's own text, and the phrase itself.
+        let app = |i: usize| (i..i + 4).flat_map(named).collect::<Vec<u8>>();
+        let mut texts: Vec<Vec<u8>> = (0..12).map(|k| app(5000 + 4 * k)).collect();
+        texts.extend([own(1000).repeat(2), phrase.repeat(8)]);
+        let gift = |t: &Vec<u8>| hex(&Gift::new("id9 A stranger", t).expect("a text").bytes());
+        let gifts: String = texts.iter().map(|t| format!(" g{}", gift(t))).collect();
+        both(&format!("0 30 j{gifts}"), "");
+        // Lines that bring one of them more text of its own, and lines that bring nothing:
+        // the open node of each tries ways of looking by its own dice, the same ones.
+        for k in 0..30 {
+            let more = format!(" t{}", hex(&own(2000 + k)));
+            both(&format!("0 {} j", 40 + k), if k % 3 == 0 { &more } else { "" });
+        }
+    }
+    let (plain, holder) = (plain.expect("a member"), holder.expect("a member"));
+    // The open node of each holds what every device has and not a byte more, and they keep
+    // the same cards, some of them made by their own dice.
+    assert_eq!(holder.open.learned(), plain.open.learned());
+    assert!(holder.node.learned() > holder.open.learned() + 20_000);
+    let names = |n: &Node| n.kept.iter().map(|k| k.name).collect::<Vec<_>>();
+    assert_eq!(names(&holder.open), names(&plain.open));
+    assert!(plain.open.kept.iter().any(|k| k.card.maker == "id1 A"), "{:?}", names(&plain.open));
+    assert_eq!(holder.open.gifts, plain.open.gifts);
+    assert!(plain.open.gifts.len() >= 3, "{} gifts kept", plain.open.gifts.len());
+    // The nodes themselves read by all they hold, and keep other cards for it: that is what
+    // must not show, and does not.
+    assert_ne!(names(&holder.node), names(&plain.node));
+    assert_eq!(
+        holder.node.gifts.keys().collect::<Vec<_>>(),
+        plain.open.gifts.keys().collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn the_open_node_hears_strangers_and_its_own_dice_and_nothing_of_this_devices() {
+    use crate::member::{Member, answer, hex, unhex};
+    use crate::node::FOUND;
+    let public: String = (0..300).map(|i| format!(" p{}", hex(&named(i)))).collect();
+    let mut m: Option<Member> = None;
+    let first = answer(&format!("0 5 w{}{public}", hex(b"id1 A")), &mut m);
+    // Its open node reads the text every device holds out, by its counts alone so far.
+    let b: Vec<u64> = shown(&first)[0][1..].split(',').filter_map(|n| n.parse().ok()).collect();
+    assert!(b.len() == 3 && b[0] == b[2] && b[1] > 1000, "{first:.200}");
+    // A way of looking a stranger's tab sent: both nodes judge it, each by what it holds.
+    let way = sent("see word, last & 255 @here");
+    let out = answer(&format!("0 6 o{}", hex(&way.bytes())), &mut m);
+    assert!(says(&out, 'o').contains(&way.name()) && says(&out, 'k').contains(&way.name()));
+    assert!(!out.contains(" d"), "it is no card this device's open node made: {out}");
+    // One that came from this person's own devices is the node's alone: the open node is
+    // not given it, since it came by a device's own text.
+    let own = sent(FOUND[1]);
+    let out = answer(&format!("0 7 c{}", hex(&own.bytes())), &mut m);
+    assert!(!says(&out, 'o').contains(&own.name()) && !out.contains(" d"), "{out}");
+    assert_eq!(m.as_ref().map(|m| m.open.kept.len()), Some(1));
+    // A card that is not written as a card writes itself (a mark in its maker's name that
+    // no name has) is no card: the pool names a card by the bytes that came, and could
+    // neither offer nor keep one a node knew by another name.
+    let mut odd = sent("see word, first @here").bytes();
+    odd[21] = 1;
+    assert!(Card::read(&odd, 0).is_some_and(|c| c.bytes() != odd));
+    let out = answer(&format!("0 8 o{}", hex(&odd)), &mut m);
+    assert_eq!(says(&out, 'o'), [way.name()]);
+    // A network is no way of looking, whoever sends it: neither node is given it.
+    let net = card(3);
+    let out = answer(&format!("0 8 o{}", hex(&net.bytes())), &mut m);
+    assert!(!says(&out, 'o').contains(&net.name()) && !says(&out, 'k').contains(&net.name()));
+    assert_eq!(says(&out, 'o'), [way.name()]);
+    // Unless this tab joins the public loom, the open node tries nothing of its own.
+    (0..6).for_each(|k| _ = answer(&format!("0 {}", 10 + k), &mut m));
+    assert_eq!(m.as_ref().map(|m| m.open.kept.len()), Some(1));
+    // Joined, it tries ways of looking by its own dice. What it keeps of them it tells with
+    // their bytes, as cards this device made; the node hears them too.
+    let (mut made, mut diced) = (Vec::new(), 0);
+    for k in 0..90 {
+        let out = answer(&format!("0 {} j", 20 + k), &mut m);
+        let told = out.split(' ').filter_map(|w| w.strip_prefix('d')).filter_map(unhex);
+        for card in told.filter_map(|b| Card::read(&b, 0)) {
+            assert!(card.maker == "id1 A" && says(&out, 'o').contains(&card.name()));
+            made.push(card.name());
+            // (A look that grew from another is no known method: the dice made it.)
+            diced += usize::from(card.look().is_some() && card.parent != 0);
+        }
+    }
+    let mut m = m.expect("a member");
+    assert!(made.len() >= 2 && diced >= 1, "{} made, {diced} by its dice", made.len());
+    assert!(m.open.kept.len() > 1 && m.open.bits().0 < 0.9 * b[0] as f64);
+    assert_eq!(m.open.learned(), m.node.learned());
+    // Nothing the open node keeps came from the card this person's own device sent.
+    assert!(m.open.kept.iter().all(|k| k.name != own.name() && k.card.parent != own.name()));
+}
+
+#[test]
+fn a_gift_the_open_node_kept_is_learned_from_as_one_the_node_took_itself() {
+    use crate::gift::Gift;
+    // A node with text of its own that keeps a gift on another's word ends as one that
+    // judged it itself: the same counts, the same text learned, the same after forgetting.
+    // (Of its own texts, the first that is to learn from: every device holds some out.)
+    let own: Vec<Vec<u8>> = (300..340).map(soup).filter(|t| Gift::teaches(t)).collect();
+    let node = || {
+        let mut n = Node::new("n", Limits { keep: 6, ..LIMITS }, 3, 1);
+        n.looks = true;
+        (0..160).for_each(|s| n.learn_public(&soup(s)));
+        own.iter().for_each(|t| n.learn(t));
+        // It keeps ways of looking, which count what a gift brings too.
+        (0..14).for_each(|_| _ = n.propose());
+        n
+    };
+    let (mut took, mut kept) = (node(), node());
+    assert!(took.kept.len() >= 2, "{}", took.kept.len());
+    // Gifts of the kind all read, among them one that is this node's own text already.
+    let mut texts: Vec<Vec<u8>> = (700..708).map(soup).collect();
+    texts.push(own[0].clone());
+    let mut given = 0;
+    for text in &texts {
+        let gift = Gift::new("id9 A stranger", text).expect("a text");
+        let taken = took.take(&gift) == crate::node::Taken::Kept;
+        if taken {
+            assert!(kept.keep(&gift) && !kept.keep(&gift), "new once");
+            given += 1;
+        }
+        assert!(taken || *text != own[0], "its own text, given, is kept as a gift too");
+        assert!(took.counts == kept.counts && took.gifts == kept.gifts);
+        assert_eq!((took.learned(), took.bits()), (kept.learned(), kept.bits()));
+        // Each way of looking counted the same, whichever way the gift was kept.
+        let counted = |n: &Node| n.kept.iter().map(|k| k.counts.len()).collect::<Vec<_>>();
+        assert_eq!(counted(&took), counted(&kept));
+    }
+    assert!(given >= 6, "{given}");
+    for name in took.gifts.keys().copied().collect::<Vec<_>>() {
+        assert!(took.forget(name) && kept.forget(name));
+        assert!(took.counts == kept.counts);
+    }
+    assert_eq!((took.learned(), took.bits()), (kept.learned(), kept.bits()));
+    assert_eq!(took.learned(), node().learned());
+}
+
+/// `cargo test --release -p compusophy-loom -- --ignored --nocapture how_long_the_open`: what
+/// the open node costs a device, on the page's seed, fed as the pool feeds it: the time of a
+/// line with and without it trying ways of looking, the memory of a node with that text,
+/// and what the open node reads at after so many lines.
+#[test]
+#[ignore]
+fn how_long_the_open_node_takes() {
+    use crate::member::{Member, answer, hex};
+    let rss = || {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        let line = status.lines().find(|l| l.starts_with("VmRSS:")).unwrap_or("VmRSS: 0 kB");
+        line.split_whitespace().nth(1).and_then(|n| n.parse::<u64>().ok()).unwrap_or(0) / 1024
+    };
+    let seed = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/tape/seed.txt");
+    let seed = std::fs::read_to_string(seed).expect("the page's seed");
+    let texts: Vec<&str> = seed.split("\n\u{c}\n").filter(|t| !t.is_empty()).collect();
+    let before = rss();
+    let mut alone = Node::new("n", crate::member::LIMITS, 1, 1);
+    texts.iter().for_each(|t| alone.learn_public(t.as_bytes()));
+    alone.bits();
+    println!("{} MB: a node with the seed's {} bytes counted", rss() - before, seed.len());
+    drop(alone);
+    let (before, start) = (rss(), std::time::Instant::now());
+    let mut member: Option<Member> = None;
+    for (k, some) in texts.chunks(30).enumerate() {
+        let words: String = some.iter().map(|t| format!(" p{}", hex(t.as_bytes()))).collect();
+        let who = if k == 0 { format!(" w{}", hex(b"id1 A")) } else { String::new() };
+        answer(&format!("1 {k}{who}{words}"), &mut member);
+    }
+    println!(
+        "{} MB, {:.1} s: a member (both nodes) given it",
+        rss() - before,
+        start.elapsed().as_secs_f64()
+    );
+    let open = |said: &str| -> Vec<f64> {
+        let word = said.split(' ').find_map(|w| w.strip_prefix('b')).unwrap_or("");
+        word.split(',').filter_map(|n| n.parse().ok()).collect()
+    };
+    for (what, word, lines) in [("without", "", 40), ("with", " j", 40), ("with", " j", 200)] {
+        let start = std::time::Instant::now();
+        let mut said = String::new();
+        for k in 0..lines {
+            said = answer(&format!("20 {k}{word}"), &mut member);
+        }
+        let (ms, b) = (start.elapsed().as_secs_f64() * 1e3 / f64::from(lines), open(&said));
+        let kept = said.split(' ').filter(|w| w.starts_with('o')).count();
+        println!(
+            "{ms:>7.1} ms a line of 20 steps {what} the open node's tries, {lines} lines: it \
+             reads at {:.3} bits a byte ({:.3} by counts), {kept} cards; {} MB",
+            b[0] / b[1],
+            b[2] / b[1],
+            rss() - before
+        );
+    }
+    let m = member.expect("a member");
+    let node: f64 = {
+        let mut n = m.node;
+        let (bits, bytes) = n.bits();
+        bits / bytes as f64
+    };
+    println!("the node itself, on the same text: {node:.3} bits a byte");
+}
+
+#[test]
+fn the_window_shows_what_the_open_loom_reads_at() {
+    use crate::view::View;
+    use uiwire::pool::{Loom, Snap};
+    use uiwire::{Event, Node};
+    fn texts(nodes: &[Node], out: &mut Vec<String>) {
+        for n in nodes {
+            match n {
+                Node::Scroll { children, .. }
+                | Node::Col { children, .. }
+                | Node::Row { children, .. } => texts(children, out),
+                Node::Text { text, .. } => out.push(text.clone()),
+                _ => {}
+            }
+        }
+    }
+    let shown = |loom: Loom| {
+        let mut v = View::default();
+        let loom = Loom { on: true, judged: 100, bits: 150, counts: 200, ..loom };
+        let snap = Snap { at: 7, loom: Some(loom), ..Snap::default() };
+        assert!(v.event(&Event::Pool { data: snap.encode() }));
+        let mut out = Vec::new();
+        texts(&v.frame().nodes, &mut out);
+        out
+    };
+    let has = |seen: &[String], what: &str| seen.iter().any(|t| t.contains(what));
+    // Nothing of it until the open node has text to judge by.
+    assert!(!has(&shown(Loom::default()), "The open loom"));
+    // Then what it reads at by counting alone, and that it tries nothing until this tab joins.
+    let open =
+        Loom { open_judged: 5000, open_bits: 12_500, open_counts: 12_500, ..Loom::default() };
+    let seen = shown(open.clone());
+    assert!(has(&seen, "The open loom") && has(&seen, "keeps no way of looking yet"));
+    assert!(has(&seen, "at 2.500 bits a byte") && has(&seen, "Your files never reach it"));
+    // Joined, with cards: its figure beside its counts'.
+    let seen = shown(Loom { public: true, open_bits: 7500, open_cards: 1, ..open.clone() });
+    assert!(has(
+        &seen,
+        "at 1.500 bits a byte, by 1 way of looking it keeps (counting alone: 2.500)"
+    ));
+    let seen = shown(Loom { open_bits: 7500, open_cards: 12, ..open });
+    assert!(has(&seen, "by 12 ways of looking it keeps"), "what it kept shows when not joined");
+}
+
+#[test]
+fn a_gift_never_moves_what_a_card_is_judged_by() {
+    use crate::gift::{GIFT, Gift};
+    // Two nodes with the text every device has. One is given what every device holds out,
+    // spelled with a space after every byte: the plain counts cannot see through that, so a
+    // rule that asks them finds no fault in it (here it is kept whatever the rule says).
+    let (mut plain, mut given) = (Node::new("n", LIMITS, 3, 1), Node::new("n", LIMITS, 3, 1));
+    for i in 0..300 {
+        plain.learn_public(&named(i));
+        given.learn_public(&named(i));
+    }
+    let held: Vec<u8> = given.tape.of(Use::Judge).flat_map(|c| c.1.clone()).collect();
+    let spelled: Vec<u8> = held.iter().flat_map(|b| [*b, b' ']).collect();
+    let gifts = spelled.chunks(GIFT).filter_map(|part| Gift::new("id9 A stranger", part));
+    let kept = gifts.filter(|g| given.take_if(g, |_| true)).count();
+    assert!(kept >= 1 && given.learned() > plain.learned() + 2000, "{kept}");
+    // And a look written for it: what the last three bytes were, passing over spaces. With
+    // the gift among what it counts, it reads the held-out text in far fewer bits: the gift
+    // told it.
+    let look = sent("r = b == ' ' ? r : r << 8 | b; see r & 16777215 @tape");
+    let way = crate::way::Way::of(&look).expect("a way of looking");
+    let windows = given.tape.texts(Use::Judge, LIMITS.judge);
+    let base = given.counted(&windows);
+    let read = |node: &Node| {
+        let texts: Vec<Vec<u8>> = node.tape.of(Use::Learn).map(|c| c.1.clone()).collect();
+        mix::bits(&[&way.chances(&way.count(texts.iter()), &windows, &base)])
+    };
+    assert!(read(&given) < 0.7 * read(&plain), "{} of {}", read(&given), read(&plain));
+    // A node judges a card by counts no gift is in: both nodes do the same with the look,
+    // and the one with the gift reads its judged text no better for it. What a gift taught
+    // a way of looking serves what the node reads and writes besides, never its figure.
+    let before = (plain.bits().0, given.bits().0);
+    assert_eq!(plain.hear(look.clone()), given.hear(look.clone()));
+    let after = (plain.bits().0, given.bits().0);
+    assert!(
+        (before.0 - after.0 - (before.1 - after.1)).abs() < 0.01 * before.0,
+        "{before:?} {after:?}"
+    );
+    assert!(after.1 > 0.97 * after.0, "{after:?}");
+    // Forgotten, the gift leaves the node as it was.
+    for name in given.gifts.keys().copied().collect::<Vec<_>>() {
+        assert!(given.forget(name));
+    }
+    assert!((given.bits().0 - plain.bits().0).abs() < 1e-6 * after.0);
 }

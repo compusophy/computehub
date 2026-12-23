@@ -1,17 +1,29 @@
 //! A node of the loom on its console: the pool runs it on a core, feeds it lines and reads its
-//! answers. A line in is the steps to train, a seed, then words: `w` and the device's name (the
-//! first line's makes the node; a later one is its name from then on), `t` and text to learn from, `p` and text every device
-//! has (the text all start from: learned from as any, and what a given text is judged by), `c` and a card heard on a link,
-//! `s` and how a text begins, for the node to write on from, `g` and a text given to the public
-//! tape ([`crate::gift`]), each in hex, and `x` and the name of a gift to forget. The answer is the steps trained, then what the node's mix and its counts alone
-//! spend on the text it judges by, in bits, that text's bytes, the bytes it learns from and the
-//! steps of the card it is training; then a word for each card it keeps (`k`: name, parent,
-//! steps, parameters, maker, and a method's or a look's text), each card of its own it has not yet told (`c`, in hex), and each
-//! maker its ledger credits (`l`: bits, maker), and a text it was asked to write (`s`, in hex: how
-//! it began and what the node wrote after, [`WRITE`] bytes at most, ended at a line's end; held to
-//! applang's lexer and parser where it began as a program begins: see [`wrote`]), and for each
-//! gift it was given, whether it keeps it (`g`: the name of the gift's bytes, then 1, 0, or 2: it would if the gifts it keeps told it less of what it holds out). A line that brings text, or a gift to keep or forget, is only learned from;
-//! any other trains the node's line, tries a method and, every [`OFFER`] steps, offers the line.
+//! answers.
+//!
+//! A line in is the steps to train, a seed, then words, what they bring in hex: `w` the
+//! device's name (the first line's makes the node; a later one is its name from then on); `t`
+//! text to learn from; `p` text every device has (the text all start from: learned from as
+//! any, and what a given text is judged by); `c` a card heard on a link of this person's own
+//! devices; `o` a card a stranger's tab sent; `s` how a text begins, for the node to write on
+//! from; `g` a text given to the public tape ([`crate::gift`]); `x` the name of a gift to
+//! forget; and `j` alone where this tab joins the public loom.
+//!
+//! The answer is the steps trained, then what the node's mix and its counts alone spend on
+//! the text it judges by, in bits, that text's bytes, the bytes it learns from and the steps
+//! of the card it is training; then a word for each card it keeps (`k`: name, parent, steps,
+//! parameters, maker, and a method's or a look's text), each card of its own it has not yet
+//! told (`c`, in hex), each maker its ledger credits (`l`: bits, maker); of the open node
+//! ([`Member`]), what its mix spends on the text every device holds out, that text's bytes
+//! and what its counts alone spend (`b`), the name of each card it keeps (`o`) and each card
+//! its dice made that it has not yet told (`d`, in hex); for each gift given, whether it is
+//! kept (`g`: the name of the gift's bytes, then 1, 0, or 2: it would be if the gifts kept
+//! told less of what is held out); and a text it was asked to write (`s`, in hex: how it
+//! began and what the node wrote after, [`WRITE`] bytes at most, ended at a line's end; held
+//! to applang's lexer and parser where it began as a program begins: see [`wrote`]).
+//!
+//! A line that brings text, or a gift to keep or forget, is only learned from; any other
+//! trains the node's line, tries a way of looking and, every [`OFFER`] steps, offers the line.
 
 use std::fmt::Write;
 
@@ -33,12 +45,33 @@ pub const HEAT: f32 = 0.75;
 /// The bytes written past which a text held to the language ends where it first parses whole.
 pub const WHOLE: usize = 200;
 
+/// What the open node can hold: as many cards, judged on as much, and no network (a network
+/// is trained on a device's own text, and is no stranger's to have).
+pub const OPEN: Limits = Limits { most: 0, keep: LIMITS.keep, judge: LIMITS.judge };
+/// The open node's seed from the node's: another stream of dice altogether (a seed a step
+/// on would be the same stream, a draw behind).
+fn apart(seed: u64) -> u64 {
+    (seed ^ 0x6f70_656e_206c_6f6f).rotate_left(29).wrapping_mul(0xbf58_476d_1ce4_e5b9)
+}
+
 /// The node, the steps trained since its line was offered, and how many of the cards it kept it
-/// has told.
+/// has told; and the open node, with how many of its cards were told.
+///
+/// The open node is what this device shows strangers. It is given the text every device
+/// has (`p`), the gifts of the public tape and the cards strangers sent (`o`), and never a
+/// byte of this device's own text, nor a card that came by it: so which gifts it keeps and
+/// which cards it keeps and makes, all a stranger's tab is ever told, say nothing of what
+/// only this device holds. The node itself reads by everything, hears what the open node
+/// hears and finds, and is told of by no one but this person's own devices.
 pub struct Member {
     pub node: Node,
+    pub open: Node,
     since: usize,
     told: usize,
+    shown: usize,
+    /// Cards the open node was given or made that the node is yet to hear: it hears them in
+    /// a line that brings it no text of its own, so that it judges them by all it holds.
+    later: Vec<Card>,
 }
 
 pub fn hex(bytes: &[u8]) -> String {
@@ -69,41 +102,67 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
         |kind: char| words.iter().filter_map(move |w| w.strip_prefix(kind)).filter_map(unhex);
     let who = said('w').next().map(|w| String::from_utf8_lossy(&w).into_owned());
     let m = member.get_or_insert_with(|| {
-        let mut node = Node::new(who.as_deref().unwrap_or(""), LIMITS, seed, 1);
-        // What it keeps it changes as programs: they reach what no method says (docs/loom.md).
-        node.looks = true;
-        Member { node, since: 0, told: 0 }
+        let name = who.as_deref().unwrap_or("");
+        let mut node = Node::new(name, LIMITS, seed, 1);
+        let mut open = Node::new(name, OPEN, apart(seed), 1);
+        // What they keep they change as programs: they reach what no method says (docs/loom.md).
+        (node.looks, open.looks) = (true, true);
+        Member { node, open, since: 0, told: 0, shown: 0, later: Vec::new() }
     });
     if let Some(who) = who {
-        m.node.who = who;
+        m.node.who.clone_from(&who);
+        m.open.who = who;
     }
-    let mut learned = false;
+    // `learned`: the line brought the node something to learn; `news`: it brought the open
+    // node something (which this device's own text never is).
+    let (mut learned, mut news) = (false, false);
     for text in said('p') {
         m.node.learn_public(&text);
-        learned = true;
+        m.open.learn_public(&text);
+        (learned, news) = (true, true);
     }
+    let mut own = false;
     for text in said('t') {
         m.node.learn(&text);
-        learned = true;
+        (learned, own) = (true, true);
     }
     // Counts lent are measured in the lab and not taken in a tab: what a card lends is what a
     // text said, and no link here is asked for that by a card.
-    let cards = said('c').filter_map(|b| Card::read(&b, LIMITS.most));
+    // (Only a card as it writes itself: the pool names a card by the bytes that came, and
+    // one a node kept under another name the pool could neither offer nor keep.)
+    let whole = |b: Vec<u8>, most: usize| Card::read(&b, most).filter(|c| c.bytes() == b);
+    let cards = said('c').filter_map(|b| whole(b, LIMITS.most));
     for card in cards.filter(|c| c.lent().is_none()) {
         m.node.hear(card);
+    }
+    // A card a stranger's tab sent (or the open node kept before): a way of looking, never a
+    // network. The open node judges it by what every device has, the node by all it holds.
+    let ways = said('o').filter_map(|b| whole(b, OPEN.most));
+    for card in ways.filter(|c| c.lent().is_none() && c.net().is_none()) {
+        m.open.hear(card.clone());
+        m.later.push(card);
     }
     // Gifts of the public tape to forget, then those given, each kept or refused by the
     // node's rule for one (in that order: a gift forgotten and given again in one line is
     // kept). Either reads all the held-out text again: no training in such a line.
     for name in said('x').filter_map(|n| Some(u64::from_be_bytes(n.try_into().ok()?))) {
-        learned |= m.node.forget(name);
+        let was = m.open.forget(name);
+        learned |= m.node.forget(name) | was;
+        news |= was;
     }
     // (What is no gift costs nothing to refuse, and holds up no training.)
     let given: Vec<(u64, Option<Gift>)> =
         said('g').map(|b| (crate::gift::named(&b), Gift::read(&b))).collect();
     let read: Vec<Gift> = given.iter().filter_map(|g| g.1.clone()).collect();
     learned |= !read.is_empty();
-    let mut verdicts = m.node.take_all(&read).into_iter();
+    news |= !read.is_empty();
+    // The open node's word is the device's: it holds nothing of this device's own to judge
+    // by. What it keeps the node learns from too, with nothing asked.
+    let taken = m.open.take_all(&read);
+    for (gift, _) in read.iter().zip(&taken).filter(|t| *t.1 == Taken::Kept) {
+        m.node.keep(gift);
+    }
+    let mut verdicts = taken.into_iter();
     let mut gifts = String::new();
     for (name, gift) in &given {
         let word = match gift.as_ref().and_then(|_| verdicts.next()) {
@@ -121,6 +180,24 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
         if m.since >= OFFER {
             m.node.offer();
             m.since = 0;
+        }
+    }
+    // The open node tries a way of looking where this tab joins the public loom (`j`), in
+    // every line that brought it nothing: by its own dice, on what every device has.
+    if words.contains(&"j") && !news {
+        m.open.propose();
+    }
+    // What the open node kept since it last said, the node hears: the looks dice found
+    // before, and what its own dice made, which is told (`d`) for strangers' tabs to have.
+    let found: Vec<Card> = m.open.news(m.shown).cloned().collect();
+    m.shown = m.open.told.len();
+    m.later.extend(found.iter().cloned());
+    // The node hears what the open node heard and found, once its own text is all here: a
+    // stranger's card comes when it comes, whatever this device is doing, and the node
+    // judges a card once.
+    if !own {
+        for card in std::mem::take(&mut m.later) {
+            m.node.hear(card);
         }
     }
     let (bits, judged) = m.node.bits();
@@ -151,6 +228,15 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
     m.told = m.node.told.len();
     for (maker, bits) in &m.node.ledger {
         let _ = write!(out, " l{},{}", bits.round() as u64, hex(maker.as_bytes()));
+    }
+    let (bits, judged) = m.open.bits();
+    let counts = m.open.counts_bits();
+    let _ = write!(out, " b{},{judged},{}", bits.round() as u64, counts.round() as u64);
+    for k in &m.open.kept {
+        let _ = write!(out, " o{:016x}", k.name);
+    }
+    for card in found.iter().filter(|c| c.maker == m.open.who) {
+        let _ = write!(out, " d{}", hex(&card.bytes()));
     }
     out.push_str(&gifts);
     if let Some(begin) = said('s').next() {

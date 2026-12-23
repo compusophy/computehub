@@ -320,9 +320,10 @@ fn two_tabs_that_join_the_public_loom_meet_with_no_code_and_only_cards_cross() {
         assert!(!net.kept[h].contains(KEYS[1 - h]) && !net.kept[h].contains("bond "));
         assert_eq!(hub.pool.loom_shown(hub.now).map(|l| (l.public, l.strangers)), Some((true, 1)));
     }
-    // The node of one keeps a method and a network: the stranger is offered, and gets, the
-    // method alone.
+    // The node of one keeps a way of looking and a network for itself, and its open node a
+    // way of looking: the stranger is offered, and gets, the open node's alone.
     let method = b"LOM1 a method, as far as the pool can tell".to_vec();
+    let own = b"LOM1 a way of looking the node keeps for itself".to_vec();
     let network = vec![7u8; 300];
     let card = |name, method: &str| uiwire::pool::Card {
         name,
@@ -330,17 +331,21 @@ fn two_tabs_that_join_the_public_loom_meet_with_no_code_and_only_cards_cross() {
         ..uiwire::pool::Card::default()
     };
     let l = &mut net.hubs[0].pool.loom;
-    l.cards = vec![(loom::name(&method), method.clone()), (loom::name(&network), network.clone())];
-    l.said.cards = vec![card(loom::name(&method), "word@here"), card(loom::name(&network), "")];
+    l.cards = vec![(loom::name(&own), own.clone()), (loom::name(&network), network.clone())];
+    l.said.cards = vec![card(loom::name(&own), "word@here"), card(loom::name(&network), "")];
+    l.open = vec![(loom::name(&method), method.clone())];
     net.run(35_000);
     ask(&mut net, 0, "loom watch");
     ask(&mut net, 1, "loom watch");
     assert_eq!(net.hubs[1].pool.loom.said.got, method.len() as u64);
     assert_eq!(net.hubs[0].pool.loom.said.sent, method.len() as u64);
-    // The stranger asks for the network by name all the same, and asks to run a job: nothing.
+    // The stranger asks for the network by name all the same, and for the way of looking
+    // the node keeps for itself, and asks to run a job: nothing.
     let stranger = net.hubs[0].pool.peers[0].link;
-    let get = Msg::Get { name: loom::name(&network) }.encode();
-    net.tell(0, p::DATA, stranger, 0, get);
+    for held in [&network, &own] {
+        let get = Msg::Get { name: loom::name(held) }.encode();
+        net.tell(0, p::DATA, stranger, 0, get);
+    }
     let job = Msg::Job { job: 1, name: "fractal".into() }.encode();
     net.tell(0, p::DATA, stranger, 0, job);
     net.tell(0, p::DATA, stranger, 0, Msg::Trail { left: 60_000 }.encode());
@@ -415,7 +420,8 @@ fn a_stranger_can_use_up_only_a_strangers_share() {
 #[test]
 fn a_card_a_profile_kept_is_the_looms_and_no_pinned_key() {
     let gift = ["tape 4746543101", &"61".repeat(1 + loom::tape::LEAST)].concat();
-    let kept = ["card 4c4f4d31\nloom 1 on\ngave 00000000000000ab\n", &gift, "\n"].concat();
+    let kept = ["card 4c4f4d31\nopen 4c4f4d3132\nloom 1 on\ngave 00000000000000ab\n", &gift, "\n"];
+    let kept = kept.concat();
     let net = Net::new([&[&kept, "sha-256 CC:CC"].concat(), ""]);
     assert_eq!(net.hubs[0].pins, ["sha-256 CC:CC"]);
     assert_eq!((net.hubs[0].pool.loom.cores, net.hubs[0].pool.loom.free), (Some(1), true));
@@ -454,14 +460,17 @@ fn the_gifts_a_node_keeps_are_kept_apart_from_a_profiles_other_lines() {
         net.run(6000);
     };
     fed(&mut net, "ready");
-    fed(&mut net, "0 0 4000 0 0 0");
-    fed(&mut net, "0 0 4000 0 0 0");
+    fed(&mut net, "0 0 4000 0 0 0 b0,4000,0");
+    fed(&mut net, "0 0 4000 0 0 0 b0,4000,0");
     assert!(net.hubs[1].pool.loom.tape.lines().is_empty(), "not kept until the node says so");
     let named = net.sent.iter().find_map(|m| match m {
         Msg::Gave { name, .. } => Some(*name),
         _ => None,
     });
-    fed(&mut net, &format!("0 0 4000 0 0 0 g{:016x},1", named.expect("a gift was offered")));
+    fed(
+        &mut net,
+        &format!("0 0 4000 0 0 0 b0,4000,0 g{:016x},1", named.expect("a gift was offered")),
+    );
     assert!(net.taped[1].starts_with("tape 47465431") && !net.taped[1].contains('\n'));
     assert!(net.kept[1].lines().all(|l| !l.starts_with("tape ")));
     // A pool that starts with what was kept has its node judge that gift anew.

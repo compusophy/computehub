@@ -11,11 +11,22 @@
 //! its links keep, and the loom goes on when the one that started it leaves.
 //!
 //! A person may also join the public loom: their tab then links to strangers' tabs
-//! ([`crate::hub::public`]). Such a link is offered, and gives, only methods (a few bytes that
-//! say how to look at a text, with no text in them), never a network, which is trained on this
-//! device's text and may remember it; and a card of more than [`PUBLIC`] bytes is not taken
-//! from one. And the public tape crosses it ([`tape`]): texts people gave on purpose, one at
-//! a time, and nothing else a device holds.
+//! ([`crate::hub::public`]). Such a link is offered, and gives, only ways of looking (a few
+//! bytes that say how to look at a text, with no text in them), never a network, which is
+//! trained on this device's text and may remember it; and a card of more than [`PUBLIC`]
+//! bytes is not taken from one. And the public tape crosses it ([`tape`]): texts people gave
+//! on purpose, one at a time, and nothing else a device holds.
+//!
+//! What a stranger is told must say nothing of what only this device holds, and which cards
+//! a node keeps says what its text is like: a card written to gain only where a phrase comes
+//! often would be kept where it does. So the worker runs two nodes (the `loom` program's
+//! `Member`). The open node is given the text every device has, the gifts of the tape and
+//! the cards strangers sent, and never this device's own text nor a card that came by it;
+//! the cards it keeps ([`Loom::open`]) are all a stranger's tab is offered or given. The
+//! other reads by everything, and what it keeps goes to this person's own devices alone.
+//! The two sides share no memory here either: which names were seen, and what is on its way,
+//! is kept apart for strangers' links, so not even what a stranger's offer is answered with
+//! follows from a card this device holds for itself.
 //!
 //! The trail is the colony's ([`crate::colony`]), on a message of its own: a window that shows
 //! the loom, or a device let loose, renews it; it spreads from link to link, shorter at each;
@@ -81,6 +92,12 @@ const SHOWN: usize = 32;
 const WRITE: usize = 200;
 const WROTE: usize = 1200;
 
+/// A line a profile keeps of a card its open node keeps: `open `, then the card in hex. When
+/// the page loads again both nodes judge it anew.
+pub const OPEN: &str = "open ";
+/// The most names remembered of the cards strangers' tabs sent.
+const MET: usize = 8192;
+
 /// The seed text: not wanted yet, wanted (the hub fetches it), being fetched, or here (or not
 /// to be had).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -115,7 +132,10 @@ pub struct Loom {
     seeded: bool,
     texts: Vec<Vec<u8>>,
     named: BTreeSet<[u8; 32]>,
+    /// How far the node was given this device's own texts, and the texts every device has:
+    /// each kind by itself, so that neither waits on the other.
     fed: usize,
+    shared: usize,
     /// Whether this device shares the text it holds with the devices linked to it, giving and
     /// taking: asked for anew each time the page loads. Each text's name, as a link asks for
     /// it; the names of the seed's texts, which every device has; what each link was told this
@@ -129,13 +149,29 @@ pub struct Loom {
     pub tape: tape::Tape,
     pub cards: Vec<(u64, Vec<u8>)>,
     inbox: VecDeque<Vec<u8>>,
-    /// Cards from strangers' tabs, judged after this person's own devices' and at most
-    /// [`STRANGERS`] waiting; and how many each stranger's link has offered.
-    strangers: VecDeque<Vec<u8>>,
+    /// Cards for both nodes, each with the stranger's link it came on (0: one the open node
+    /// kept before), a link's share of [`STRANGERS`] waiting at most; and how many each
+    /// stranger's link has offered.
+    strangers: VecDeque<(u32, Vec<u8>)>,
     offers: BTreeMap<u32, u32>,
     judging: Vec<(u64, Vec<u8>)>,
+    /// The names of the cards a node kept before (a profile's, or the last node's) that
+    /// wait to be judged anew, the node's and the open node's: a profile keeps them
+    /// meanwhile, so that one saved before the new node has judged them loses none.
+    again: BTreeSet<u64>,
+    anew: BTreeSet<u64>,
     seen: BTreeSet<u64>,
     getting: Fetch,
+    /// The strangers' side, which shares nothing with the other: the cards the open node
+    /// keeps, with their bytes, all a stranger's tab is offered or given; the strangers'
+    /// cards both nodes are judging; the names of the cards that came whole from strangers'
+    /// tabs or that the open node kept; and what strangers' links are sending.
+    pub open: Vec<(u64, Vec<u8>)>,
+    trying: Vec<(u64, Vec<u8>)>,
+    met: BTreeSet<u64>,
+    meeting: Fetch,
+    /// The cards each stranger's link was given: each once.
+    handed: BTreeMap<u32, BTreeSet<u64>>,
     told: BTreeMap<u32, BTreeSet<u64>>,
     next: BTreeMap<u32, u64>,
     pub said: pool::Loom,
@@ -296,20 +332,56 @@ impl Loom {
         self.cards.iter().filter(way).map(|c| &c.1)
     }
 
+    /// The cards a profile keeps, the node's and the open node's: the ways of looking each
+    /// keeps and, of those a node kept before, the ones that wait to be judged anew.
+    fn kept(&self) -> (Vec<&Vec<u8>>, Vec<&Vec<u8>>) {
+        let mut names = BTreeSet::new();
+        let again = |c: &&Vec<u8>| c.len() <= PUBLIC && self.again.contains(&name(c));
+        let waits = self.judging.iter().map(|c| &c.1).chain(&self.inbox).filter(again);
+        let ways = self.ways().chain(waits).filter(|c| names.insert(name(c))).collect();
+        let mut names = BTreeSet::new();
+        let anew = |c: &&Vec<u8>| self.anew.contains(&name(c));
+        let waits = self.trying.iter().map(|c| &c.1).chain(self.strangers.iter().map(|s| &s.1));
+        let open = self.open.iter().map(|c| &c.1).chain(waits.filter(anew));
+        (ways, open.filter(|c| names.insert(name(c))).collect())
+    }
+
     /// A node starts: it is given the text from the first, and to judge, the cards the last one
-    /// kept or was judging, then those still waiting.
+    /// kept or was judging, then those still waiting, each once.
     pub(crate) fn rest(&mut self) {
-        (self.fed, self.steps) = (0, 0);
+        (self.fed, self.shared, self.steps) = (0, 0, 0);
         self.who.clear();
+        let way = |c: &&(u64, Vec<u8>)| self.method(c.0) && c.1.len() <= PUBLIC;
+        let ways: Vec<u64> = self.cards.iter().filter(way).map(|c| c.0).collect();
+        self.again.extend(ways);
+        let mut once = BTreeSet::new();
         let kept = self.cards.iter().map(|c| c.1.clone());
         let judging = std::mem::take(&mut self.judging).into_iter().map(|c| c.1);
-        self.inbox = kept.chain(judging).chain(std::mem::take(&mut self.inbox)).collect();
+        let inbox = kept.chain(judging).chain(std::mem::take(&mut self.inbox));
+        self.inbox = inbox.filter(|c| once.insert(name(c))).collect();
+        // And for both nodes, what the open one kept or was judging.
+        self.anew.extend(self.open.iter().map(|c| c.0));
+        let mut once = BTreeSet::new();
+        let open = self.open.iter().map(|c| (0, c.1.clone()));
+        let trying = std::mem::take(&mut self.trying).into_iter().map(|c| (0, c.1));
+        let strangers = open.chain(trying).chain(std::mem::take(&mut self.strangers));
+        self.strangers = strangers.filter(|c| once.insert(name(&c.1))).collect();
         self.tape.rest();
     }
 
-    /// Text for the node: kept if it is new and there is room.
+    /// Text of this device's own for the node: kept if it is new and there is room.
     pub(crate) fn text(&mut self, text: &[u8]) {
-        let held: usize = self.texts.iter().map(Vec::len).sum();
+        self.hold(text, false);
+    }
+
+    /// Text for the node, of this device's own or (`seed`) of what every device has: kept if
+    /// it is new and there is room among its kind, [`TEXT`] bytes of each. The two kinds
+    /// share no room: however much a device holds of its own, the text every device has is
+    /// all here.
+    fn hold(&mut self, text: &[u8], seed: bool) {
+        let kind = |n: &&u64| self.seeds.contains(n) == seed;
+        let held = self.names.iter().zip(&self.texts).filter(|t| kind(&t.0));
+        let held: usize = held.map(|t| t.1.len()).sum();
         if !text.is_empty() && held + text.len() <= TEXT && self.named.insert(sha::sha256(text)) {
             self.texts.push(text.to_vec());
             self.names.push(name(text));
@@ -323,9 +395,31 @@ impl Loom {
         self.seed = Seed::Done;
         for text in body.unwrap_or("").split(BREAK) {
             self.seeds.insert(name(text.as_bytes()));
-            self.text(text.as_bytes());
+            self.hold(text.as_bytes(), true);
             self.seeded |= !text.is_empty();
         }
+        // (All of it is given the node as the text every device has: also a text this device
+        // held as its own already, a file that is one of the seed's. Until now no text was of
+        // that kind, so none was passed over.)
+    }
+
+    /// The texts of one kind the node was not given yet, from `at` on, as words of its line
+    /// (`seed`: those every device has, said to be so, since a given text and a stranger's
+    /// card are judged by them and never by this device's own): as many as fit [`LINE`]
+    /// bytes, one at least. How far the node was given them then.
+    fn feed(&self, seed: bool, mut at: usize, line: &mut String) -> usize {
+        let kind = |k: &usize| self.names.get(*k).is_some_and(|n| self.seeds.contains(n)) == seed;
+        let mut room = LINE;
+        while let Some(k) = (at..self.texts.len()).find(kind) {
+            let text = &self.texts[k];
+            if text.len() > room && room < LINE {
+                break;
+            }
+            line.push_str(if seed { " p" } else { " t" });
+            line.push_str(&sha::hex(text));
+            (at, room) = (k + 1, room.saturating_sub(text.len()));
+        }
+        at
     }
 }
 
@@ -429,10 +523,10 @@ impl Pool {
         let public = self.peers.iter().any(|p| p.link == link && p.public);
         let l = &mut self.loom;
         if public {
-            // A stranger's offers are counted, and wait their turn when their queue is full.
+            // A stranger's offers are counted.
             let offers = l.offers.entry(link).or_default();
             *offers += 1;
-            if *offers > OFFERS || l.strangers.len() >= STRANGERS {
+            if *offers > OFFERS {
                 return;
             }
         }
@@ -442,41 +536,72 @@ impl Pool {
         // Asked for unless it is held, was judged, or is on its way; after what the link is
         // sending now, if it is sending. A name is held to be seen only once its card came
         // whole (`loom_part`), so no one can spoil it by offering it.
+        if public {
+            // A stranger's offer is answered by what strangers sent alone: that this device
+            // holds a card of that name for itself must not show. It waits its turn, and is
+            // asked for while its link has room among the cards that wait to be judged.
+            if fits && !l.met.contains(&name) {
+                l.meeting.later(link, name, len);
+            }
+            return self.loom_next(link, now);
+        }
         if fits && !l.seen.contains(&name) && l.getting.offered(link, name, len, now) {
             self.out.push(Act::Send(link, Msg::Get { name }));
         }
     }
 
+    /// Whether one more card of the stranger's link `link` may wait to be judged: each link
+    /// its share of [`STRANGERS`], so that one that sends much holds up no other.
+    fn loom_room(&self, link: u32) -> bool {
+        let links = self.peers.iter().filter(|p| p.public).count().max(1);
+        let waits = self.loom.strangers.iter().filter(|s| s.0 == link).count();
+        waits < (STRANGERS / links).max(1) && self.loom.strangers.len() < 2 * STRANGERS
+    }
+
     /// `link` asks for the card `name`: sent in parts, if this device's node keeps it.
     pub(crate) fn loom_get(&mut self, link: u32, name: u64) {
         let public = self.peers.iter().any(|p| p.link == link && p.public);
-        let Some((_, card)) = self.loom.cards.iter().find(|c| c.0 == name) else { return };
-        // A stranger gets a method and nothing else: by what the node said of the card, and by
-        // its size, which no network has.
-        if public && !(self.loom.method(name) && card.len() <= PUBLIC) {
-            return;
+        // A stranger gets what the open node keeps and nothing else: ways of looking judged
+        // by what every device has, of a size no network has; what it was told of, once.
+        let l = &mut self.loom;
+        let held = if public { &l.open } else { &l.cards };
+        let Some(card) = held.iter().find(|c| c.0 == name).map(|c| &c.1) else { return };
+        if public {
+            let told = l.told.get(&link).is_some_and(|t| t.contains(&name));
+            let new = told && card.len() <= PUBLIC;
+            if !new || !l.handed.entry(link).or_default().insert(name) {
+                return;
+            }
         }
         for (i, part) in card.chunks(PART).enumerate() {
             let at = (i * PART) as u32;
             self.out.push(Act::Send(link, Msg::Part { name, at, part: part.to_vec() }));
         }
-        self.loom.said.sent += card.len() as u64;
+        l.said.sent += card.len() as u64;
     }
 
     /// A part of the card `link` is sending: taken if it is the next one. Whole, the card goes
     /// to the node to judge if its bytes have the name it was offered by; then the next card
     /// the link offered is asked for.
     pub(crate) fn loom_part(&mut self, link: u32, name: u64, at: u32, part: &[u8], now: u64) {
+        let public = self.peers.iter().any(|p| p.link == link && p.public);
         let l = &mut self.loom;
-        let Some(done) = l.getting.part(link, name, at, part, now) else { return };
+        let fetch = if public { &mut l.meeting } else { &mut l.getting };
+        let Some(done) = fetch.part(link, name, at, part, now) else { return };
         if let Some(card) = done {
             l.said.got += card.len() as u64;
-            if self::name(&card) == name && l.seen.insert(name) {
-                let public = self.peers.iter().any(|p| p.link == link && p.public);
-                match public {
-                    true => l.strangers.push_back(card),
-                    false => l.inbox.push_back(card),
+            let named = self::name(&card) == name;
+            // A stranger's card goes to both nodes, one of this person's devices' to the
+            // node alone: the open node is given nothing that came by this device's own text.
+            if named && public {
+                if l.met.len() >= MET {
+                    l.met.clear();
                 }
+                if l.met.insert(name) {
+                    l.strangers.push_back((link, card));
+                }
+            } else if named && l.seen.insert(name) {
+                l.inbox.push_back(card);
             }
         }
         self.loom_next(link, now);
@@ -486,11 +611,12 @@ impl Pool {
     /// only while there is room for it to wait to be judged.
     fn loom_next(&mut self, link: u32, now: u64) {
         let public = self.peers.iter().any(|p| p.link == link && p.public);
-        if public && self.loom.strangers.len() >= STRANGERS {
+        if public && !self.loom_room(link) {
             return;
         }
-        let Loom { getting, seen, .. } = &mut self.loom;
-        if let Some(name) = getting.next(link, now, |n| !seen.contains(&n)) {
+        let Loom { getting, seen, meeting, met, .. } = &mut self.loom;
+        let (fetch, seen) = if public { (meeting, met) } else { (getting, seen) };
+        if let Some(name) = fetch.next(link, now, |n| !seen.contains(&n)) {
             self.out.push(Act::Send(link, Msg::Get { name }));
         }
     }
@@ -566,6 +692,8 @@ impl Pool {
     /// `link` is gone: what it was sending is dropped.
     pub(crate) fn loom_unlinked(&mut self, link: u32) {
         self.loom.getting.gone(link);
+        self.loom.meeting.gone(link);
+        self.loom.handed.remove(&link);
         self.loom.reading.gone(link);
         self.loom.told.remove(&link);
         self.loom.shown.remove(&link);
@@ -575,34 +703,43 @@ impl Pool {
     }
 
     /// Offers each link heard from the cards this device's node keeps that it was not offered,
-    /// if it was offered none for [`TELL`] ms.
-    pub(crate) fn loom_offer(&mut self, now: u64) {
+    /// if it was offered none for [`TELL`] ms. Strangers' links only with `all`, which is
+    /// each second and never at a node's answer: when a line of this device's ends follows
+    /// from all it holds, and a stranger is not to read the moment from what it is asked.
+    pub(crate) fn loom_offer(&mut self, now: u64, all: bool) {
         // A link that never sent what it was asked for is asked for the next thing.
-        for link in self.loom.getting.stalled(now) {
+        let mut stalled = self.loom.getting.stalled(now);
+        let mut idle = self.loom.getting.idle();
+        if all {
+            stalled.extend(self.loom.meeting.stalled(now));
+            idle.extend(self.loom.meeting.idle());
+        }
+        // And a link with cards waiting that sends none (a stranger's, held back for room),
+        // or texts (they waited on a link that never sent them).
+        for link in stalled.into_iter().chain(idle) {
             self.loom_next(link, now);
         }
         for link in self.loom.reading.stalled(now) {
             self.loom_read(link, now);
         }
-        // And a link with cards waiting that sends none (a stranger's, held back for room),
-        // or texts (they waited on a link that never sent them).
-        for link in self.loom.getting.idle() {
-            self.loom_next(link, now);
-        }
         for link in self.loom.reading.idle() {
             self.loom_read(link, now);
         }
-        self.tape_tend(now);
+        if all {
+            self.tape_tend(now);
+        }
         let l = &mut self.loom;
-        for p in self.peers.iter().filter(|p| p.open) {
+        for p in self.peers.iter().filter(|p| p.open && (all || !p.public)) {
             let next = l.next.entry(p.link).or_default();
             if now < *next {
                 continue;
             }
             let told = l.told.entry(p.link).or_default();
-            for (name, card) in &l.cards {
-                // A stranger is offered only methods: they hold no text.
-                let may = !p.public || (card.len() <= PUBLIC && method(&l.said, *name));
+            // A stranger is offered what the open node keeps: ways of looking, which hold
+            // no text, judged by what every device has and never by this device's own.
+            let held = if p.public { &l.open } else { &l.cards };
+            for (name, card) in held {
+                let may = !p.public || card.len() <= PUBLIC;
                 if may && told.insert(*name) {
                     let have = Msg::Have { name: *name, len: card.len() as u32 };
                     self.out.push(Act::Send(p.link, have));
@@ -634,7 +771,7 @@ impl Pool {
             self.loom.rest();
         } else {
             self.loom_said(line, now);
-            self.loom_offer(now);
+            self.loom_offer(now, false);
         }
         let who = self.signed();
         let l = &mut self.loom;
@@ -649,35 +786,43 @@ impl Pool {
             next.push_str(&sha::hex(who.as_bytes()));
             l.who = who;
         }
-        let mut room = LINE;
-        while let Some(text) = l.texts.get(l.fed).filter(|t| t.len() <= room || room == LINE) {
-            // The text every device starts from is said to be so: a given text is judged by
-            // it, never by this device's own.
-            let seed = l.names.get(l.fed).is_some_and(|n| l.seeds.contains(n));
-            next.push_str(if seed { " p" } else { " t" });
-            next.push_str(&sha::hex(text));
-            (l.fed, room) = (l.fed + 1, room.saturating_sub(text.len()));
-        }
-        // A text to write, once the node has its text.
-        if room == LINE {
+        // A line has two sides, and neither waits on the other: what the strangers' side is
+        // given, and when, follows from nothing this device holds for itself, so that what
+        // it then asks of a stranger says nothing of it either.
+        let (own, shared) = (l.fed, l.shared);
+        l.shared = l.feed(true, shared, &mut next);
+        l.fed = l.feed(false, own, &mut next);
+        // (Whether each kind of text was all given before this line.)
+        let (own, shared) = (l.fed == own, l.shared == shared);
+        // This device's side, once the node has all its text: a text to write; and a card of
+        // its person's devices to judge, once it said it has text to judge by (a node with
+        // none refuses every card, and the card would be lost).
+        if own && shared {
             if let Some(begin) = l.write.take() {
                 next.push_str(" s");
                 next.push_str(&sha::hex(begin.as_bytes()));
             }
-        }
-        // A card to judge, once the text is all given: the node judges by that text.
-        if room == LINE {
-            if let Some(card) = l.inbox.pop_front().or_else(|| l.strangers.pop_front()) {
+            let card = if l.said.judged > 0 { l.inbox.pop_front() } else { None };
+            if let Some(card) = card {
                 next.push_str(" c");
                 next.push_str(&sha::hex(&card));
                 l.judging.push((name(&card), card));
             }
         }
-        // Gifts of the public tape to judge, and to forget: once the text is all given, the
-        // seed among it (a gift is judged by that) and the node has said it has text to judge
-        // by, since a node with nothing to read by refuses every text.
-        if room == LINE && l.seeded && l.said.judged > 0 {
+        // The strangers' side, once the text every device has is all given and the open node
+        // said it has text to judge by: a stranger's card for both nodes, and gifts of the
+        // public tape to judge and to forget.
+        if shared && l.seeded && l.said.open_judged > 0 {
+            if let Some((_, card)) = l.strangers.pop_front() {
+                next.push_str(" o");
+                next.push_str(&sha::hex(&card));
+                l.trying.push((name(&card), card));
+            }
             l.tape.serve(&mut next);
+        }
+        // Where this tab joins the public loom, the open node tries ways of looking too.
+        if l.public {
+            next.push_str(" j");
         }
         l.since = now;
         self.out.push(Act::Feed(pid, next));
@@ -687,7 +832,14 @@ impl Pool {
     /// bytes) and whom its ledger credits. The next slice is as many steps as fill [`SLICE`] ms.
     fn loom_said(&mut self, line: &str, now: u64) {
         let l = &mut self.loom;
-        let before: Vec<Vec<u8>> = l.ways().cloned().collect();
+        let lines = |l: &Loom| -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+            let (ways, open) = l.kept();
+            (ways.into_iter().cloned().collect(), open.into_iter().cloned().collect())
+        };
+        let before = lines(l);
+        // (What is judged with this answer waits to be judged anew no longer.)
+        let judged_now: Vec<u64> = l.judging.iter().map(|c| c.0).collect();
+        let tried_now: Vec<u64> = l.trying.iter().map(|c| c.0).collect();
         let mut words = line.split(' ');
         let mut n = || words.next().and_then(|w| w.parse::<u64>().ok()).unwrap_or(0);
         let (trained, bits, judged, counts, learned, steps) = (n(), n(), n(), n(), n(), n());
@@ -698,6 +850,10 @@ impl Pool {
             l.steps = fit.clamp(1, STEPS);
         }
         let (mut cards, mut ledger, mut made) = (Vec::new(), Vec::new(), Vec::new());
+        // The open node's: what it reads at, the names of the cards it keeps, those its dice
+        // made; and the node's word on each gift.
+        let (mut open, mut opened, mut found) = ((0, 0, 0), Vec::new(), Vec::new());
+        let mut gifts = Vec::new();
         for w in words {
             let Some((kind, rest)) = w.split_at_checked(1) else { continue };
             let mut parts = rest.split(',');
@@ -716,10 +872,18 @@ impl Pool {
                     let bits = num(part()).0.unwrap_or(0);
                     ledger.push((label(part(), NAME), bits));
                 }
+                "b" => {
+                    let mut n = || num(part()).0.unwrap_or(0);
+                    open = (n(), n(), n());
+                }
+                "o" if opened.len() < SHOWN => {
+                    opened.push(u64::from_str_radix(part(), 16).unwrap_or(0));
+                }
+                "d" => found.extend(unhex(rest).filter(|c| c.len() <= PUBLIC)),
                 // Its word on a gift of the public tape: kept or not.
                 "g" => {
                     let name = u64::from_str_radix(part(), 16).unwrap_or(0);
-                    l.tape.judged(name, part(), judged > 0, now);
+                    gifts.push((name, part().to_string()));
                 }
                 // What it wrote: shown as text, its lines kept and nothing else that is no
                 // character.
@@ -732,25 +896,50 @@ impl Pool {
                 _ => {}
             }
         }
+        // A gift is judged by the open node: whether that has text to judge by.
+        for (name, word) in gifts {
+            l.tape.judged(name, &word, open.1 > 0, now);
+        }
         // The cards the node keeps, with their bytes: those kept before, those it was given to
-        // judge and those it made.
+        // judge and those it or the open node made.
         let mut held = std::mem::take(&mut l.cards);
         held.append(&mut l.judging);
-        held.extend(made.into_iter().map(|c| (name(&c), c)));
+        held.extend(l.trying.iter().cloned());
+        let made = made.into_iter().chain(found.iter().cloned());
+        held.extend(made.map(|c| (name(&c), c)));
         for c in &cards {
             if let Some(k) = held.iter().position(|h| h.0 == c.name) {
                 l.seen.insert(c.name);
                 l.cards.push(held.swap_remove(k));
             }
         }
+        // And those the open node keeps: kept before, strangers' it was given to judge, and
+        // those its own dice made. Nothing the node alone was given is among them.
+        let mut held = std::mem::take(&mut l.open);
+        held.append(&mut l.trying);
+        held.extend(found.into_iter().map(|c| (name(&c), c)));
+        for n in &opened {
+            if let Some(k) = held.iter().position(|h| h.0 == *n) {
+                if l.met.len() >= MET {
+                    l.met.clear();
+                }
+                l.met.insert(*n);
+                l.open.push(held.swap_remove(k));
+            }
+        }
+        judged_now.iter().for_each(|n| _ = l.again.remove(n));
+        tried_now.iter().for_each(|n| _ = l.anew.remove(n));
         let (judged, learned) = (judged.min(u32::MAX.into()) as u32, learned as u32);
         let (sent, got) = (l.said.sent, l.said.got);
+        let (open_bits, open_counts) = (open.0, open.2);
+        let (open_judged, open_cards) = (open.1.min(u32::MAX.into()) as u32, opened.len() as u16);
         #[rustfmt::skip]
         let said = pool::Loom { bits, counts, judged, learned, steps, sent, got, cards, ledger,
-            wrote: l.wrote.clone(), ..pool::Loom::default() };
+            wrote: l.wrote.clone(), open_bits, open_judged, open_counts, open_cards,
+            ..pool::Loom::default() };
         l.said = said;
-        // The ways of looking kept are other ones: the profile's lines are to be kept anew.
-        if !l.ways().eq(before.iter()) {
+        // The cards a profile keeps are other ones: its lines are to be kept anew.
+        if lines(l) != before {
             l.fresh = true;
         }
     }
@@ -760,7 +949,7 @@ impl Pool {
         if self.loom.free && now >= self.loom.renew {
             self.loom_want(now);
         }
-        self.loom_offer(now);
+        self.loom_offer(now, true);
     }
 
     /// What this profile keeps of the loom, a line each: what it gives (nothing it has never
@@ -772,7 +961,9 @@ impl Pool {
             let cores = l.cores.map_or("-".into(), |n| n.to_string());
             lines.push([GIVES, &cores, if l.free { " on" } else { " off" }].concat());
         }
-        lines.extend(l.ways().map(|card| [KEPT, &sha::hex(card)].concat()));
+        let (ways, open) = l.kept();
+        lines.extend(ways.into_iter().map(|card| [KEPT, &sha::hex(card)].concat()));
+        lines.extend(open.into_iter().map(|card| [OPEN, &sha::hex(card)].concat()));
         lines.extend(l.tape.gave());
         lines
     }
@@ -785,7 +976,16 @@ impl Pool {
             (self.loom.cores, self.loom.free) = (cores.parse().ok(), free == "on");
         } else if let Some(card) = line.strip_prefix(KEPT).and_then(unhex) {
             if (1..=PUBLIC).contains(&card.len()) && !self.loom.inbox.contains(&card) {
+                self.loom.again.insert(name(&card));
                 self.loom.inbox.push_back(card);
+            }
+        } else if let Some(card) = line.strip_prefix(OPEN).and_then(unhex) {
+            // What the open node kept before: for both nodes to judge anew, as a stranger's.
+            let l = &mut self.loom;
+            let fits = (1..=PUBLIC).contains(&card.len()) && l.strangers.len() < 2 * STRANGERS;
+            if fits && !l.strangers.iter().any(|s| s.1 == card) {
+                l.anew.insert(name(&card));
+                l.strangers.push_back((0, card));
             }
         }
     }

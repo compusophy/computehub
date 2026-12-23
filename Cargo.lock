@@ -339,6 +339,8 @@ version = "0.1.0"
 dependencies = [
  "compusophy-circles",
  "compusophy-coder",
+ "compusophy-look",
+ "compusophy-loom",
  "compusophy-sha",
  "compusophy-uiwire",
 ]

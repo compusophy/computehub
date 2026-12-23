@@ -288,6 +288,34 @@ impl View {
         ]
     }
 
+    /// The open loom here: what this device's open node reads the text every device holds
+    /// out at, by what every device has, and how many ways of looking it keeps for that.
+    fn open(l: &pool::Loom) -> Vec<Node> {
+        if l.open_judged == 0 {
+            return Vec::new();
+        }
+        let per = |bits: u64| bits as f64 / f64::from(l.open_judged);
+        let s = if l.open_cards == 1 { "" } else { "s" };
+        let reads = match (l.open_cards, l.public) {
+            // It has tried nothing: it tries its own once this tab joins.
+            (0, false) => format!(
+                "The open loom here keeps no way of looking yet: by counting alone it reads \
+                 the text every device holds out at {:.3} bits a byte. It tries its own once \
+                 this tab joins the public loom.",
+                per(l.open_counts)
+            ),
+            _ => format!(
+                "The open loom here reads the text every device holds out at {:.3} bits a \
+                 byte, by {} way{s} of looking it keeps (counting alone: {:.3}).",
+                per(l.open_bits),
+                l.open_cards,
+                per(l.open_counts)
+            ),
+        };
+        let title = text(Style::Body, "The open loom".into());
+        vec![title, text(Style::Small, reads), text(Style::Small, OPENLY.into())]
+    }
+
     /// The public tape: what this device keeps of others' gifts, and the texts of the home
     /// folder its person may give, each with whether it is given.
     fn tape(&self, l: &pool::Loom) -> Vec<Node> {
@@ -455,6 +483,7 @@ impl View {
                     (true, n) => format!("Linked to {n} other device{s}. "),
                 };
                 nodes.push(text(Style::Small, [&met, PUBLICLY].concat()));
+                nodes.extend(View::open(l));
                 nodes.extend(self.tape(l));
             }
         }
@@ -478,10 +507,18 @@ again when the page loads anew.";
 
 const PUBLICLY: &str = "This tab then links to the tabs of other people who chose the same, \
 for as long as the loom runs here. Two things cross. Ways to look, which hold no text, with \
-their makers' names, yours and your linked devices'. And the public tape: texts someone gave \
+their makers' names: those of the open loom, below. And the public tape: texts someone gave \
 to everyone, one at a time. Never a file you did not give, nor a network trained on your \
 files. The meeting place and the other side can see this device's network address and its \
 key, as with any direct link. It is off again when the page reloads.";
+
+const OPENLY: &str = "Beside the loom above, which reads by everything this device holds, \
+this device runs a second one that is given only what every device has: the text all start \
+from, the public tape, and the ways of looking strangers send. It keeps a way of looking by \
+the same rule, tries its own by its own dice while this tab joins the public loom, and what \
+it keeps is all another person's device is ever told. Your files never reach it, so nothing \
+it keeps or makes can say what is in them. Since every device judges it by the same text, \
+its figure can be set beside any other device's. What it finds the loom above tries too.";
 
 const TAPES: &str = "A text you give goes, with this device's name and id, to every device \
 of the public loom that can read it, for its node to learn from, and from those to others: \

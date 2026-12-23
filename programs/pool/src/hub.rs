@@ -251,7 +251,7 @@ impl Hub {
                 self.pool = Pool::new(info);
                 #[rustfmt::skip]
                 let ours = [SERVE, TESTED, KEY, bond::BOND, GIVES, FIND, loom::GIVES, loom::KEPT,
-                    loom::tape::GAVE, loom::tape::TAPED];
+                    loom::OPEN, loom::tape::GAVE, loom::tape::TAPED];
                 let ours = |l: &&str| ours.iter().any(|p| l.starts_with(p));
                 let (kept, pins): (Vec<&str>, _) = lines.partition(ours);
                 self.pins = pins.into_iter().map(String::from).collect();

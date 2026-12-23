@@ -520,6 +520,8 @@ public.rs`):
   nor keeps going a node here.
 - It is never pinned, bonded or kept.
 - Only ways of looking are offered to it or given, methods and looks: they hold no text.
+  And of those only the ones the device's open node keeps, which is given nothing of the
+  device's own (below, "The open loom").
   Never a network, which is trained on the device's own text and may remember it. A card of
   more than 512 bytes is not taken from one (a look is at most 400 bytes of text: what a
   stranger's look can carry in its numbers is its writer's to give, and it is run with no
@@ -579,9 +581,12 @@ And a gift is **judged by what every device has, never by a device's own text**:
 all start from, the gifts kept, and what every device holds out of that text. What a node
 keeps it offers on, so a rule that asked the node's own files would answer a stranger's
 question about them: give a line, see whether it comes back out, and know whether the
-person's files hold it. So the node takes its own text out of its counts for the judging
-and puts it back (counts add, so they subtract, exactly); a test holds two nodes, one with a
-secret among its own text, to the same answer on every gift, to the last bit weighed.
+person's files hold it. A node that judges a gift itself takes its own text out of its
+counts for the judging and puts it back (counts add, so they subtract, exactly); a test
+holds two nodes, one with a secret among its own text, to the same answer on every gift, to
+the last bit weighed. In a tab the word on a gift is the open node's, which was never given
+the device's own text at all (below, "The open loom"), and the node learns from what that
+keeps, with nothing asked.
 Every device that holds the same gifts therefore keeps or refuses the next one alike:
 the tape is one thing, not one per device.
 
@@ -608,7 +613,8 @@ the tape is one thing, not one per device.
   aside while the node tries again, twice at most, and comes back if the gift is not kept
   after all, so only a gift that is kept makes anything make way.
 - Kept, it is learned from as the node's own text is (its plain counts, every way of
-  looking's counts, the windows a network trains on) and **never judged by**: no one can
+  looking's counts, the windows a network trains on), **never judged by**, and no card is
+  judged by what it taught a way of looking (below, "The open loom"): no one can
   choose what a node judges by, by giving it text. Of a given text, as of any, the chunks
   every device holds out are held out (one in four, by a chunk's name: `tape::role`), so
   no card anywhere was trained on what another device judges by. A program is mostly one
@@ -623,16 +629,19 @@ of programs no node was given, and the seed's test text:
 | takes | keeps | judged | test | never seen |
 | --- | --- | --- | --- | --- |
 | nothing | | 1.515 | 1.330 | 1.459 |
-| everything | 231 programs, 30 others | 0.824 | 1.247 | 1.324 |
-| what it can read | 220 programs, 3 others | 1.293 | 1.245 | 1.330 |
-| by the rule | 213 programs (391 KB), 3 others | 1.419 | 1.248 | 1.332 |
-| by the rule, 128 KB at a time | 122 KB at the end | 1.487 | 1.292 | 1.404 |
+| everything | 231 programs, 30 others | 1.058 | 1.247 | 1.323 |
+| what it can read | 220 programs, 3 others | 1.400 | 1.245 | 1.330 |
+| by the rule | 213 programs (391 KB), 3 others | 1.480 | 1.248 | 1.332 |
+| by the rule, 128 KB at a time | 122 KB at the end | 1.492 | 1.292 | 1.404 |
 
 By the rule a node reads programs it never saw in 8.7% fewer bits, and its test text in
 6.2% fewer, for text other people gave: all that taking everything gives, to half a
 percent. And its own figure stays true: the node that took everything reads its judged
-text at 0.824 because it was handed it, and one that only asks whether it can read a text
-at 1.293, since a near copy of what it holds out reads well. The three others the rule
+text at 1.058 because it was handed it, and one that only asks whether it can read a text
+at 1.400, since a near copy of what it holds out reads well. (Measured again once no card
+was judged by what a gift taught, below: before that the judged column read 0.824, 1.293,
+1.419 and 1.487, and the other two the same to a thousandth. What a gift is worth on text
+never seen is as it was; what it can do to a node's own figure is less.) The three others the rule
 kept are of the kind all read (programs with their lines in another order); every text of
 another kind was refused, a line of a program said over and over, and all three near
 copies of the judged text. A device keeps 128 KB of others' gifts, the oldest making way
@@ -691,13 +700,9 @@ Known and left:
   Held whole, the same gifts were worth more than twice as much (above).
 - Any program of the OS can ask the pool to give a text, as it can ask it to join the
   public loom; only the Loom window does. A program from elsewhere cannot ask.
-- The cards of the public loom are older than this and are still judged by a device's own
-  text, as a card must be to be worth keeping there. A stranger's card that a device keeps
-  it offers on, so a card written to gain only where a certain phrase comes often could
-  tell its writer that the phrase comes often in someone's files. It needs the phrase many
-  times over in the few thousand bytes judged; no text crosses. To close it a device would
-  offer strangers only the cards its own dice made, which ends cards passing from stranger
-  to stranger: compusophy's to decide.
+- The cards of the public loom were older than this and were still judged by a device's
+  own text, and what a device kept it offered on: closed the same day, without ending the
+  relay (below, "The open loom").
 
 Two reviews before it shipped, each by a reader with no part in the writing. Neither found
 a way for a byte of text no one gave to reach a stranger. The first found that a gift
@@ -715,3 +720,143 @@ node refuse, and a profile lose, every gift kept before. All fixed, each with a 
 - A text may be given by many; each device keeps the first copy it meets.
 - A quarter of all given text is held out by every device and teaches no one. That is the
   price of a figure that means the same on every device.
+
+## The open loom: what a stranger is told (2026-12-23)
+
+Which cards a node keeps says what its text is like. A card is judged by the text a device
+holds, its own files among it, and what the node kept the device offered on. So a way of
+looking written to gain only where a certain phrase comes often would be kept where it
+does, and come back out: no text crossed, but a yes or a no about someone's files did, to
+whoever wrote the card. The tape's first rule had the same fault and was changed before it
+shipped (above); the cards, older, had it still.
+
+To offer strangers only what a device's own dice made would have ended what makes this a
+swarm, a card going from stranger to stranger and kept where it helps, and would not have
+closed it. A node changes the looks it keeps by chance, so a stranger's look kept for a
+device's own text would come back out as its child, signed by the device. And a name seen
+once is not asked for again, so the asking alone would have told. What a device shows
+strangers has to be made of nothing its own text touched.
+
+**Two nodes** (`programs/loom/src/member.rs`). So a device runs two.
+
+- *The node* reads by everything it holds: the text all start from, the tape, its own
+  files, what its person's other devices share. It hears every card and trains networks.
+  What it keeps goes to its person's own devices and no further.
+- *The open node* is given only what every device has: the text all start from, the gifts
+  of the tape, and the cards strangers sent. Never a byte of the device's own text, nor a
+  card that came by it (one the node made, one a device of its person's sent). It keeps a
+  card by the rule every card is kept by. While the tab joins the public loom it tries
+  ways of looking by dice of its own, the known methods and the looks dice found before
+  first. And its word on a gift is the device's: the node learns from what it keeps, with
+  nothing asked (`Node::keep`).
+
+What the open node keeps is all a stranger's tab is offered or given. What it finds the
+node tries too, never the other way.
+
+The pool keeps the two sides apart as well (`programs/pool/src/loom.rs`). The names seen
+and the cards on their way are kept separately for strangers' links: a stranger who offers
+a card is asked for it, or not, by what strangers sent before, whether or not the device
+holds a card of that name for itself. A profile keeps the open node's cards on lines of
+their own (`open `), and a new pool gives them to both nodes to judge anew.
+
+And neither side waits on the other. A line to the worker has two sides: the device's own
+(its text, a card one of its person's devices sent) and the strangers' (the text every
+device has, a stranger's card, gifts), each given as it comes, the text every device has
+held in room of its own. So how many of a stranger's cards a device takes in, and which
+the open node has judged when its dice fall, follow from nothing the device holds for
+itself. The node hears a stranger's card once its own text is all in, in whatever line
+that is. And strangers' links are asked and told once a second, never at the moment a
+node answers: when a line ends follows from all a device holds, and is not to be read
+from when a stranger is asked for its next card.
+
+So this no longer rests on a rule being careful: the open node cannot say what it was
+never given. Three tests hold it. In the `loom` program, two devices, one with a phrase
+said over and over among 200 texts of its own, are sent the same cards and given the same
+texts by strangers, and both join: in every answer the open node of each says the same,
+word for word, and each the same on every gift, while the two nodes themselves keep
+different cards. In the pool, a card a node keeps for itself goes to its person's device
+and never to a stranger, who gets nothing for asking for it by name, and who is asked for a
+card of that name all the same when offering one. And with a real node behind the pool, a
+stranger's tab is run against a device for two minutes, twice: once the device holds
+nothing of its own, once it holds text of its own from before the seed came (a file that
+is one of the seed's among it), is given 600 KB more half a minute in, and has a device of
+its person's sending it cards. Message for message and second for second, the stranger is
+told the same (139 messages: cards asked for and offered on, a gift taken).
+
+**No card is judged by what a gift taught.** The gift rule bounds what a gift tells the
+plain counts of the held-out text. A way of looking reads otherwise, and every way of
+looking a node keeps counted its gifts too: so a text written for a look could tell that
+look everything. The held-out text with a space after every byte moves the plain counts
+hardly at all (no run of seven bytes matches), and a look that passes over spaces then
+reads the held-out text in under seven tenths of the bits: a node given both kept the
+look, where a node given the look alone refused it. One such look in every open node, and every figure would
+have been false and no honest card worth keeping beside it. So a card is judged, and a
+node's figure made, by counts no gift is in (`Node::weigh_card`): what a gift taught a way
+of looking serves what the node reads and writes besides, never what it keeps or what it
+says of itself. What strangers give can now move a node's figure by the tenth the gift
+rule allows the plain counts, and by nothing else.
+
+**One loom everywhere.** Every open node judges by the same text (what every device holds
+out of the text all start from), so its figure means the same on every device and can be
+set beside any other's; devices differ by the tape they hold and the cards that have
+reached them. That is the model no one owns, as one device has it. The node beside it is
+the same model with what only that device knows. The window shows both.
+
+**What it costs** (the laptop, the page's seed; `how_long_the_open_node_takes`). A line of
+twenty training steps took 2.24 s with the open node idle and 2.33 s with it trying a way
+of looking each line: 4% of the node's time. By counts alone the open node reads the
+held-out text at 2.502 bits a byte; after 40 such lines at 1.516 with twelve cards, after
+240 at 1.499. (The node beside it, which heard all of that and tried as much again by its
+own dice, read the same text at 1.453.) Memory is the real cost: a node with the seed
+counted is 20 MB, twelve ways of looking with their counts about 25 MB more, so the open
+node adds some 45 MB to a tab's worker.
+
+Seen in a browser (two profiles in two tabs, the new build): before joining, the open loom
+of one read at 2.502 bits a byte with no way of looking, as on the laptop to the last
+digit; the other, which keeps a text someone gave, at 2.494. The first joined, and within
+seconds kept three ways of looking (2.312). The second joined, the two linked, and within a
+minute its open loom kept twelve and read at 1.515 (the first: 1.518), with the gift it
+kept before still kept, now on the open node's word. With the build as it shipped, both
+pages loaded anew: each open node judged anew the cards its profile kept (five of them
+half a minute in, not joined: 1.680), and joined and linked again they read at 1.490 and
+1.495 with twelve each.
+
+Two reviews before it shipped, each by a reader with no part in the writing. Neither
+found a way for a device's own text, or a card that came by it, to reach the open node or
+a stranger. The first found that the two sides still met in the worker's line: a card of a
+person's own device was given first and a stranger's waited, so when a device next asked
+a stranger for a card said how full its own queue was, and with two of a person's devices
+on the public loom the old yes or no could be read in that, a card kept on one showing as
+a pause on the other (hence the two sides of a line, and the second). And that the open
+node's dice were the node's own, one draw behind. The second found the look written for a
+gift, above; that a profile saved before a new node had judged its cards lost them, and
+that cards given a node with no text yet were lost (the node's own cards too, since
+before); that a stranger who sent much held up every other, whose offers were dropped;
+that a card with a mark in its maker's name was kept under a name the pool had no bytes
+for; and that the tests would have passed with several of these wrong. All fixed, each
+with a test, among them the two-minute one above, which fails again as soon as the
+strangers' side is made to wait on the device's own.
+
+A stranger's tab is given a card it was told of, once. Each stranger's link has its share
+of the cards that wait to be judged (sixteen, shared between the links), and an offer made
+when there is no room waits its turn.
+
+Known and left:
+
+- What a device's dice find on its own text now stays with it and its person's devices.
+  A stranger gets what its open node's dice found on the text every device has. What only
+  one device knows reaches the others when its text is given on purpose, to the tape.
+- The two nodes each count the text every device has, and each fills its own counts for
+  ways of looking both keep. Held once, the open node would cost little memory.
+- The text the open node judges by is the page's, known to everyone, so a way of looking
+  can be fitted to those 5,000 bytes by search, a stranger's dice as well as a device's
+  own. A look is at most 400 bytes and holds no text, so it cannot say them; what it
+  earns there the test text would show, which nothing here reads yet.
+- One worker runs both nodes, so how long a line takes follows from all a device holds:
+  how busy a device is shows in how many cards it takes in a minute, to the second. What
+  it is busy with does not. A worker of its own for the open node would end that, at the
+  cost of a core.
+- A card's readings of the judged text are made when it is heard and when the node's own
+  text changes; a gift kept since has moved the plain counts under them a little (the
+  tenth the rule allows) until then.
+- A card's maker is still what the card says.

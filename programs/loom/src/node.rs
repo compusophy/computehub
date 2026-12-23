@@ -316,7 +316,10 @@ impl Node {
         if !self.gifts.is_empty() {
             let gifted: BTreeSet<u64> = self.gifts.values().flatten().copied().collect();
             let own = text.chunks(CHUNK).map(crate::tape::name).filter(|n| gifted.contains(n));
+            let before = self.own_too.len();
             self.own_too.extend(own);
+            // (Its own, it is among what this node's cards are judged by: all is read again.)
+            self.settled &= self.own_too.len() == before;
         }
         for name in self.tape.add(text) {
             if crate::tape::role(name) == Use::Learn && self.counted.insert(name) {
@@ -346,10 +349,7 @@ impl Node {
         }
         (self.wide, self.wide_now, self.wide_base) = (wide, None, None);
         for i in 0..self.kept.len() {
-            let mut counts = self.count(&self.kept[i].card);
-            let lent = self.kept[i].with.iter().filter_map(|w| w.1.lent());
-            lent.for_each(|table| counts.fold(&table.counts));
-            let judged = self.read(&self.kept[i].card, &counts, &self.judge, &self.own);
+            let (counts, judged) = self.weigh_card(&self.kept[i].card, &self.kept[i].with);
             (self.kept[i].counts, self.kept[i].judged) = (counts, judged);
         }
         self.settled = true;
@@ -366,15 +366,29 @@ impl Node {
         out
     }
 
-    /// A way of looking's counts over the text this node learns from, and with them the
-    /// counts the card lends (a network has none).
-    fn count(&self, card: &Card) -> Counts {
-        let texts = self.learn.iter().map(|n| &self.tape.chunks[n]).chain(&self.lent);
-        let mut counts = Way::of(card).map_or_else(Counts::default, |w| w.count(texts));
-        if let Some(table) = card.lent() {
-            counts.fold(&table.counts);
+    /// A way of looking's counts, and the chance it gives each byte of the judged text.
+    ///
+    /// The counts are over all the text this node learns from, with those the card lends and
+    /// those the cards `with` lend (a network has none). The judged text is read by those
+    /// counts but for what gifts brought: a card is kept, and this node's figure made, by
+    /// nothing a stranger gave. A gift is held to tell little of the held-out text as the
+    /// plain counts read it ([`TELLS`], [`ALL`]), and a way of looking reads otherwise: a
+    /// text written for one could tell it all of it (the held-out text with a space after
+    /// every letter, for a look that passes over spaces).
+    fn weigh_card(&self, card: &Card, with: &[(u64, Card)]) -> (Counts, Vec<f32>) {
+        let gifted: BTreeSet<u64> = self.gifts.values().flatten().copied().collect();
+        let given = |n: &&u64| gifted.contains(*n) && !self.own_too.contains(*n);
+        let (gifts, own): (Vec<&u64>, Vec<&u64>) = self.learn.iter().partition(given);
+        let texts = own.iter().map(|n| &self.tape.chunks[*n]).chain(&self.lent);
+        let way = Way::of(card);
+        let mut counts = way.as_ref().map_or_else(Counts::default, |w| w.count(texts));
+        let lent = card.lent().into_iter().chain(with.iter().filter_map(|w| w.1.lent()));
+        lent.for_each(|table| counts.fold(&table.counts));
+        let judged = self.read(card, &counts, &self.judge, &self.own);
+        if let Some(way) = way.filter(|_| !gifts.is_empty()) {
+            counts.fold(&way.count(gifts.iter().map(|n| &self.tape.chunks[*n])));
         }
-        counts
+        (counts, judged)
     }
 
     /// The chance `card` gives each token of each window after its first, in turn: `counts` its
@@ -437,8 +451,7 @@ impl Node {
         if let (Some(_), Some(k)) = (card.lent(), self.kept.iter().position(same)) {
             return self.fold(k, name, card);
         }
-        let counts = self.count(&card);
-        let judged = self.read(&card, &counts, &self.judge, &self.own);
+        let (counts, judged) = self.weigh_card(&card, &[]);
         // A card that gives every judged byte the chance a kept card gives it is that card
         // written another way: twice in the mix it would only be weighed twice.
         if self.kept.iter().any(|k| k.judged == judged) {
@@ -512,6 +525,21 @@ impl Node {
         self.wide_base.clone().unwrap_or_default()
     }
 
+    /// Every chunk of `text` that is not of the text every device starts from nor a gift's,
+    /// once; and those of them no device holds out, which are to learn from.
+    fn fresh<'t>(&self, text: &'t [u8]) -> (Vec<&'t [u8]>, Vec<Vec<u8>>) {
+        let gifted: BTreeSet<u64> = self.gifts.values().flatten().copied().collect();
+        let mut seen = BTreeSet::new();
+        let mut fresh = |c: &&[u8]| {
+            let name = crate::tape::name(c);
+            !self.public.contains(&name) && !gifted.contains(&name) && seen.insert(name)
+        };
+        let new: Vec<&[u8]> = text.chunks(CHUNK).filter(|c| fresh(c)).collect();
+        let learns = |c: &&&[u8]| crate::tape::role(crate::tape::name(c)) == Use::Learn;
+        let learn = new.iter().filter(learns).map(|c| c.to_vec()).collect();
+        (new, learn)
+    }
+
     /// What `text` would do here if it were learned from, with nothing kept of it: `None`
     /// where there is nothing in it to learn (every chunk of it is of the text every device
     /// starts from, a gift's, or held out by every device) or nothing to judge it by.
@@ -533,17 +561,8 @@ impl Node {
         if self.wide.is_empty() {
             return None;
         }
-        // Every chunk that is not of the text every device starts from nor a gift's, once:
-        // all of them are read, and those no device holds out are to learn from.
-        let gifted: BTreeSet<u64> = self.gifts.values().flatten().copied().collect();
-        let mut seen = BTreeSet::new();
-        let mut fresh = |c: &&[u8]| {
-            let name = crate::tape::name(c);
-            !self.public.contains(&name) && !gifted.contains(&name) && seen.insert(name)
-        };
-        let new: Vec<&[u8]> = text.chunks(CHUNK).filter(|c| fresh(c)).collect();
-        let learns = |c: &&&[u8]| crate::tape::role(crate::tape::name(c)) == Use::Learn;
-        let learn: Vec<Vec<u8>> = new.iter().filter(learns).map(|c| c.to_vec()).collect();
+        // All that is new in it is read, and what no device holds out of that is to learn from.
+        let (new, learn) = self.fresh(text);
         if learn.is_empty() {
             return None;
         }
@@ -623,44 +642,78 @@ impl Node {
             if verdicts[k] != Taken::Kept {
                 continue;
             }
-            // Counted from now on, with what every device has. A chunk this node holds as
-            // its own already is the gift's too while the gift is kept, and is counted so.
-            let mut names = Vec::new();
+            // Counted from now on, with what every device has (this node's own text is out
+            // of the counts here).
             self.wide_now = Some(after);
-            for chunk in learn {
-                let n = crate::tape::name(&chunk);
-                self.counts.count(&tokens(&chunk));
-                names.push(n);
-                if self.tape.chunks.contains_key(&n) {
-                    self.own_too.insert(n);
-                    continue;
-                }
-                self.tape.chunks.insert(n, chunk.clone());
-                self.counted.insert(n);
-                self.learn.push(n);
-                learned.push(chunk);
-            }
-            self.gifts.insert(name, names);
+            learned.extend(self.learns(name, learn, false));
         }
         // This node's own text again, but for what is a gift's now and counted already.
         let own = private.iter().filter(|s| !self.own_too.contains(&s.0));
         own.for_each(|s| self.counts.count(&s.1));
-        if !learned.is_empty() {
-            // Every way of looking counts what was kept too, and all is read again.
-            self.own = self.counted(&self.judge);
-            for i in 0..self.kept.len() {
-                if let Some(way) = Way::of(&self.kept[i].card).filter(|w| !w.here()) {
-                    let more = way.count(learned.iter());
-                    self.kept[i].counts.fold(&more);
-                }
-                if self.kept[i].card.net().is_none() {
-                    let k = &self.kept[i];
-                    let judged = self.read(&k.card, &k.counts, &self.judge, &self.own);
-                    self.kept[i].judged = judged;
-                }
+        self.relearn(&learned);
+        verdicts
+    }
+
+    /// The chunks `learn` of the gift `name` are learned from, from now on: counted, and
+    /// held. A chunk this node holds as its own already is the gift's too while the gift is
+    /// kept (forgetting the gift leaves it), and is counted once: not again where this node's
+    /// own text is in the counts (`own`). Those not held before, which every way of looking
+    /// is yet to count.
+    fn learns(&mut self, name: u64, learn: Vec<Vec<u8>>, own: bool) -> Vec<Vec<u8>> {
+        let (mut names, mut new) = (Vec::new(), Vec::new());
+        for chunk in learn {
+            let n = crate::tape::name(&chunk);
+            names.push(n);
+            let held = self.tape.chunks.contains_key(&n);
+            if !(held && own) {
+                self.counts.count(&tokens(&chunk));
+            }
+            if held {
+                self.own_too.insert(n);
+                continue;
+            }
+            self.tape.chunks.insert(n, chunk.clone());
+            self.counted.insert(n);
+            self.learn.push(n);
+            new.push(chunk);
+        }
+        self.gifts.insert(name, names);
+        new
+    }
+
+    /// Every way of looking counts the chunks `learned` of a gift too, for what it reads
+    /// and writes from now on, and the plain counts read the judged text again. What each
+    /// card reads the judged text at stays as it was: by counts no gift is in
+    /// ([`Node::weigh_card`]).
+    fn relearn(&mut self, learned: &[Vec<u8>]) {
+        if learned.is_empty() {
+            return;
+        }
+        self.own = self.counted(&self.judge);
+        for i in 0..self.kept.len() {
+            if let Some(way) = Way::of(&self.kept[i].card).filter(|w| !w.here()) {
+                let more = way.count(learned.iter());
+                self.kept[i].counts.fold(&more);
             }
         }
-        verdicts
+    }
+
+    /// Keeps a gift that another node judged and kept: the open node of this device
+    /// ([`crate::member`]), which holds what every device has and nothing of this device's
+    /// own, so that its word says nothing of what only this device holds. Nothing is judged
+    /// here: the gift's chunks no device holds out are learned from, as [`Node::take`] would
+    /// have them. Whether it was new here.
+    pub fn keep(&mut self, gift: &Gift) -> bool {
+        self.settle();
+        let name = gift.name();
+        let learn = self.fresh(&gift.text).1;
+        if self.gifts.contains_key(&name) || learn.is_empty() {
+            return false;
+        }
+        let new = self.learns(name, learn, true);
+        self.wide_now = None;
+        self.relearn(&new);
+        true
     }
 
     /// Forgets the gift `name`: its chunks are no longer learned from, and what they said is
@@ -687,10 +740,12 @@ impl Node {
     /// lent counts already: folded into them if this node's mix then reads the judged text in
     /// fewer bits, by more than [`MARGIN`]; the lender is credited. Whether they were.
     fn fold(&mut self, k: usize, name: u64, card: Card) -> bool {
-        let Some(table) = card.lent() else { return false };
-        let mut counts = self.kept[k].counts.clone();
-        counts.fold(&table.counts);
-        let judged = self.read(&self.kept[k].card, &counts, &self.judge, &self.own);
+        if card.lent().is_none() {
+            return false;
+        }
+        let mut with = self.kept[k].with.clone();
+        with.push((name, card.clone()));
+        let (counts, judged) = self.weigh_card(&self.kept[k].card, &with);
         let before = self.spend(None, None);
         let after = self.spend(Some(&judged), Some(k));
         if before - after < MARGIN * before {
@@ -698,8 +753,7 @@ impl Node {
         }
         *self.ledger.entry(card.maker.clone()).or_default() += before - after;
         let kept = &mut self.kept[k];
-        (kept.counts, kept.judged) = (counts, judged);
-        kept.with.push((name, card));
+        (kept.counts, kept.judged, kept.with) = (counts, judged, with);
         self.told.push(name);
         true
     }

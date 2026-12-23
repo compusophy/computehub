@@ -14,6 +14,8 @@ struct Device {
     workers: Vec<(u32, String)>,
     fed: Vec<(u32, String)>,
     said: Vec<Msg>,
+    /// And to which device it said each.
+    told: Vec<(usize, Msg)>,
     /// How many gifts a test counted this device asking for.
     asked: usize,
 }
@@ -30,7 +32,7 @@ impl World {
             let (id, name) = (format!("id{i}"), format!("Device {i}"));
             let pool = Pool::new(Info { id, name, cores: 8, ..Info::default() });
             let (workers, fed, said) = (Vec::new(), Vec::new(), Vec::new());
-            Device { pool, pid: 0, workers, fed, said, asked: 0 }
+            Device { pool, pid: 0, workers, fed, said, told: Vec::new(), asked: 0 }
         };
         let mut w = World { devices: (0..n).map(device).collect(), now: 1000 };
         for &(a, b) in links {
@@ -70,6 +72,7 @@ impl World {
             for (from, to, m) in sent {
                 let heard = Msg::decode(&m.encode()).expect("what is sent decodes");
                 self.devices[to].pool.heard(from as u32 + 1, heard, self.now);
+                self.devices[from].told.push((to, m.clone()));
                 self.devices[from].said.push(m);
             }
         }
@@ -178,9 +181,10 @@ fn a_card_kept_is_offered_asked_for_sent_in_parts_and_given_to_the_other_node() 
     assert!(w.devices[1].said.contains(&Msg::Get { name: n }));
     assert_eq!(w.devices[0].pool.loom.said.sent, u64::from(len));
     assert_eq!(w.devices[1].pool.loom.said.got, u64::from(len));
-    // Device 1's node is given it to judge with its next line; it keeps it, and device 1 offers
-    // it to no one who has it.
-    w.answer(1, "0 0 0 0 0 0");
+    // Device 1's node is given it to judge once it has said it has text to judge by; it keeps
+    // it, and device 1 offers it to no one who has it.
+    assert!(w.devices[1].fed.iter().all(|f| !f.1.contains(" c")), "a node with no text yet");
+    w.answer(1, "0 0 4000 0 0 0");
     let line = w.devices[1].fed.pop().expect("its next line").1;
     assert!(line.ends_with(&format!(" c{}", hex(&card))), "{}", &line[..40]);
     let kept = format!("20 3600 4000 6400 30000 0 k{n:016x},{:016x},120,23040,{}", 0, hex(b"x"));
@@ -273,7 +277,7 @@ fn a_node_that_comes_back_is_given_the_text_and_its_cards_again() {
     w.settle();
     let first = w.devices[0].fed.remove(0).1;
     assert!(first.contains(" w") && first.ends_with(&format!(" t{}", hex(b"label 1;"))));
-    w.answer(0, "0 0 0 0 0 0");
+    w.answer(0, "0 0 4000 0 0 0");
     assert!(w.devices[0].fed.pop().expect("a line").1.ends_with(&format!(" c{}", hex(&card))));
 }
 
@@ -354,8 +358,15 @@ fn the_ways_of_looking_a_node_keeps_outlast_its_tab() {
     }
     assert!(again.devices[0].pool.loom(7, "watch", again.now));
     again.settle();
+    // (Not before the node says it has text to judge by: one with none would refuse the
+    // card, and the profile lose it.)
     let first = again.devices[0].fed.pop().expect("its first line").1;
-    assert!(first.ends_with(&format!(" c{}", hex(&way))), "{first}");
+    assert!(!first.contains(" c"), "{first}");
+    again.answer(0, "0 0 0 0 0 0");
+    assert!(!again.devices[0].fed.pop().expect("a line").1.contains(" c"));
+    again.answer(0, "20 5000 4000 6400 30000 20");
+    let next = again.devices[0].fed.pop().expect("its next line").1;
+    assert!(next.ends_with(&format!(" c{}", hex(&way))), "{next}");
     again.answer(0, "20 5000 4000 6400 30000 20");
     assert!(!again.devices[0].fed.pop().expect("its next line").1.contains(" c"));
 }
@@ -500,6 +511,14 @@ fn strangers(n: usize, links: &[(usize, usize)]) -> World {
     w
 }
 
+/// What every device does each second for the links of strangers, with no second passing: a
+/// stranger is asked and told then, never at the moment a node answers.
+fn tend(w: &mut World) {
+    let now = w.now;
+    w.devices.iter_mut().for_each(|d| d.pool.loom_tend(now));
+    w.settle();
+}
+
 /// What device `d`'s node was fed, after it answers once more.
 fn fed(w: &mut World, d: usize, answer: &str) -> String {
     w.answer(d, answer);
@@ -525,34 +544,37 @@ fn a_text_given_reaches_a_strangers_node_and_what_that_keeps_goes_on() {
     let part = Msg::Gift { name: named, at: 0, part: given.clone() };
     assert!(w.devices[0].said.contains(&part));
     // The stranger's node is given it to judge, once its text is all given; it keeps it.
-    let line = fed(&mut w, 1, "0 0 4000 0 0 0");
+    let line = fed(&mut w, 1, "0 0 4000 0 0 0 b0,4000,0");
     assert!(line.contains(&format!(" g{}", hex(&given))), "{line}");
     // (A node whose seed text has not come is given no gift: it could read none.)
     let mut early = strangers(2, &[(0, 1)]);
     early.devices[1].pool.loom.seeded = false;
     assert!(early.devices[0].pool.loom(7, &["give ", text].concat(), early.now));
     (0..3).for_each(|_| early.tick());
-    assert!(!fed(&mut early, 1, "0 0 4000 0 0 0").contains(&hex(&given)));
+    assert!(!fed(&mut early, 1, "0 0 4000 0 0 0 b0,4000,0").contains(&hex(&given)));
     early.devices[1].pool.loom.seeded(None);
-    assert!(!fed(&mut early, 1, "0 0 4000 0 0 0").contains(&hex(&given)), "not to be had");
+    assert!(
+        !fed(&mut early, 1, "0 0 4000 0 0 0 b0,4000,0").contains(&hex(&given)),
+        "not to be had"
+    );
     early.devices[1].pool.loom.seeded(Some("the seed every device has"));
-    assert!(fed(&mut early, 1, "0 0 4000 0 0 0").contains(&hex(&given)));
+    assert!(fed(&mut early, 1, "0 0 4000 0 0 0 b0,4000,0").contains(&hex(&given)));
     let shown = |w: &World, d: usize| {
         let l = w.devices[d].pool.loom_shown(w.now).expect("the loom is wanted");
         (l.taped, l.tape, l.givers)
     };
     assert_eq!(shown(&w, 1), (0, 0, 0), "not kept until the node says so");
-    w.answer(1, &format!("0 0 4000 0 0 0 g{named:016x},1"));
+    w.answer(1, &format!("0 0 4000 0 0 0 b0,4000,0 g{named:016x},1"));
     assert_eq!(shown(&w, 1), (1, given.len() as u32, 1));
     // What its node keeps it offers on: the third device takes it from the second, which
     // never offers it back to the one that told it.
     (0..=TELL / 1000).for_each(|_| w.tick());
     assert_eq!(count(&w, 1, "Gave"), 1);
     assert!(w.devices[2].said.contains(&Msg::Take { name: named }));
-    assert!(fed(&mut w, 2, "0 0 4000 0 0 0").contains(&hex(&given)));
+    assert!(fed(&mut w, 2, "0 0 4000 0 0 0 b0,4000,0").contains(&hex(&given)));
     // The third node refuses it: it is not kept there, not offered on, and not asked for
     // when it is offered again.
-    w.answer(2, &format!("0 0 4000 0 0 0 g{named:016x},0"));
+    w.answer(2, &format!("0 0 4000 0 0 0 b0,4000,0 g{named:016x},0"));
     assert_eq!(shown(&w, 2), (0, 0, 0));
     let takes = count(&w, 2, "Take");
     w.devices[2].pool.heard(2, gave.clone(), w.now);
@@ -667,14 +689,16 @@ fn serves(w: &mut World, d: usize, which: std::ops::Range<usize>, word: u8) {
         }
         w.devices[d].asked += asked.len();
         w.settle();
-        w.answer(d, "0 0 4000 0 0 0");
+        tend(w);
+        w.answer(d, "0 0 4000 0 0 0 b0,4000,0");
         let said: String = which
             .clone()
             .map(|k| name(&big(k)))
             .filter(|n| w.devices[d].pool.loom.tape.weighs(*n))
             .map(|n| format!(" g{n:016x},{word}"))
             .collect();
-        w.answer(d, &["0 0 4000 0 0 0", &said].concat());
+        w.answer(d, &["0 0 4000 0 0 0 b0,4000,0", &said].concat());
+        tend(w);
         if asked.is_empty() && said.is_empty() {
             break;
         }
@@ -726,7 +750,7 @@ fn what_strangers_give_uses_up_only_a_strangers_share_and_none_of_it_is_lost() {
     pool.heard(2, Msg::Gave { name: 5, len: tape::GIFT as u32 + 1 }, w.now);
     pool.heard(2, Msg::Gift { name: name(&big(72)), at: 0, part: big(72) }, w.now);
     w.settle();
-    let line = fed(&mut w, 0, "0 0 4000 0 0 0");
+    let line = fed(&mut w, 0, "0 0 4000 0 0 0 b0,4000,0");
     assert!(!line.contains(&hex(&big(71)[..40])) && !line.contains(&hex(&big(72)[..40])));
     // A link cannot hold a gift's name by sending it a byte, or nothing, at a time: the gift
     // is asked of whoever offers it next.
@@ -737,11 +761,11 @@ fn what_strangers_give_uses_up_only_a_strangers_share_and_none_of_it_is_lost() {
     w.devices[0].pool.heard(2, Msg::Gift { name: named, at: 0, part: slow[..1].to_vec() }, w.now);
     w.devices[0].pool.heard(2, Msg::Gift { name: named, at: 1, part: slow[1..].to_vec() }, w.now);
     w.settle();
-    assert!(!fed(&mut w, 0, "0 0 4000 0 0 0").contains(&hex(&slow[..40])));
+    assert!(!fed(&mut w, 0, "0 0 4000 0 0 0 b0,4000,0").contains(&hex(&slow[..40])));
     w.devices[0].pool.heard(2, Msg::Gave { name: named, len }, w.now);
     w.devices[0].pool.heard(2, Msg::Gift { name: named, at: 0, part: slow.clone() }, w.now);
     w.settle();
-    assert!(fed(&mut w, 0, "0 0 4000 0 0 0").contains(&hex(&slow[..40])));
+    assert!(fed(&mut w, 0, "0 0 4000 0 0 0 b0,4000,0").contains(&hex(&slow[..40])));
 }
 
 #[test]
@@ -796,8 +820,8 @@ fn the_oldest_gifts_make_way_once_they_have_stayed_and_a_profile_keeps_the_tape(
         w.devices[0].pool.heard(2, Msg::Gave { name: named, len: g.len() as u32 }, w.now);
         w.devices[0].pool.heard(2, Msg::Gift { name: named, at: 0, part: g }, w.now);
         w.settle();
-        w.answer(0, "0 0 4000 0 0 0");
-        w.answer(0, &format!("0 0 4000 0 0 0 g{named:016x},{}", u8::from(kept)));
+        w.answer(0, "0 0 4000 0 0 0 b0,4000,0");
+        w.answer(0, &format!("0 0 4000 0 0 0 b0,4000,0 g{named:016x},{}", u8::from(kept)));
     };
     let full = tape::TAPE / tape::GIFT;
     (0..full).for_each(|k| take(&mut w, k, true));
@@ -811,7 +835,7 @@ fn the_oldest_gifts_make_way_once_they_have_stayed_and_a_profile_keeps_the_tape(
     w.now += tape::STAY;
     w.devices[0].pool.loom.tape.gone(2);
     take(&mut w, full + 1, true);
-    let line = fed(&mut w, 0, "0 0 4000 0 0 0");
+    let line = fed(&mut w, 0, "0 0 4000 0 0 0 b0,4000,0");
     assert!(line.contains(&format!(" x{:016x}", name(&big(0)))), "the oldest is forgotten");
     assert!(w.devices[0].pool.loom.tape.bytes() <= tape::TAPE);
     assert!(!w.devices[0].pool.loom.tape.lines().contains(&[tape::TAPED, &hex(&big(0))].concat()));
@@ -838,12 +862,15 @@ fn the_oldest_gifts_make_way_once_they_have_stayed_and_a_profile_keeps_the_tape(
     assert_eq!(fed(&mut again, 0, "0 0 0 0 0 0").matches(" g").count(), 0);
     assert_eq!(again.devices[0].pool.loom.tape.lines().len(), full);
     again.devices[0].fed.clear();
-    let line = fed(&mut again, 0, "0 0 4000 0 0 0");
+    let line = fed(&mut again, 0, "0 0 4000 0 0 0 b0,4000,0");
     assert_eq!(line.matches(" g").count(), 4, "four at a time: {}", &line[..line.len().min(80)]);
     assert!(line.contains(&hex(&big(1))));
     assert_eq!(again.devices[0].pool.loom.tape.lines().len(), full);
     // One the new node refuses is kept no longer.
-    again.answer(0, &format!("0 0 4000 0 0 0 g{:016x},0 g{:016x},1", name(&big(1)), name(&big(2))));
+    again.answer(
+        0,
+        &format!("0 0 4000 0 0 0 b0,4000,0 g{:016x},0 g{:016x},1", name(&big(1)), name(&big(2))),
+    );
     assert_eq!(again.devices[0].pool.loom.tape.lines().len(), full - 1);
     assert_eq!(again.devices[0].pool.loom.tape.kept().0, 1);
     // The text it gave is given again once the window hands it over, as the same gift.
@@ -872,9 +899,9 @@ fn when_the_gifts_kept_tell_too_much_for_another_the_oldest_makes_way_twice_at_m
         w.devices[0].pool.heard(2, Msg::Gave { name: named, len: g.len() as u32 }, w.now);
         w.devices[0].pool.heard(2, Msg::Gift { name: named, at: 0, part: g }, w.now);
         w.settle();
-        w.answer(0, "0 0 4000 0 0 0");
+        w.answer(0, "0 0 4000 0 0 0 b0,4000,0");
         w.devices[0].fed.clear();
-        fed(w, 0, &format!("0 0 4000 0 0 0 g{named:016x},{word}"))
+        fed(w, 0, &format!("0 0 4000 0 0 0 b0,4000,0 g{named:016x},{word}"))
     };
     (0..4).for_each(|k| _ = take(&mut w, k, 1));
     assert_eq!(w.devices[0].pool.loom.tape.kept().0, 4);
@@ -891,17 +918,17 @@ fn when_the_gifts_kept_tell_too_much_for_another_the_oldest_makes_way_twice_at_m
     let line = take(&mut w, 5, 2);
     assert!(line.contains(&forgot(0)) && line.contains(&hex(&big(5)[..40])), "{line}");
     w.devices[0].fed.clear();
-    let line = fed(&mut w, 0, &format!("0 0 4000 0 0 0 g{:016x},2", name(&big(5))));
+    let line = fed(&mut w, 0, &format!("0 0 4000 0 0 0 b0,4000,0 g{:016x},2", name(&big(5))));
     assert!(line.contains(&forgot(1)) && line.contains(&hex(&big(5)[..40])), "{line}");
     w.devices[0].fed.clear();
     // (Set aside, they are a profile's still: a tab that closes now loses none of them.)
     assert_eq!(w.devices[0].pool.loom.tape.lines().len(), 4);
-    let line = fed(&mut w, 0, &format!("0 0 4000 0 0 0 g{:016x},2", name(&big(5))));
+    let line = fed(&mut w, 0, &format!("0 0 4000 0 0 0 b0,4000,0 g{:016x},2", name(&big(5))));
     assert!(!line.contains(" x") && !line.contains(&hex(&big(5)[..40])), "{line}");
     assert!(line.contains(&hex(&big(0)[..40])) && line.contains(&hex(&big(1)[..40])), "{line}");
     assert_eq!(w.devices[0].pool.loom.tape.kept().0, 2);
     let back = format!(" g{:016x},1 g{:016x},1", name(&big(0)), name(&big(1)));
-    w.answer(0, &["0 0 4000 0 0 0", &back].concat());
+    w.answer(0, &["0 0 4000 0 0 0 b0,4000,0", &back].concat());
     assert_eq!(w.devices[0].pool.loom.tape.kept().0, 4);
     // The gift let go is not asked for again, whoever offers it.
     let takes = count(&w, 0, "Take");
@@ -912,7 +939,7 @@ fn when_the_gifts_kept_tell_too_much_for_another_the_oldest_makes_way_twice_at_m
     // One that is kept after another made way for it (2, then 1) takes its place.
     let line = take(&mut w, 6, 2);
     assert!(line.contains(&hex(&big(6)[..40])), "{line}");
-    w.answer(0, &format!("0 0 4000 0 0 0 g{:016x},1", name(&big(6))));
+    w.answer(0, &format!("0 0 4000 0 0 0 b0,4000,0 g{:016x},1", name(&big(6))));
     assert_eq!(w.devices[0].pool.loom.tape.kept().0, 4);
     assert_eq!(w.devices[0].pool.loom.tape.lines().len(), 4);
 }
@@ -924,7 +951,7 @@ fn the_node_is_told_which_text_every_device_has_and_a_link_cannot_hold_a_name() 
     let mut w = strangers(2, &[(0, 1)]);
     assert!(w.devices[0].pool.loom(7, "text a note of this device's own", w.now));
     w.devices[0].pool.loom.rest();
-    let line = fed(&mut w, 0, "0 0 4000 0 0 0");
+    let line = fed(&mut w, 0, "0 0 4000 0 0 0 b0,4000,0");
     assert!(line.contains(&format!(" p{}", hex(b"the seed every device has"))), "{line}");
     assert!(line.contains(&format!(" t{}", hex(b"a note of this device's own"))), "{line}");
     // A link that offers a gift, is asked for it, and offers it again while it sends
@@ -942,7 +969,7 @@ fn the_node_is_told_which_text_every_device_has_and_a_link_cannot_hold_a_name() 
     assert_eq!(count(&w, 0, "Take"), 2, "asked of the other, once");
     w.devices[0].pool.heard(3, Msg::Gift { name: name(&g), at: 0, part: g.clone() }, w.now);
     w.settle();
-    assert!(fed(&mut w, 0, "0 0 4000 0 0 0").contains(&hex(&g[..40])));
+    assert!(fed(&mut w, 0, "0 0 4000 0 0 0 b0,4000,0").contains(&hex(&g[..40])));
     // No more gifts are kept than a tape may hold, however small they are.
     let small = |k: usize| gift("id9 A stranger", format!("{k:04} {}", "a".repeat(250)).as_bytes());
     let mut w = strangers(2, &[(0, 1)]);
@@ -952,10 +979,435 @@ fn the_node_is_told_which_text_every_device_has_and_a_link_cannot_hold_a_name() 
         w.devices[0].pool.heard(2, Msg::Gave { name: named, len: g.len() as u32 }, w.now);
         w.devices[0].pool.heard(2, Msg::Gift { name: named, at: 0, part: g }, w.now);
         w.settle();
-        w.answer(0, "0 0 4000 0 0 0");
-        w.answer(0, &format!("0 0 4000 0 0 0 g{named:016x},1"));
+        w.answer(0, "0 0 4000 0 0 0 b0,4000,0");
+        w.answer(0, &format!("0 0 4000 0 0 0 b0,4000,0 g{named:016x},1"));
         // (A link's share of asks is not what is tested here.)
         w.devices[0].pool.loom.tape = std::mem::take(&mut w.devices[0].pool.loom.tape).unasked();
     }
     assert_eq!(w.devices[0].pool.loom.tape.kept().0, tape::KEPT);
+}
+
+/// Device 1 between two strangers' tabs (devices 0 and 3) and a device of its own person's
+/// (device 2): all want the loom, have the seed and join the public loom.
+fn mixed() -> World {
+    let mut w = World::new(4, &[(0, 1), (1, 2), (1, 3)]);
+    for (i, d) in w.devices.iter_mut().enumerate() {
+        assert!(d.pool.loom(7, "watch", w.now) && d.pool.loom(7, "public on", w.now));
+        d.pool.loom.seeded(Some("the seed every device has"));
+        let own = |link: u32| matches!((i, link), (1, 3) | (2, 2));
+        d.pool.peers.iter_mut().for_each(|p| p.public = !own(p.link));
+    }
+    w.settle();
+    w
+}
+
+/// Whether device `from` said `m` to device `to`.
+fn told(w: &World, from: usize, to: usize, m: &Msg) -> bool {
+    w.devices[from].told.iter().any(|t| t.0 == to && t.1 == *m)
+}
+
+/// A node's word that it keeps the way of looking `card`.
+fn way(card: &[u8]) -> String {
+    format!(" k{:016x},{:016x},0,0,{},{}", name(card), 0, hex(b"id9 x"), hex(b"word@here"))
+}
+
+#[test]
+fn a_stranger_is_told_what_the_open_node_keeps_and_nothing_the_node_keeps_for_itself() {
+    let mut w = mixed();
+    let card = |what: &str| ["LOM1 a way of looking, as far as the pool can tell: ", what].concat();
+    let (x, y, z) = (card("x").into_bytes(), card("y").into_bytes(), card("z").into_bytes());
+    let have = |c: &[u8]| Msg::Have { name: name(c), len: c.len() as u32 };
+    let part = |c: &[u8]| Msg::Part { name: name(c), at: 0, part: c.to_vec() };
+    let quiet = "0 0 4000 0 0 0 b0,4000,0";
+    // A stranger's open node keeps two ways of looking its dice made: its device offers
+    // them, and this one asks for each and hands it to its node as a stranger's card, for
+    // both nodes to judge, in a line that says this tab joins the public loom.
+    let (nx, ny) = (name(&x), name(&y));
+    w.answer(0, &format!("{quiet} o{nx:016x} o{ny:016x} d{} d{}", hex(&x), hex(&y)));
+    (0..3).for_each(|_| w.tick());
+    assert!(told(&w, 0, 1, &have(&x)) && told(&w, 1, 0, &Msg::Get { name: nx }));
+    let line = fed(&mut w, 1, quiet);
+    assert!(line.contains(&format!(" o{}", hex(&x))) && line.ends_with(" j"), "{line}");
+    // Its node keeps the first for itself and the open node does not; both keep the second.
+    let line = fed(&mut w, 1, &[quiet, &way(&x)].concat());
+    assert!(line.contains(&format!(" o{}", hex(&y))) && !line.contains(" c"), "{line}");
+    w.answer(1, &format!("{quiet}{}{} o{ny:016x}", way(&x), way(&y)));
+    (0..=TELL / 1000).for_each(|_| w.tick());
+    // This person's own device is offered both, and its node given them as cards of its
+    // own devices', which its open node never sees.
+    assert!(told(&w, 1, 2, &have(&x)) && told(&w, 1, 2, &have(&y)));
+    w.answer(2, quiet);
+    let line = fed(&mut w, 2, quiet);
+    assert!(line.contains(&format!(" c{}", hex(&x))) && !line.contains(" o"), "{line}");
+    // The other stranger is offered what the open node keeps, and that alone; asking for
+    // the other by name gets it nothing.
+    assert!(told(&w, 1, 3, &have(&y)) && told(&w, 1, 3, &part(&y)));
+    assert!(!told(&w, 1, 3, &have(&x)));
+    w.devices[1].pool.heard(4, Msg::Get { name: nx }, w.now);
+    w.settle();
+    assert!(!told(&w, 1, 3, &part(&x)), "a card the node keeps for itself");
+    assert_eq!(w.devices[1].pool.loom_shown(w.now).map(|l| l.open_cards), Some(1));
+    // A card this device's node made by its own text goes to its own device, never to a
+    // stranger. And a stranger that offers a card of that name is asked for it all the same:
+    // whether this device holds it for itself does not show.
+    let nz = name(&z);
+    w.answer(1, &format!("{quiet}{}{}{} c{} o{ny:016x}", way(&x), way(&y), way(&z), hex(&z)));
+    (0..=TELL / 1000).for_each(|_| w.tick());
+    assert!(told(&w, 1, 2, &have(&z)) && !told(&w, 1, 3, &have(&z)) && !told(&w, 1, 0, &have(&z)));
+    w.devices[1].pool.heard(4, have(&z), w.now);
+    w.devices[1].pool.heard(4, have(&x), w.now);
+    w.settle();
+    assert!(told(&w, 1, 3, &Msg::Get { name: nz }), "{:?}", w.devices[1].told);
+    assert!(!told(&w, 1, 3, &Msg::Get { name: nx }), "a stranger sent that one before");
+    // A profile keeps the open node's cards apart, and a new pool gives them to both nodes
+    // to judge anew, as a stranger's; what the node kept for itself, to the node alone.
+    let lines = w.devices[1].pool.loom_lines();
+    let open: Vec<&String> = lines.iter().filter(|l| l.starts_with(super::OPEN)).collect();
+    assert_eq!(open, [&format!("open {}", hex(&y))]);
+    assert!(lines.contains(&format!("{KEPT}{}", hex(&z))) && w.devices[1].pool.loom.fresh);
+    let mut again = World::new(1, &[]);
+    lines.iter().chain(&lines).for_each(|l| again.devices[0].pool.loom_line(l));
+    again.devices[0].pool.loom.seeded(Some("the seed every device has"));
+    assert!(again.devices[0].pool.loom(7, "watch", again.now));
+    again.settle();
+    (0..5).for_each(|_| again.answer(0, quiet));
+    let fed: Vec<String> = again.devices[0].fed.iter().map(|f| f.1.clone()).collect();
+    let count = |word: String| fed.iter().filter(|l| l.contains(&word)).count();
+    assert_eq!((count(format!(" o{}", hex(&y))), count(format!(" o{}", hex(&x)))), (1, 0));
+    assert_eq!((count(format!(" c{}", hex(&x))), count(format!(" c{}", hex(&z)))), (1, 1));
+}
+
+#[test]
+fn a_node_that_comes_back_is_given_the_open_nodes_cards_as_strangers_again() {
+    let mut w = mixed();
+    let y = b"LOM1 a way of looking, as far as the pool can tell".to_vec();
+    let quiet = "0 0 4000 0 0 0 b0,4000,0";
+    w.answer(1, &format!("{quiet}{} o{:016x} d{}", way(&y), name(&y), hex(&y)));
+    assert_eq!(w.devices[1].pool.loom.open.len(), 1);
+    // No one renews the trail: the node ends. Watched again, a new one judges the card anew,
+    // for itself and as its open node: it is still what a stranger is offered meanwhile.
+    (0..100).for_each(|_| w.tick());
+    assert!(w.programs(1).is_empty());
+    w.devices[1].fed.clear();
+    assert!(w.devices[1].pool.loom(7, "watch", w.now));
+    w.settle();
+    // (A node that says it is ready twice is given each card once all the same.)
+    w.devices[1].pool.loom.rest();
+    assert_eq!(w.devices[1].pool.loom.open.len(), 1);
+    (0..4).for_each(|_| w.answer(1, quiet));
+    let fed: Vec<String> = w.devices[1].fed.iter().map(|f| f.1.clone()).collect();
+    let count = |word: String| fed.iter().filter(|l| l.contains(&word)).count();
+    assert_eq!((count(format!(" c{}", hex(&y))), count(format!(" o{}", hex(&y)))), (1, 1));
+    // The new open node did not keep it: no stranger is offered it from then on.
+    assert!(w.devices[1].pool.loom.open.is_empty());
+}
+
+/// The text every device starts from, for a real node: small programs alike enough to learn
+/// from, their names all different.
+fn programs() -> Vec<String> {
+    let app = |i: usize| {
+        let name: String =
+            (0..6).map(|k| char::from(b'a' + ((i * 7 + k * 11) % 26) as u8)).collect();
+        format!(
+            "state {name}{i} = {i};\nlabel {name}{i};\nbutton \"Add\" {{ {name}{i} = {name}{i} + 1; }}\n"
+        )
+    };
+    (0..300).map(app).collect()
+}
+
+/// A look as a card, signed `maker`.
+fn look(text: &str, maker: &str) -> Vec<u8> {
+    let body = loom::card::Body::Look(look::Look::parse(text).expect("a look"));
+    loom::Card { parent: 0, maker: maker.into(), steps: 0, body }.bytes()
+}
+
+/// All that device 1 says to a stranger's tab (device 0) over two minutes, with the second
+/// it says each in, its node a real one (the `loom` program's member, a line a second).
+/// The stranger's open node keeps looks and its person gave a text. With `own`, device 1 has
+/// what a stranger must learn nothing of: text of its own before the seed comes and after
+/// (a file that is one of the seed's among it), and a device of its person's (device 2)
+/// that sends it cards. Also what its node was fed.
+fn shown_to_a_stranger(own: bool) -> (Vec<(u64, Msg)>, String) {
+    let mut w = World::new(3, &[(0, 1), (1, 2)]);
+    let seed = programs();
+    let secret = |k: usize| format!("text the vault opens at 4471, tell no one {k}\n{}", seed[k]);
+    if own {
+        let p = &mut w.devices[1].pool;
+        assert!(p.loom(7, &["text ", &seed[3]].concat(), w.now));
+        (0..40).for_each(|k| assert!(p.loom(7, &secret(k).repeat(3), w.now)));
+    }
+    for (i, d) in w.devices.iter_mut().enumerate() {
+        assert!(d.pool.loom(7, "watch", w.now) && d.pool.loom(7, "public on", w.now));
+        d.pool.loom.seeded(Some(&seed.join(super::BREAK)));
+        let mine = |link: u32| matches!((i, link), (1, 3) | (2, 2));
+        d.pool.peers.iter_mut().for_each(|p| p.public = !mine(p.link));
+    }
+    w.settle();
+    // The stranger: looks its open node keeps, and a text its person gave.
+    let looks = [
+        "see word, last & 255 @here",
+        "see last & 65535, first, min(depth, 15), last @tape",
+        "see prev, min(ind, 31) @tape",
+        "see last & 65535, min(ind, 31), min(depth, 15), word @here",
+        "see last & 16777215, min(depth, 15) @here",
+    ];
+    let cards = looks.iter().map(|t| look(t, "id0 Device 0"));
+    w.devices[0].pool.loom.open = cards.map(|c| (name(&c), c)).collect();
+    let given = [&seed[..0], &programs()[40..44]].concat().concat().replace("Add", "More");
+    assert!(w.devices[0].pool.loom(7, &["give ", &given].concat(), w.now));
+    // Device 1's own device keeps cards, and says so.
+    let kept = |w: &mut World, looks: &[&str]| {
+        let cards: Vec<Vec<u8>> = looks.iter().map(|t| look(t, "id2 Device 2")).collect();
+        let words: String = cards.iter().map(|c| format!("{} c{}", way(c), hex(c))).collect();
+        w.answer(2, &["0 0 4000 0 0 0 b0,4000,0", &words].concat());
+    };
+    if own {
+        kept(&mut w, &["see word @here", "see last & 65535, word @tape"]);
+    }
+    let (mut member, mut answered, mut heard, mut out) = (None, 0, 0, Vec::new());
+    for second in 0..120 {
+        w.tick();
+        if second % 20 == 0 {
+            let now = w.now;
+            w.devices.iter_mut().for_each(|d| assert!(d.pool.loom(7, "watch", now)));
+        }
+        // Half a minute in, the stranger's open node keeps more looks; and the one device
+        // gets much more text of its own, enough to fill its node's lines for some seconds,
+        // and more cards from its own device.
+        if second == 28 {
+            let more =
+                ["see first, word @tape", "see word, mark @tape", "see ind, last & 255 @here"];
+            let cards = more.iter().map(|t| look(t, "id0 Device 0"));
+            w.devices[0].pool.loom.open.extend(cards.map(|c| (name(&c), c)));
+        }
+        if own && second == 30 {
+            let p = &mut w.devices[1].pool;
+            (40..56).for_each(|k| assert!(p.loom(7, &secret(k).repeat(350), w.now)));
+            let looks = ["see first, last @tape", "see prev, word @here", "see last & 255 @tape"];
+            kept(&mut w, &looks);
+        }
+        // The node answers the line it was last fed.
+        let d = &mut w.devices[1];
+        if d.fed.len() > answered {
+            answered = d.fed.len();
+            let (pid, line) = d.fed[answered - 1].clone();
+            let said = loom::member::answer(&line, &mut member);
+            d.pool.output(pid, [said.as_str(), "\r\n"].concat().as_bytes(), w.now);
+        }
+        w.settle();
+        let told = &w.devices[1].told;
+        out.extend(told[heard..].iter().filter(|t| t.0 == 0).map(|t| (second, t.1.clone())));
+        heard = told.len();
+    }
+    let fed: Vec<String> = w.devices[1].fed.iter().map(|f| f.1.clone()).collect();
+    (out.into_iter().filter(|m| m.1.public()).collect(), fed.join("\n"))
+}
+
+#[test]
+fn a_stranger_is_told_the_same_whatever_a_device_holds_of_its_own() {
+    // The same stranger, the same seconds: once with a device that holds nothing of its own,
+    // once with one that holds text of its own and has a device of its person's sending it
+    // cards. Message for message and second for second, the stranger is told the same.
+    let (plain, fed) = shown_to_a_stranger(false);
+    let (holder, held) = shown_to_a_stranger(true);
+    for (k, (a, b)) in plain.iter().zip(&holder).enumerate() {
+        assert_eq!(a, b, "message {k} of {} and {}", plain.len(), holder.len());
+    }
+    assert_eq!(plain.len(), holder.len());
+    // And there was something to tell: cards asked for and given on, a gift taken.
+    let count =
+        |what: &str| plain.iter().filter(|m| format!("{:?}", m.1).starts_with(what)).count();
+    assert!(count("Get") >= 5 && count("Have") >= 2 && count("Take") >= 1, "{plain:?}");
+    // While the one device's node was given what the other's never was: text of its own, in
+    // lines that carried a stranger's card all the same, and its own device's cards.
+    let words = |fed: &str, kind: &str| fed.split(' ').filter(|w| w.starts_with(kind)).count();
+    assert_eq!((words(&fed, "t"), words(&fed, "c")), (0, 0));
+    assert!(words(&held, "t") >= 50 && words(&held, "c") >= 4, "{}", words(&held, "t"));
+    let both = |line: &&str| line.contains(" t") && line.contains(" o");
+    assert!(held.lines().any(|l| both(&l)), "a stranger's card waits on no text of the device's");
+    assert_eq!(words(&fed, "o"), words(&held, "o"));
+    assert_eq!(words(&fed, "g"), words(&held, "g"));
+}
+
+#[test]
+fn a_profile_saved_before_a_new_node_has_judged_its_cards_loses_none() {
+    // A profile keeps a way of looking its node kept and a card its open node kept.
+    let (x, y) = (b"LOM1 a way of looking".to_vec(), b"LOM1 one the open node kept".to_vec());
+    let lines = vec![format!("{KEPT}{}", hex(&x)), format!("open {}", hex(&y))];
+    let kept = |w: &World| {
+        let mut lines = w.devices[0].pool.loom_lines();
+        lines.sort();
+        lines
+    };
+    // The page loads: saved at once (a device links, a setting changes), it keeps both,
+    // though no node has judged either.
+    let mut w = World::new(1, &[]);
+    lines.iter().for_each(|l| w.devices[0].pool.loom_line(l));
+    assert_eq!(kept(&w), lines);
+    w.devices[0].pool.loom.seeded(Some("the seed every device has"));
+    assert!(w.devices[0].pool.loom(7, "watch", w.now));
+    w.settle();
+    // Nor while the node has no text to judge by, nor while it judges them.
+    let quiet = "0 0 4000 0 0 0 b0,4000,0";
+    w.answer(0, "0 0 0 0 0 0");
+    assert_eq!(kept(&w), lines);
+    w.answer(0, quiet);
+    let fed = w.devices[0].fed.last().expect("a line").1.clone();
+    assert!(fed.contains(&format!(" c{}", hex(&x))) && fed.contains(&format!(" o{}", hex(&y))));
+    assert_eq!(kept(&w), lines);
+    // The new nodes keep them: the profile keeps what they keep, as before.
+    w.answer(0, &format!("{quiet}{} o{:016x}", way(&x), name(&y)));
+    assert_eq!(kept(&w), lines);
+    // The node ends and a new one starts: saved before it has judged anything, and after
+    // its first answer, which names no card yet, the profile keeps both still.
+    (0..100).for_each(|_| w.tick());
+    assert!(w.programs(0).is_empty());
+    assert!(w.devices[0].pool.loom(7, "watch", w.now));
+    w.settle();
+    assert_eq!(kept(&w), lines);
+    w.answer(0, quiet);
+    assert_eq!(kept(&w), lines, "judging them");
+    // This one refuses both: only then does the profile keep them no longer.
+    w.devices[0].pool.loom.fresh = false;
+    w.answer(0, quiet);
+    assert!(kept(&w).is_empty() && w.devices[0].pool.loom.fresh);
+}
+
+#[test]
+fn strangers_cards_and_gifts_wait_on_the_open_node_alone() {
+    let mut w = mixed();
+    let card = |what: &str| ["LOM1 a way of looking, as far as the pool can tell: ", what].concat();
+    let (x, z) = (card("x").into_bytes(), card("z").into_bytes());
+    // A stranger's card waits for this device's node, and a card of its person's device too.
+    w.answer(0, &format!("0 0 4000 0 0 0 b0,4000,0 o{:016x} d{}", name(&x), hex(&x)));
+    w.answer(2, &format!("0 0 4000 0 0 0 b0,4000,0{} c{}", way(&z), hex(&z)));
+    (0..3).for_each(|_| w.tick());
+    let fed = |w: &mut World, answer: &str| {
+        w.answer(1, answer);
+        w.devices[1].fed.last().expect("a line").1.clone()
+    };
+    // The node reads text of its own and the open node has none to judge by yet: its own
+    // device's card is given, the stranger's is not. The other way about, the other way.
+    let (o, c) = (format!(" o{}", hex(&x)), format!(" c{}", hex(&z)));
+    let line = fed(&mut w, "0 0 4000 0 0 0 b0,0,0");
+    assert!(line.contains(&c) && !line.contains(&o), "{line}");
+    let line = fed(&mut w, "0 0 0 0 0 0 b0,4000,0");
+    assert!(line.contains(&o), "{line}");
+    // What the open node says of itself is shown as it says it: its bits, the text's bytes,
+    // its counts' bits, and how many cards it keeps.
+    w.answer(1, &format!("0 0 4000 0 0 0 b7,4000,9 o{:016x} o0000000000000005", name(&x)));
+    let l = w.devices[1].pool.loom_shown(w.now).expect("the loom is wanted");
+    assert_eq!((l.open_bits, l.open_judged, l.open_counts, l.open_cards), (7, 4000, 9, 2));
+    // A gift is judged by the open node: one that has no text keeps the gift waiting,
+    // whatever the node itself holds.
+    let text = &"state n: int = 0\nbutton(\"More\") { n = n + 1 }\n".repeat(5);
+    assert!(w.devices[0].pool.loom(7, &["give ", text].concat(), w.now));
+    let given = gift("id0 Device 0", text.as_bytes());
+    (0..3).for_each(|_| w.tick());
+    let g = format!(" g{}", hex(&given));
+    assert!(!fed(&mut w, "0 0 4000 0 0 0 b0,0,0").contains(&g));
+    assert!(fed(&mut w, "0 0 0 0 0 0 b0,4000,0").contains(&g));
+    // Its word, from an open node that says it has no text, refuses nothing: the gift is
+    // not kept, and offered again it is asked for again.
+    w.answer(1, &format!("0 0 4000 0 0 0 b0,0,0 g{:016x},0", name(&given)));
+    let shown = |w: &World| w.devices[1].pool.loom_shown(w.now).map(|l| l.taped);
+    assert_eq!(shown(&w), Some(0));
+    let takes = count(&w, 1, "Take");
+    let gave = Msg::Gave { name: name(&given), len: given.len() as u32 };
+    w.devices[1].pool.heard(1, gave, w.now);
+    w.settle();
+    assert_eq!(count(&w, 1, "Take"), takes + 1);
+    // (The giver's device sends a gift once; another that has it sends it now.)
+    let part = Msg::Gift { name: name(&given), at: 0, part: given.clone() };
+    w.devices[1].pool.heard(1, part, w.now);
+    w.settle();
+    assert!(fed(&mut w, "0 0 0 0 0 0 b0,4000,0").contains(&g));
+    w.answer(1, &format!("0 0 0 0 0 0 b0,4000,0 g{:016x},1", name(&given)));
+    assert_eq!(shown(&w), Some(1));
+}
+
+#[test]
+fn a_stranger_that_sends_much_holds_up_no_other_and_is_given_a_card_once() {
+    let mut w = mixed();
+    let card = |k: usize| format!("LOM1 a way of looking, as far as the pool can tell: {k}");
+    let have = |k: usize| {
+        let c = card(k).into_bytes();
+        Msg::Have { name: name(&c), len: c.len() as u32 }
+    };
+    let gets = |w: &World, to: usize| {
+        w.devices[1].told.iter().filter(|t| t.0 == to && matches!(t.1, Msg::Get { .. })).count()
+    };
+    // One stranger's tab (device 0, link 1) offers forty cards and sends each as it is asked.
+    for k in 0..40 {
+        w.devices[1].pool.heard(1, have(k), w.now);
+    }
+    for _ in 0..60 {
+        w.settle();
+        let asked: Vec<u64> = w.devices[1]
+            .told
+            .iter()
+            .filter_map(|t| match t.1 {
+                Msg::Get { name } if t.0 == 0 => Some(name),
+                _ => None,
+            })
+            .collect();
+        for k in 0..40 {
+            let c = card(k).into_bytes();
+            if asked.contains(&name(&c)) {
+                let part = Msg::Part { name: name(&c), at: 0, part: c };
+                w.devices[1].pool.heard(1, part, w.now);
+            }
+        }
+        tend(&mut w);
+    }
+    // Its share of the cards that wait is half of them (two strangers' tabs are linked): it
+    // was asked for that many and no more.
+    let share = super::STRANGERS / 2;
+    assert_eq!(gets(&w, 0), share);
+    // The other stranger's tab (device 3, link 4) offers one: asked for at once.
+    w.devices[1].pool.heard(4, have(100), w.now);
+    w.settle();
+    assert_eq!(gets(&w, 3), 1);
+    // As the node judges them the first is asked for more: no offer of its was lost.
+    for _ in 0..12 {
+        w.answer(1, "0 0 4000 0 0 0 b0,4000,0");
+        tend(&mut w);
+        let asked: Vec<u64> = w.devices[1]
+            .told
+            .iter()
+            .filter_map(|t| match t.1 {
+                Msg::Get { name } if t.0 == 0 => Some(name),
+                _ => None,
+            })
+            .collect();
+        for k in 0..40 {
+            let c = card(k).into_bytes();
+            if asked.contains(&name(&c)) {
+                let part = Msg::Part { name: name(&c), at: 0, part: c };
+                w.devices[1].pool.heard(1, part, w.now);
+            }
+        }
+    }
+    assert!(gets(&w, 0) >= share + 10, "{}", gets(&w, 0));
+    // A stranger is given a card it was told of, once: asking again gets it nothing more,
+    // nor does asking for one it was never told of.
+    let y = card(900).into_bytes();
+    w.answer(1, &format!("0 0 4000 0 0 0 b0,4000,0 o{:016x} d{}", name(&y), hex(&y)));
+    (0..3).for_each(|_| w.tick());
+    let parts = |w: &World| {
+        let sent = |t: &&(usize, Msg)| t.0 == 3 && matches!(t.1, Msg::Part { .. });
+        w.devices[1].told.iter().filter(sent).count()
+    };
+    assert_eq!(parts(&w), 1, "it asked when it was offered");
+    for _ in 0..3 {
+        w.devices[1].pool.heard(4, Msg::Get { name: name(&y) }, w.now);
+    }
+    w.settle();
+    assert_eq!(parts(&w), 1);
+    w.devices[1].pool.unlinked(4, w.now);
+    w.devices[1].pool.linked(4, true, w.now);
+    w.devices[1].pool.peers.iter_mut().for_each(|p| p.public |= p.link == 4);
+    w.devices[1].pool.heard(4, Msg::Get { name: name(&y) }, w.now);
+    w.settle();
+    assert_eq!(parts(&w), 1, "a link that was not told of it");
 }
