@@ -13,7 +13,8 @@
 //! ```
 //!
 //! (the word being written and the one before it: what followed these two, earlier in this
-//! text). There is no loop, no memory but the registers, no call out and no number that is not
+//! text). Those two registers every device knows ([`KNOWN`]), so `see prev, word @here` is
+//! the same look: a known register read and given no rule has its known one. There is no loop, no memory but the registers, no call out and no number that is not
 //! whole, so a look always ends, costs at most [`NODES`] steps a byte, and gives the same sights
 //! on every device: a stranger's look can be run as it comes. What it sees before a byte never
 //! depends on that byte or any after it.
@@ -31,8 +32,9 @@ mod print;
 #[cfg(test)]
 mod tests;
 
-pub use code::{Code, Machine};
+pub use code::{Code, Machine, State};
 pub use lang::{Diag, Span};
+pub use parse::KNOWN;
 
 /// The most registers of a look, the most things it sees, the most nodes in all its rules, the
 /// most bytes of its text, and how far back `back` reaches.

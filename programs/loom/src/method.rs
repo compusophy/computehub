@@ -174,10 +174,11 @@ fn wordy(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-/// A text as a method reads it, a byte at a time: where the line and the word began, the word
-/// before and the line's first, the brackets open, whether a quote is, and the last mark.
-pub(crate) struct Scan<'a> {
-    text: &'a [u8],
+/// A text as a method reads it, a byte at a time: where it is, where the line and the word
+/// began, the word before and the line's first, the brackets open, whether a quote is, and the
+/// last mark. It holds nothing of the text, which is given at each step and may have grown.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Scan {
     at: usize,
     line: usize,
     word: Option<usize>,
@@ -188,15 +189,10 @@ pub(crate) struct Scan<'a> {
     mark: u8,
 }
 
-impl<'a> Scan<'a> {
-    pub(crate) fn new(text: &'a [u8]) -> Scan<'a> {
-        let (at, line, word, prev, first) = (0, 0, None, (0, 0), None);
-        Scan { text, at, line, word, prev, first, depth: 0, quote: false, mark: 0 }
-    }
-
-    /// The next byte is read.
-    pub(crate) fn step(&mut self) {
-        let Some(&b) = self.text.get(self.at) else { return };
+impl Scan {
+    /// The next byte of `text` is read.
+    pub(crate) fn step(&mut self, text: &[u8]) {
+        let Some(&b) = text.get(self.at) else { return };
         if wordy(b) {
             self.word.get_or_insert(self.at);
         } else {
@@ -219,15 +215,15 @@ impl<'a> Scan<'a> {
         self.at += 1;
     }
 
-    /// What `m` sees here: its parts' sights, hashed together (FNV-1a).
-    pub(crate) fn sight(&self, m: &Method) -> u64 {
+    /// What `m` sees here in `t`: its parts' sights, hashed together (FNV-1a).
+    pub(crate) fn sight(&self, t: &[u8], m: &Method) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let mut eat = |bytes: &[u8]| {
             for &b in bytes.iter().chain(&[0xff]) {
                 h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
             }
         };
-        let (t, at) = (self.text, self.at);
+        let at = self.at.min(t.len());
         let back = |n: usize| &t[at.saturating_sub(n)..at];
         for (k, part) in m.parts.iter().enumerate() {
             eat(&[k as u8]);
@@ -285,55 +281,29 @@ impl Method {
     /// what this method sees there, so a device counts the same after both. None for the few
     /// methods whose look would be too long.
     pub fn look(&self) -> Option<Look> {
-        const RULES: [(&str, &str); 11] = [
-            ("word", "word = wordy ? mix(word, b) : 0"),
-            ("prev", "prev = !wordy && word ? word : prev"),
-            ("first", "first = nl ? 0 : !wordy && word && !first ? word : first"),
-            ("col", "col = nl ? 0 : col + 1"),
-            (
-                "line",
-                "line = nl ? 0 : line * 1099511628211 + b + 1 \
-                 - (col >= 24 ? (back(24) + 1) * 2785380968597940833 : 0)",
-            ),
-            ("ind", "ind = nl ? 0 : ind == col && b == ' ' ? ind + 1 : ind"),
-            ("depth", "depth = open ? min(depth + 1, 255) : close ? max(depth, 1) - 1 : depth"),
-            ("quote", "quote = nl ? 0 : b == '\"' ? !quote : quote"),
-            ("mark", "mark = wordy || blank || nl ? mark : b"),
-            ("last", "last = last << 8 | b"),
-            ("far", "far = far << 8 | last >> 56"),
-        ];
-        // The bytes of a run of n as a mask, and what each part sees with the registers it needs.
+        // The bytes of a run of n as a mask; each part by a register every device knows.
         let mask = |n: u8| if n >= 8 { u64::MAX } else { (1u64 << (8 * n)) - 1 };
-        let mut needs: Vec<&str> = Vec::new();
-        let mut seen: Vec<String> = Vec::new();
-        for part in &self.parts {
-            let (regs, sees): (&[&str], String) = match *part {
-                Part::Last(8) => (&["last"], "last".into()),
-                Part::Last(n) => (&["last"], format!("last & {}", mask(n))),
-                Part::Skip(n, gap) if n + gap <= 8 => {
-                    (&["last"], format!("last >> {} & {}", 8 * gap, mask(n)))
-                }
-                Part::Skip(n, 8) => (&["last", "far"], format!("far & {}", mask(n))),
-                Part::Skip(n, gap) => {
-                    let (down, up) = (8 * gap, 64 - 8 * u32::from(gap));
-                    (&["last", "far"], format!("(last >> {down} | far << {up}) & {}", mask(n)))
-                }
-                Part::Word => (&["word"], "word".into()),
-                Part::Prev => (&["word", "prev"], "prev".into()),
-                Part::First => (&["word", "first"], "first".into()),
-                Part::Line => (&["col", "line"], "line".into()),
-                Part::Indent => (&["col", "ind"], "min(ind, 31)".into()),
-                Part::Column => (&["col"], "min(col, 63)".into()),
-                Part::Depth => (&["depth"], "min(depth, 15)".into()),
-                Part::Quote => (&["quote"], "quote".into()),
-                Part::Mark => (&["mark"], "mark".into()),
-            };
-            needs.extend(regs);
-            seen.push(sees);
-        }
-        let rules = RULES.iter().filter(|r| needs.contains(&r.0));
-        let mut text: String = rules.map(|r| format!("{}; ", r.1)).collect();
-        text += &format!("see {} @{}", seen.join(", "), if self.here { "here" } else { "tape" });
-        Look::parse(&text).ok()
+        let sees = |part: &Part| match *part {
+            Part::Last(8) => "last".into(),
+            Part::Last(n) => format!("last & {}", mask(n)),
+            Part::Skip(n, gap) if n + gap <= 8 => format!("last >> {} & {}", 8 * gap, mask(n)),
+            Part::Skip(n, 8) => format!("far & {}", mask(n)),
+            Part::Skip(n, gap) => {
+                let (down, up) = (8 * gap, 64 - 8 * u32::from(gap));
+                format!("(last >> {down} | far << {up}) & {}", mask(n))
+            }
+            Part::Word => "word".into(),
+            Part::Prev => "prev".into(),
+            Part::First => "first".into(),
+            Part::Line => "line".into(),
+            Part::Indent => "min(ind, 31)".into(),
+            Part::Column => "min(col, 63)".into(),
+            Part::Depth => "min(depth, 15)".into(),
+            Part::Quote => "quote".into(),
+            Part::Mark => "mark".into(),
+        };
+        let seen: Vec<String> = self.parts.iter().map(sees).collect();
+        let place = if self.here { "here" } else { "tape" };
+        Look::parse(&format!("see {} @{place}", seen.join(", "))).ok()
     }
 }

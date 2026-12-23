@@ -20,5 +20,6 @@ path = "src/main.rs"
 compusophy-applang.workspace = true
 compusophy-applang-syntax.workspace = true
 compusophy-coder.workspace = true
+compusophy-look.workspace = true
 compusophy-loom.workspace = true
 compusophy-tiny.workspace = true

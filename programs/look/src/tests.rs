@@ -43,6 +43,19 @@ fn a_look_reads_back_as_it_is_written() {
         assert_eq!(&look.text(), text, "one look, one text");
         assert!(look.fits());
     }
+    // A register every device knows needs no rule: the look written holds it, and those its
+    // rule reads; one given a rule here is this look's own.
+    let known = Look::parse("see prev, min(ind, 31) @here").unwrap();
+    assert_eq!(
+        known.text(),
+        "word = wordy ? mix(word, b) : 0; prev = !wordy && word ? word : prev; \
+         col = nl ? 0 : col + 1; ind = nl ? 0 : ind == col && b == ' ' ? ind + 1 : ind; \
+         see prev, min(ind, 31) @here"
+    );
+    assert_eq!(Look::parse(&known.text()).unwrap(), known);
+    let own = Look::parse("word = b; see prev @tape").unwrap();
+    assert_eq!(own.text(), "prev = !wordy && word ? word : prev; word = b; see prev @tape");
+    assert!(crate::KNOWN.iter().all(|k| Look::parse(&format!("see {} @tape", k.0)).is_ok()));
     // Written loosely, it is the same look: new lines, comments, brackets that say nothing.
     let loose = "# the word\nword = (wordy) ? mix(word, (b)) : 0\n\nsee word@tape;";
     let look = Look::parse(loose).unwrap();
@@ -57,7 +70,7 @@ fn a_look_reads_back_as_it_is_written() {
 
 #[test]
 fn every_failure_has_its_code_and_its_place() {
-    let cases: [(&str, u16, usize); 18] = [
+    let cases: [(&str, u16, usize); 20] = [
         ("a = 1 $ 2; see a @tape", codes::UNEXPECTED_CHAR, 6),
         ("a = 99999999999999999999; see a @tape", codes::BAD_NUMBER, 4),
         ("a = b == 'ab'; see a @tape", codes::BAD_CHAR, 9),
@@ -74,6 +87,8 @@ fn every_failure_has_its_code_and_its_place() {
         ("nl = 1; see nl @tape", codes::BAD_REGISTER, 0),
         ("a = min(1); see a @tape", codes::BAD_CALL, 4),
         ("a = 1; see a + b @tape", codes::SEES_AHEAD, 15),
+        ("see word + b @tape", codes::SEES_AHEAD, 11),
+        ("see prev, depht @tape", codes::UNKNOWN_NAME, 10),
         ("a = 1; see wordy @tape", codes::SEES_AHEAD, 11),
         ("a = 1", codes::BAD_SEE, 5),
     ];

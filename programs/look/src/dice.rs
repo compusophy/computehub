@@ -7,25 +7,21 @@
 
 use crate::{Class, Expr, Look, Op, SEEN, rename};
 
-/// The ways of looking every device knows from the start: each sees one thing.
-const KNOWN: [&str; 12] = [
-    "word = wordy ? mix(word, b) : 0; see word @tape",
-    "word = wordy ? mix(word, b) : 0; prev = !wordy && word ? word : prev; see prev @tape",
-    "word = wordy ? mix(word, b) : 0; \
-     first = nl ? 0 : !wordy && word && !first ? word : first; see first @tape",
-    "col = nl ? 0 : col + 1; \
-     line = nl ? 0 : line * 1099511628211 + b + 1 \
-     - (col >= 24 ? (back(24) + 1) * 2785380968597940833 : 0); see line @tape",
-    "col = nl ? 0 : col + 1; ind = nl ? 0 : ind == col && b == ' ' ? ind + 1 : ind; \
-     see min(ind, 31) @tape",
-    "col = nl ? 0 : col + 1; see min(col, 63) @tape",
-    "depth = open ? min(depth + 1, 255) : close ? max(depth, 1) - 1 : depth; \
-     see min(depth, 15) @tape",
-    "quote = nl ? 0 : b == '\"' ? !quote : quote; see quote @tape",
-    "mark = wordy || blank || nl ? mark : b; see mark @tape",
-    "last = last << 8 | b; see last & 255 @tape",
-    "last = last << 8 | b; see last & 65535 @tape",
-    "last = last << 8 | b; far = far << 8 | last >> 56; see far & 255 @tape",
+/// The ways of looking every device knows from the start: each sees one thing, by a register
+/// every device knows ([`crate::KNOWN`]).
+const WAYS: [&str; 12] = [
+    "see word @tape",
+    "see prev @tape",
+    "see first @tape",
+    "see line @tape",
+    "see min(ind, 31) @tape",
+    "see min(col, 63) @tape",
+    "see min(depth, 15) @tape",
+    "see quote @tape",
+    "see mark @tape",
+    "see last & 255 @tape",
+    "see last & 65535 @tape",
+    "see far & 255 @tape",
 ];
 
 /// The bytes a new rule may wait for.
@@ -61,9 +57,10 @@ fn reads(e: &Expr) -> Vec<usize> {
 }
 
 impl Look {
-    /// The ways of looking every device knows from the start (see [`KNOWN`]).
+    /// The ways of looking every device knows from the start: each sees one thing, by a
+    /// register every device knows ([`crate::KNOWN`]).
     pub fn known() -> Vec<Look> {
-        KNOWN.iter().filter_map(|t| Look::parse(t).ok()).collect()
+        WAYS.iter().filter_map(|t| Look::parse(t).ok()).collect()
     }
 
     /// A name no register here has: `base`, or `base` and a number.
@@ -132,7 +129,7 @@ impl Look {
 
     /// The register that hashes the word being written, made if this look has none.
     fn word(&mut self) -> usize {
-        let known = Look::parse(KNOWN[0]).ok();
+        let known = Look::parse(WAYS[0]).ok();
         match known.and_then(|k| Some((self.import(&k, k.see.first()?), k))) {
             Some((Expr::Reg(r), _)) => r,
             _ => 0,
@@ -254,14 +251,14 @@ impl Look {
     fn part(&mut self, dice: Dice) -> Option<Expr> {
         let mask = |n: usize| (1u64 << (8 * n)) - 1;
         let text = match dice(12) {
-            0..=2 => format!("last = last << 8 | b; see last & {} @tape", mask(1 + dice(5))),
+            0..=2 => format!("see last & {} @tape", mask(1 + dice(5))),
             3 => {
                 let (n, gap) = (1 + dice(2), 1 + dice(4));
-                format!("last = last << 8 | b; see last >> {} & {} @tape", 8 * gap, mask(n))
+                format!("see last >> {} & {} @tape", 8 * gap, mask(n))
             }
             // The word, the one before, the line's first, the line, the indent, the column,
             // the depth, and a quote or the last mark.
-            at => KNOWN[(at - 4).min(7) + usize::from(at == 11 && dice(2) == 0)].into(),
+            at => WAYS[(at - 4).min(7) + usize::from(at == 11 && dice(2) == 0)].into(),
         };
         let from = Look::parse(&text).ok()?;
         Some(self.import(&from, from.see.first()?))

@@ -199,6 +199,119 @@ sight overrules a rarer, better one), and making a method defer more to the plai
 to 1.196 to 1.373 as it defers 3 and 100 times more). So a method should say what it sees
 outright and the mix should choose between them, as now; the mix stays.
 
+## Cards that are free programs: looks
+
+compusophy, 2026-12-23, of litelite's `modlite` and localharness's `rustlite`: "tell me what a
+card language takes", then "keep going". A method can say only what its eleven parts say. A
+**look** (`programs/look`) is a card that is a program, so anyone and anything can write a way
+of looking nobody thought of: the dice, a person, a model.
+
+```text
+word = wordy ? mix(word, b) : 0; prev = !wordy && word ? word : prev; see prev, word @here
+```
+
+A look is a few registers, whole numbers that start at 0. Each has a rule, and at every byte
+read all of them change at once, each by its rule, which may read the byte (`b`), what kind of
+byte it is (`wordy`, `letter`, `digit`, `upper`, `lower`, `blank`, `nl`, `open`, `close`),
+bytes read earlier (`back(3)`) and every register as it was before this byte. Then one line
+says what is seen before the next byte (up to four things) and where it is to have been seen:
+`@tape`, all the text a device learns from, or `@here`, only earlier in the text being read.
+The device counts what followed each sight in its own text, as for a method. Eleven registers
+every device knows (`word`, `prev`, `first`, `col`, `ind`, `line`, `depth`, `quote`, `mark`,
+`last`, `far`) need no rule: `see prev, word @here` is the look above, and the look written
+holds their rules, so a card says all it is.
+
+What it cannot do is the point. No loop, no memory but twelve registers, no call out, no number
+that is not whole: a look always ends, costs at most 160 small steps a byte, and sees the same
+on every device, so a stranger's look can be run as it comes. What it sees before a byte never
+depends on that byte or any after it: the line that sees may not read `b`. Its text parses with
+coded, spanned failures and writes itself one way (a card is its text, so one look has one
+name); it runs on a small interpreter, which the bootable node will need anyway. Compiling a
+look to wasm for the tab was the plan and is not needed: the interpreter is a third of a try's
+cost, the counting two thirds.
+
+**Check 1: every method is a look.** `Method::look` writes a method as the look it is. 198
+methods (each part alone in both places, the ten seeds, 150 changed by chance) give every byte
+of a text exactly the same chance as their looks, and on the laptop the eight methods a node
+kept after 960 tries read the test text in the same bits as looks, byte for byte (1.142642 and
+1.142642), at 1.3 to 1.5 times the cost.
+
+**Check 2: dice over programs beat dice over parts.** The dice change a look a little: half
+the time as a method changes (a known thing more, fewer or another to see, the other place),
+else a thing another kept look sees, a new register after one of six shapes (a number held
+since something happened, a count of it, a hash of what came with it, the last few of it,
+whether it happened an odd number of times, a hash of a run), a thing seen made coarser, a
+number, a kind of byte or a register in a rule made another. On the laptop, one thread, the
+same 1.5 MB of programs, three seeds, 8 cards kept, bits a byte on the 32 KB held out for
+testing:
+
+| tries | a node that changes methods | one that changes looks |
+|---|---|---|
+| 200 | 1.165, 1.144, 1.146 | 1.128, 1.160, 1.138 |
+| 1,000 | 1.144, 1.126, 1.129 | 1.116, 1.128, 1.115 |
+| 2,000 | 1.146, 1.124, 1.129 | 1.104, 1.109, 1.092 |
+
+The methods are flat by 1,000 tries: there are only so many, and a node has soon tried every
+one near what it keeps (its last 1,000 tries take seconds, nearly all of them seen before).
+The looks are still falling at 2,000, 2.8% under, and at 4,000 (an earlier run) at 1.118,
+1.097 and 1.098. What the dice wrote that no method says: `r = !wordy ? mix(r, b) : 0` (the
+run of marks and spaces being read), `r = wordy && !word ? r << 8 | mark : r` (the marks that
+stood before each of the last words), `r = letter ? 0 : !wordy && word ? word : r` (the word
+just ended, held while the marks after it are read), a count of the blanks in the line.
+
+**The rule to keep a card got stricter**, from what the browser showed: a look and the method
+it is like were both kept. The mix starts every card at the same weight, so the same card
+twice is that card weighed twice, which saves a few bits and says nothing new; a method could
+not be offered twice, a look can be written many ways. Now a card that reads the judged text
+exactly as a kept one does is refused outright, and a card more must save more than weighing
+any kept card twice would. Measured, it moves neither arm (the numbers above are under it);
+what a node keeps is eight different ideas, not four and their near copies.
+
+**Counting got faster.** A way of looking's counts were an ordered map; they are an open
+table of their own now (`programs/loom/src/counts.rs`), the same counts in about half the
+time: a node on the laptop makes seven tries a second where it made four.
+
+**Does a model write better looks than dice?** No, at twelve times the cost (`lab`'s
+`writers`). A look is text, so a model can be asked for one: Qwen4-35B on the PC's 3090 (the
+node on the laptop, as two devices would be) was shown what a look is, 1,500 bytes of the text,
+the ways kept, and the sixteen places where the node's mix still guesses worst, and asked for
+eight new looks at a time; the node's own dice went on while it thought. Whoever wrote a look,
+the node kept it by the one rule and its ledger credited the maker. Ten minutes, the same
+seed: the dice alone ended at 1.101 bits a byte (75 kept of 7,032 tries); the dice with the
+model at 1.102 (dice 48 kept of 5,645, the model 4 of 485: the same one in a hundred and
+twenty, from under one look a second where the dice make ten), the model credited with 435 of
+the 6,100 bits the search saved. Nine in ten of the lines it wrote were looks. Allowed to
+think first (1,500 tokens of it, fifteen minutes), it wrote 85 looks and none was kept, where
+the dice beside it kept 83 of 9,554. What it thought of, the dice do not: whether the text is
+inside a comment, inside a string, the byte that ended the last word. So the door is open to
+any device with a model, the rule protects the node from whatever comes through it, and for
+now a model's guess is worth one throw of the dice. One model, one way of asking, one seed:
+a measure, not a verdict.
+
+**The loom writes** (`programs/loom/src/write.rs`, `lab`'s `says`). Reading gives each byte
+that came a chance; writing gives every byte that could come next one, by the same counts,
+cards and mix, and draws. The bits a writer spends on a text it is given are the bits the
+node's mix spends reading it (a test holds them to a thousandth). After 1,500 tries on the
+laptop (1.110 bits a byte), begun with a comment and `state `, it writes:
+
+```text
+state level = 0;
+state turn = 1;                                 // the last.
+fn scene() {
+  let l = la[0];
+  ...
+  label "Result: " + room to 5 using {
+    if own[i] == w { return false; }
+    let c = (i % 3) * 40;
+  }
+  if speed == 0 { return "K"; }
+  let cells = [-1; 36];
+```
+
+Lines of the language, each likely after the last, and no program: it knows what code looks
+like a line at a time and nothing of what a program is for. At a low heat it falls into
+saying one line again and again. It is not held to applang's parser yet.
+
 ## In the OS
 
 The loom is the colony's second problem, beside Circles (`programs/pool/src/loom.rs`, the `loom`
@@ -253,9 +366,11 @@ public.rs`):
   messages leave and the one where they come in. No trail crosses, so a stranger neither starts
   nor keeps going a node here.
 - It is never pinned, bonded or kept.
-- Only methods are offered to it or given: they hold no text. Never a network, which is trained
-  on the device's own text and may remember it. A card of more than 512 bytes is not taken from
-  one.
+- Only ways of looking are offered to it or given, methods and looks: they hold no text.
+  Never a network, which is trained on the device's own text and may remember it. A card of
+  more than 512 bytes is not taken from one (a look is at most 400 bytes of text: what a
+  stranger's look can carry in its numbers is its writer's to give, and it is run with no
+  loop, no memory and no way out).
 - What a stranger sends can use up only a stranger's share: 256 offers a link, 16 cards waiting
   to be judged (after the person's own devices' cards), 60 messages a second, past which the
   link is closed. A name is held to be seen only once its card came whole, so offering it and

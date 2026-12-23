@@ -60,7 +60,7 @@ const STEPS: u64 = 500;
 /// The most characters of a maker's name and of a method's or a look's text, and the most cards
 /// and makers a node's answer names.
 const NAME: usize = 40;
-const METHOD: usize = 448;
+const METHOD: usize = 400;
 const SHOWN: usize = 32;
 
 /// The seed text: not wanted yet, wanted (the hub fetches it), being fetched, or here (or not

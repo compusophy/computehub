@@ -77,6 +77,33 @@ pub fn held(c: &corpus::Corpus, tok: &Tokenizer, ctx: usize) -> Vec<Vec<u32>> {
     out
 }
 
+/// The files under `dir` ending in `suffix`, in their paths' order, until `most` bytes.
+pub fn files(dir: &std::path::Path, suffix: &str, most: usize) -> Vec<Vec<u8>> {
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.to_string_lossy().ends_with(suffix) {
+                paths.push(p);
+            }
+        }
+    }
+    paths.sort();
+    let (mut out, mut size) = (Vec::new(), 0);
+    for p in paths {
+        let Ok(text) = std::fs::read(&p) else { continue };
+        if size + text.len() > most {
+            break;
+        }
+        size += text.len();
+        out.push(text);
+    }
+    out
+}
+
 /// The committed data (the corpus's manifest, the results), from the root.
 pub const DATA: &str = "programs/lab/data";
 /// What is never committed (checkpoints, logs, samples), from the root: git ignores it.

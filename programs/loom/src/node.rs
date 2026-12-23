@@ -2,9 +2,11 @@
 //! rules. It asks no one and answers to no one.
 //!
 //! - **Keep** ([`Node::hear`]): a card, its own or one heard, is kept only if the node's mix
-//!   then reads the judged text in fewer bits, by more than [`MARGIN`]; in its parent's place
-//!   if that reads as well. Its maker is credited with the bits saved. Past what the node can
-//!   hold, the card it would miss least goes.
+//!   then reads the judged text in fewer bits, by more than [`MARGIN`], and in fewer than it
+//!   would with any card it keeps weighed twice (a card more is a weight more: saying again
+//!   what a kept card says is no news); in its parent's place if that reads as well. Its maker
+//!   is credited with the bits saved. Past what the node can hold, the card it would miss
+//!   least goes.
 //! - **Tell** ([`Node::news`]): what it kept, to each neighbor that has not heard.
 //! - **Work**: it trains a network further ([`Node::train`]), half the time the best it knows
 //!   and half the time a new one, and offers the child to itself by the rule above
@@ -14,8 +16,10 @@
 //!   little by chance (as a method, or as a look: a program, which can become what no method
 //!   is), offered by the same rule.
 //!
-//! A card that only repeats what the node's cards know saves no bits and is refused, so what is
-//! kept differs: who learns what, and which ways of looking last, is nobody's decision.
+//! A card that only repeats what the node's cards know saves no bits and is refused (one that
+//! reads the judged text exactly as a kept card does is refused outright: the mix would weigh
+//! the same reading twice), so what is kept differs: who learns what, and which ways of
+//! looking last, is nobody's decision.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -64,7 +68,7 @@ pub struct Kept {
     pub name: u64,
     pub card: Card,
     judged: Vec<f32>,
-    counts: Counts,
+    pub(crate) counts: Counts,
 }
 
 /// The line a node is working: the card it goes on from, the training, the card's steps since
@@ -89,7 +93,7 @@ pub struct Node {
     /// Whether this node changes what it keeps as looks (programs) or as methods.
     pub looks: bool,
     seen: BTreeSet<u64>,
-    counts: Ngram,
+    pub(crate) counts: Ngram,
     counted: BTreeSet<u64>,
     learn: Vec<u64>,
     judge: Vec<Vec<u32>>,
@@ -139,7 +143,7 @@ impl Node {
 
     /// After new text: the judged text and every chance given on it, again, and every kept
     /// method's counts.
-    fn settle(&mut self) {
+    pub(crate) fn settle(&mut self) {
         if self.settled {
             return;
         }
@@ -203,6 +207,16 @@ impl Node {
         (self.spend(None, None), self.own.len())
     }
 
+    /// The judged text as bytes, and the bits this node's mix spends on each: where it still
+    /// guesses worst, for whoever would write a card to help there.
+    pub fn costs(&mut self) -> (Vec<u8>, Vec<f32>) {
+        self.settle();
+        let mut cards: Vec<&[f32]> = vec![&self.own];
+        cards.extend(self.kept.iter().map(|k| k.judged.as_slice()));
+        let text = self.judge.iter().flat_map(|w| w.iter().skip(1).map(|t| *t as u8)).collect();
+        (text, mix::each(&cards))
+    }
+
     /// A card, this node's own or one heard: whether it was kept (see the top).
     pub fn hear(&mut self, card: Card) -> bool {
         self.settle();
@@ -217,15 +231,24 @@ impl Node {
         }
         let counts = self.count(&card);
         let judged = self.read(&card, &counts, &self.judge, &self.own);
+        // A card that gives every judged byte the chance a kept card gives it is that card
+        // written another way: twice in the mix it would only be weighed twice.
+        if self.kept.iter().any(|k| k.judged == judged) {
+            return false;
+        }
         let before = self.spend(None, None);
+        // A card more is a weight more for what it says. What weighing a kept card twice would
+        // save is no news: a card more has to save more than that.
+        let again = self.kept.iter().map(|k| self.spend(Some(&k.judged), None));
+        let twice = again.fold(before, f64::min);
         let added = self.spend(Some(&judged), None);
         let parent = self.kept.iter().position(|k| k.name == card.parent);
         let swapped = parent.map(|k| self.spend(Some(&judged), Some(k)));
-        let (after, out) = match swapped {
-            Some(s) if s <= added + MARGIN * before => (s, parent),
-            _ => (added, None),
+        let (after, out, held) = match swapped {
+            Some(s) if s <= added + MARGIN * before => (s, parent, before),
+            _ => (added, None, twice),
         };
-        if before - after < MARGIN * before {
+        if held - after < MARGIN * before {
             return false;
         }
         if let Some(k) = out {

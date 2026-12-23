@@ -530,3 +530,61 @@ fn how_long_a_count_takes() {
         code.cost()
     );
 }
+
+#[test]
+fn the_loom_writes_by_the_mix_it_reads_by() {
+    // Texts with names of their own, as a node learns them, with a network and ways kept.
+    let named = |i: usize| {
+        let name: String =
+            (0..6).map(|k| char::from(b'a' + ((i * 7 + k * 11) % 26) as u8)).collect();
+        format!(
+            "state {name}{i} = {i};\nlabel {name}{i};\nbutton \"Add\" {{ {name}{i} = {name}{i} + 1; }}\n"
+        )
+    };
+    let mut node = Node::new("a", Limits { keep: 6, ..LIMITS }, 3, 1);
+    node.looks = true;
+    (0..200).for_each(|i| node.learn(named(i).as_bytes()));
+    assert!(node.hear(card(5)) || node.work(30) || !node.kept.is_empty() || node.propose());
+    (0..40).for_each(|_| _ = node.propose());
+    let kinds = |n: &Node| {
+        let looks = n.kept.iter().filter(|k| k.card.look().is_some()).count();
+        (looks, n.kept.iter().filter(|k| k.card.method().is_some()).count())
+    };
+    assert!(kinds(&node).0 + kinds(&node).1 >= 2, "ways of looking kept: {:?}", kinds(&node));
+    // A text it has not seen: the bits a writer spends, given it a byte at a time, are the
+    // bits the node's mix spends reading it.
+    let unseen = named(977);
+    let window = crate::tape::tokens(unseen.as_bytes());
+    let windows = std::slice::from_ref(&window);
+    let base = node.counted(windows);
+    let read: Vec<Vec<f32>> = node.kept.iter().map(|k| node.chances(k, windows, &base)).collect();
+    let mut cards: Vec<&[f32]> = vec![&base];
+    cards.extend(read.iter().map(Vec::as_slice));
+    let reading = mix::bits(&cards);
+    let mut w = node.writer();
+    let writing: f64 = unseen.bytes().map(|b| w.push(b)).sum();
+    assert!((writing - reading).abs() < 1e-3 * reading, "{writing} written, {reading} read");
+    assert_eq!(w.text(), unseen.as_bytes());
+    // Every next token has a chance, and they are all the chance there is.
+    let spread = w.spread();
+    assert!(spread.len() == crate::VOCAB && spread.iter().all(|p| *p > 0.0));
+    assert!((spread.iter().sum::<f32>() - 1.0).abs() < 0.01, "{}", spread.iter().sum::<f32>());
+    // Begun as its texts begin, it goes on as they go: the likeliest byte each time writes
+    // lines of the kind it learned, in the words it learned.
+    let mut w = node.writer();
+    let begun = "state zebra9 = 9;\nlabel ";
+    begun.bytes().for_each(|b| _ = w.push(b));
+    let mut rng = tiny::Rng::new(1);
+    (0..60).for_each(|_| _ = w.draw(0.0, &mut rng));
+    let wrote = String::from_utf8_lossy(&w.text()[begun.len()..]).into_owned();
+    let learned = ["state ", "label ", "button "].iter().any(|word| wrote.contains(word));
+    assert!(learned && wrote.contains(";\n") && wrote.is_ascii(), "{wrote}");
+    // By chance it is another text each time, and the same for the same seed.
+    let by_chance = |seed: u64, node: &mut Node| {
+        let (mut w, mut rng) = (node.writer(), tiny::Rng::new(seed));
+        (0..80).for_each(|_| _ = w.draw(1.0, &mut rng));
+        w.text().to_vec()
+    };
+    assert_eq!(by_chance(7, &mut node), by_chance(7, &mut node));
+    assert_ne!(by_chance(7, &mut node), by_chance(8, &mut node));
+}

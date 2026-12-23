@@ -12,22 +12,35 @@ pub const SHARE: f64 = 0.05;
 /// The bits the mix of `cards` spends on a text: each card's chances for the text's bytes, in
 /// turn. No cards: none.
 pub fn bits(cards: &[&[f32]]) -> f64 {
+    let mut bits = 0.0;
+    read(cards, |b| bits += b);
+    bits
+}
+
+/// The bits the mix of `cards` spends on each byte of a text, in turn.
+pub fn each(cards: &[&[f32]]) -> Vec<f32> {
+    let mut out = Vec::new();
+    read(cards, |b| out.push(b as f32));
+    out
+}
+
+/// Reads a text with the mix of `cards`: `spent` of the bits each byte cost, in turn.
+fn read(cards: &[&[f32]], mut spent: impl FnMut(f64)) {
     let n = cards.len();
     if n == 0 {
-        return 0.0;
+        return;
     }
     let mut each: Vec<_> = cards.iter().map(|c| c.iter()).collect();
     let mut w = vec![1.0 / n as f64; n];
     let mut p = vec![0.0; n];
-    let mut bits = 0.0;
     loop {
         // Each card's chance for the next byte: the text ends where the shortest card's do.
         for (p, c) in p.iter_mut().zip(&mut each) {
-            let Some(&c) = c.next() else { return bits };
+            let Some(&c) = c.next() else { return };
             *p = f64::from(c);
         }
         let mix: f64 = w.iter().zip(&p).map(|(w, p)| w * p).sum::<f64>().max(1e-300);
-        bits -= mix.log2();
+        spent(-mix.log2());
         for (w, p) in w.iter_mut().zip(&p) {
             *w = (1.0 - SHARE) * *w * p / mix + SHARE / n as f64;
         }

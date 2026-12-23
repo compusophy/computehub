@@ -35,10 +35,12 @@ pub mod tape;
 mod tests;
 pub mod view;
 pub mod way;
+pub mod write;
 
 pub use card::Card;
 pub use node::{Limits, Node};
 pub use tape::Tape;
+pub use write::Writer;
 
 /// The tokens a card reads: the 256 bytes and the end of a text.
 pub const VOCAB: usize = 257;

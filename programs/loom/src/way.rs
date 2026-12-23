@@ -2,7 +2,7 @@
 //! Either gives one sight before each byte, and what a device counts after a sight, and the
 //! chances it then gives, are the same for both.
 
-use look::{Code, Machine};
+use look::{Code, State};
 
 use crate::card::{Body, Card, LEAST};
 use crate::method::{Counts, Method, Scan, bytes};
@@ -13,31 +13,15 @@ pub enum Way<'a> {
     Look(Code),
 }
 
-/// A way of looking at one place in one text.
-enum Reader<'a> {
-    Scan(Scan<'a>, &'a Method),
-    Machine(Machine<'a>, &'a [u8], usize),
-}
+/// Where a way of looking is in a text: what it remembers of what it has read. It holds
+/// nothing of the way or the text, so it can be kept beside a text that grows.
+#[derive(Clone, Debug)]
+pub struct Place(At);
 
-impl Reader<'_> {
-    /// What is seen before the next byte.
-    fn sight(&mut self) -> u64 {
-        match self {
-            Reader::Scan(scan, method) => scan.sight(method),
-            Reader::Machine(machine, text, at) => machine.sight(text, *at),
-        }
-    }
-
-    /// The next byte is read.
-    fn step(&mut self) {
-        match self {
-            Reader::Scan(scan, _) => scan.step(),
-            Reader::Machine(machine, text, at) => {
-                machine.step(text, *at);
-                *at += 1;
-            }
-        }
-    }
+#[derive(Clone, Debug)]
+enum At {
+    Scan(Scan),
+    Machine(State, usize),
 }
 
 impl<'a> Way<'a> {
@@ -58,10 +42,32 @@ impl<'a> Way<'a> {
         }
     }
 
-    fn reader<'t>(&'t self, text: &'t [u8]) -> Reader<'t> {
+    /// The start of a text.
+    pub fn start(&self) -> Place {
         match self {
-            Way::Method(m) => Reader::Scan(Scan::new(text), m),
-            Way::Look(code) => Reader::Machine(Machine::new(code), text, 0),
+            Way::Method(_) => Place(At::Scan(Scan::default())),
+            Way::Look(_) => Place(At::Machine(State::default(), 0)),
+        }
+    }
+
+    /// What is seen before the next byte of `text`, at `place` in it.
+    pub fn sight(&self, place: &mut Place, text: &[u8]) -> u64 {
+        match (self, &mut place.0) {
+            (Way::Method(m), At::Scan(scan)) => scan.sight(text, m),
+            (Way::Look(code), At::Machine(state, at)) => code.sight(state, text, *at),
+            _ => 0,
+        }
+    }
+
+    /// The next byte of `text` is read.
+    pub fn step(&self, place: &mut Place, text: &[u8]) {
+        match (self, &mut place.0) {
+            (Way::Method(_), At::Scan(scan)) => scan.step(text),
+            (Way::Look(code), At::Machine(state, at)) => {
+                code.step(state, text, *at);
+                *at += 1;
+            }
+            _ => {}
         }
     }
 
@@ -73,10 +79,10 @@ impl<'a> Way<'a> {
             return counts;
         }
         for text in texts {
-            let mut reader = self.reader(text);
+            let mut place = self.start();
             for &b in text {
-                counts.add(reader.sight(), b);
-                reader.step();
+                counts.add(self.sight(&mut place, text), b);
+                self.step(&mut place, text);
             }
         }
         counts
@@ -92,10 +98,10 @@ impl<'a> Way<'a> {
             let text = bytes(w);
             // A window that begins with a byte, not the end token: that byte is only read.
             let skip = usize::from(w.first().is_some_and(|t| *t < 256));
-            let mut reader = self.reader(&text);
+            let mut place = self.start();
             let mut here = Counts::default();
             for (i, &b) in text.iter().enumerate() {
-                let sight = reader.sight();
+                let sight = self.sight(&mut place, &text);
                 if i >= skip {
                     let p = base.next().unwrap_or(LEAST);
                     let seen = if self.here() { &here } else { counts };
@@ -104,7 +110,7 @@ impl<'a> Way<'a> {
                 if self.here() {
                     here.add(sight, b);
                 }
-                reader.step();
+                self.step(&mut place, &text);
             }
         }
         out
@@ -120,10 +126,10 @@ impl<'a> Way<'a> {
         for w in windows {
             let text = bytes(w);
             let skip = usize::from(w.first().is_some_and(|t| *t < 256));
-            let mut reader = self.reader(&text);
+            let mut place = self.start();
             let mut here = Counts::default();
             for (i, &b) in text.iter().enumerate() {
-                let sight = reader.sight();
+                let sight = self.sight(&mut place, &text);
                 if i >= skip {
                     let Some((base, row)) = rows.next() else { return out };
                     let seen = if self.here() { &here } else { counts };
@@ -132,7 +138,7 @@ impl<'a> Way<'a> {
                 if self.here() {
                     here.add(sight, b);
                 }
-                reader.step();
+                self.step(&mut place, &text);
             }
         }
         out

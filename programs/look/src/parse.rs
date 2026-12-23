@@ -305,27 +305,86 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// The registers every device knows, each with its rule: a look that reads one and gives it
+/// no rule has this one (and so the look written holds it). The word being written, the word
+/// before, the line's first word, how far into the line, how many spaces it begins with, its
+/// last 24 bytes, how many brackets are open, whether a `"` is, the last byte that is no space
+/// and no part of a word, the last 8 bytes, and the 8 before those.
+pub const KNOWN: [(&str, &str); 11] = [
+    ("word", "wordy ? mix(word, b) : 0"),
+    ("prev", "!wordy && word ? word : prev"),
+    ("first", "nl ? 0 : !wordy && word && !first ? word : first"),
+    ("col", "nl ? 0 : col + 1"),
+    ("ind", "nl ? 0 : ind == col && b == ' ' ? ind + 1 : ind"),
+    (
+        "line",
+        "nl ? 0 : line * 1099511628211 + b + 1 \
+         - (col >= 24 ? (back(24) + 1) * 2785380968597940833 : 0)",
+    ),
+    ("depth", "open ? min(depth + 1, 255) : close ? max(depth, 1) - 1 : depth"),
+    ("quote", "nl ? 0 : b == '\"' ? !quote : quote"),
+    ("mark", "wordy || blank || nl ? mark : b"),
+    ("last", "last << 8 | b"),
+    ("far", "far << 8 | last >> 56"),
+];
+
+/// The registers `toks` give a rule: a name at a statement's start with `=` after it.
+fn given<'a>(src: &'a str, toks: &[Tok]) -> Result<Vec<&'a str>, Diag> {
+    let mut names: Vec<&str> = Vec::new();
+    let starts = |i: usize| i == 0 || toks[i - 1].kind == Kind::Sep;
+    for (i, t) in toks.iter().enumerate() {
+        let rule = toks.get(i + 1).is_some_and(|n| n.kind == Kind::Mark("="));
+        if t.kind != Kind::Name || !rule || !starts(i) {
+            continue;
+        }
+        let name = src.get(t.span.start..t.span.end).unwrap_or("");
+        if TAKEN.contains(&name) || class(name).is_some() || names.contains(&name) {
+            let message = format!("`{name}` is taken: a register needs a name of its own");
+            return Err(Diag::at_code(codes::BAD_REGISTER, message, t.span));
+        }
+        names.push(name);
+    }
+    Ok(names)
+}
+
 impl Look {
-    /// The look `src` writes: its registers in the order their rules come.
+    /// The look `src` writes: the known registers it reads and gives no rule ([`KNOWN`]), then
+    /// its own in the order their rules come.
     pub fn parse(src: &str) -> Result<Look, Diag> {
         let toks = lex(src)?;
-        // The registers first, so a rule may read one whose own rule comes later: a name at a
-        // statement's start with `=` after it.
-        let mut names: Vec<&str> = Vec::new();
-        let starts = |i: usize| i == 0 || toks[i - 1].kind == Kind::Sep;
-        for (i, t) in toks.iter().enumerate() {
-            let rule = toks.get(i + 1).is_some_and(|n| n.kind == Kind::Mark("="));
-            if t.kind != Kind::Name || !rule || !starts(i) {
-                continue;
+        let own = given(src, &toks)?;
+        // The known registers it reads, and those their rules read.
+        let names = toks.iter().filter(|t| t.kind == Kind::Name);
+        let mut todo: Vec<&str> =
+            names.map(|t| src.get(t.span.start..t.span.end).unwrap_or("")).collect();
+        let mut need: Vec<usize> = Vec::new();
+        while let Some(name) = todo.pop() {
+            let Some(at) = KNOWN.iter().position(|k| k.0 == name) else { continue };
+            if !own.contains(&name) && !need.contains(&at) {
+                need.push(at);
+                todo.extend(KNOWN[at].1.split(|c: char| !c.is_ascii_alphanumeric()));
             }
-            let name = src.get(t.span.start..t.span.end).unwrap_or("");
-            if TAKEN.contains(&name) || class(name).is_some() || names.contains(&name) {
-                let message = format!("`{name}` is taken: a register needs a name of its own");
-                return Err(Diag::at_code(codes::BAD_REGISTER, message, t.span));
-            }
-            names.push(name);
         }
-        let mut p = Parser { src, c: TokCursor::new(&toks), names, seeing: false };
+        if need.is_empty() {
+            return Look::read(src, &toks, own);
+        }
+        need.sort_unstable();
+        let rules: String =
+            need.iter().map(|&at| format!("{} = {}; ", KNOWN[at].0, KNOWN[at].1)).collect();
+        let whole = [rules.as_str(), src].concat();
+        let toks = lex(&whole)?;
+        let own = given(&whole, &toks)?;
+        // A failure's place is in the text as it was given.
+        Look::read(&whole, &toks, own).map_err(|mut diag| {
+            let back = |at: usize| at.saturating_sub(rules.len());
+            diag.span = diag.span.map(|s| Span::new(back(s.start), back(s.end)));
+            diag
+        })
+    }
+
+    /// The look `toks` write, with `names` the registers they give a rule.
+    fn read<'a>(src: &'a str, toks: &'a [Tok], names: Vec<&'a str>) -> Result<Look, Diag> {
+        let mut p = Parser { src, c: TokCursor::new(toks), names, seeing: false };
         let mut rules: Vec<Option<Expr>> = vec![None; p.names.len()];
         let mut see = None;
         let parsed = (|| -> Parsed<()> {

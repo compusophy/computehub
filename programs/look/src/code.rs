@@ -79,12 +79,26 @@ impl Code {
     }
 }
 
-/// A look running along a text: its registers as they stand.
+/// A look's registers along a text, as they stand. It holds nothing of the look: [`Code::sight`]
+/// and [`Code::step`] take it, so it can be kept beside a text that grows.
+#[derive(Clone, Debug)]
+pub struct State {
+    regs: [u64; REGS],
+    vals: Vec<u64>,
+}
+
+impl Default for State {
+    /// The start of a text: every register 0.
+    fn default() -> State {
+        State { regs: [0; REGS], vals: Vec::new() }
+    }
+}
+
+/// A look running along a text: its code and its registers as they stand.
 #[derive(Clone, Debug)]
 pub struct Machine<'a> {
     code: &'a Code,
-    regs: [u64; REGS],
-    vals: Vec<u64>,
+    state: State,
 }
 
 /// Runs `code` into `vals`: `before` is the text read so far, `byte` the one being read (none:
@@ -120,34 +134,45 @@ fn run(code: &[Ins], regs: &[u64; REGS], before: &[u8], byte: Option<u8>, vals: 
     }
 }
 
-impl<'a> Machine<'a> {
-    /// `code` at the start of a text: every register 0.
-    pub fn new(code: &'a Code) -> Machine<'a> {
-        Machine { code, regs: [0; REGS], vals: Vec::with_capacity(code.step.len()) }
-    }
-
-    /// What the look sees before byte `at` of `text`: all it sees, hashed into one number. It
-    /// reads nothing of `text` from `at` on.
-    pub fn sight(&mut self, text: &[u8], at: usize) -> u64 {
+impl Code {
+    /// What the look sees before byte `at` of `text`, its registers as `state` has them: all it
+    /// sees, hashed into one number. It reads nothing of `text` from `at` on.
+    pub fn sight(&self, state: &mut State, text: &[u8], at: usize) -> u64 {
         let before = text.get(..at).unwrap_or(text);
-        run(&self.code.look, &self.regs, before, None, &mut self.vals);
-        let seen = self.code.seen.iter();
-        seen.fold(0x9e37_79b9, |h, s| {
-            Op::Mix.apply(h, self.vals.get(usize::from(*s)).copied().unwrap_or(0)).wrapping_add(1)
+        run(&self.look, &state.regs, before, None, &mut state.vals);
+        self.seen.iter().fold(0x9e37_79b9, |h, s| {
+            Op::Mix.apply(h, state.vals.get(usize::from(*s)).copied().unwrap_or(0)).wrapping_add(1)
         })
     }
 
-    /// Byte `at` of `text` is read: every register changes by its rule, all at once.
-    pub fn step(&mut self, text: &[u8], at: usize) {
-        let Some(&byte) = text.get(at) else { return };
-        run(&self.code.step, &self.regs, &text[..at], Some(byte), &mut self.vals);
-        for (reg, next) in self.regs.iter_mut().zip(&self.code.next) {
-            *reg = self.vals.get(usize::from(*next)).copied().unwrap_or(0);
+    /// Byte `at` of `text` is read: every register of `state` changes by its rule, all at once.
+    pub fn step(&self, state: &mut State, text: &[u8], at: usize) {
+        let (Some(&byte), Some(before)) = (text.get(at), text.get(..at)) else { return };
+        run(&self.step, &state.regs, before, Some(byte), &mut state.vals);
+        for (reg, next) in state.regs.iter_mut().zip(&self.next) {
+            *reg = state.vals.get(usize::from(*next)).copied().unwrap_or(0);
         }
+    }
+}
+
+impl<'a> Machine<'a> {
+    /// `code` at the start of a text: every register 0.
+    pub fn new(code: &'a Code) -> Machine<'a> {
+        Machine { code, state: State::default() }
+    }
+
+    /// What the look sees before byte `at` of `text` ([`Code::sight`]).
+    pub fn sight(&mut self, text: &[u8], at: usize) -> u64 {
+        self.code.sight(&mut self.state, text, at)
+    }
+
+    /// Byte `at` of `text` is read ([`Code::step`]).
+    pub fn step(&mut self, text: &[u8], at: usize) {
+        self.code.step(&mut self.state, text, at);
     }
 
     /// A register as it stands.
     pub fn reg(&self, r: usize) -> u64 {
-        self.regs.get(r).copied().unwrap_or(0)
+        self.state.regs.get(r).copied().unwrap_or(0)
     }
 }

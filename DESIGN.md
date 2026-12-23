@@ -1310,12 +1310,19 @@ holds the idea, every measurement and what failed. In short:
 - **A weak device adds by what only it knows.** A small copy of what the strong device already
   has is refused and costs nothing; other text, or another kind of card, is kept. A mix never
   spends more than log2 N bits over its best member, so nothing a member brings can hurt.
-- **A card is a network or a method.** A method is a few bytes that say what to look at before
-  a byte (the word being written, the line's first word, the brackets open) and where to have
-  seen it; each device fills it with its own text's counts. Found by dice in seconds, methods
+- **A card is a network or a way of looking.** A way of looking says what to look at before a
+  byte (the word being written, the line's first word, the brackets open) and where to have
+  seen it; each device fills it with its own text's counts. Found by dice in seconds, they
   took a quarter off the counts' bits where ten minutes of training took a tenth, and a crowd
   searching for them adds up, as training one network never did. The way to look travels; the
   knowledge stays.
+- **A way of looking is a program anyone can write** (`programs/look`): a look is a few
+  registers, each with the rule it changes by at every byte, and what of them is seen. No
+  loop, no memory, no call out, whole numbers only: it always ends and sees the same on every
+  device, so a stranger's runs as it comes. Dice over looks go where the eleven fixed parts
+  of a method cannot (2.8% fewer bits after 2,000 tries, still falling where methods are
+  flat), and a model may write them too: a 35B model's looks were kept as often as the dice's
+  and no oftener, at a twelfth of the speed.
 - **The rules** (`programs/loom`), each node's own: keep a card only if your mix then reads
   held-out text in fewer bits, and credit its maker with them; tell what you kept; work by
   training a card further and offering the child to yourself by the same rule. Cards name the
@@ -1332,12 +1339,17 @@ whose cards saved it how many bits. Every node starts from the same seed text an
 files of its own home folder.
 
 A person may also join the public loom: their tab meets strangers' tabs with no code, on
-links that carry only cards (and of those only methods, which hold no text), are never bonded
+links that carry only cards (and of those only ways of looking, which hold no text), are never bonded
 or kept, and can neither run a job here nor start a node (`programs/pool/src/hub/public.rs`;
 `docs/loom.md` has what a review found before it shipped).
 
-Next: a richer language of sights and a model that writes methods, applang's own parser as a
-card, the loom writing, and cards as programs any tab compiles for itself.
+The loom can write: a node's mix gives every next byte a chance as it gives each byte read
+one, and a text is drawn from them (`programs/loom/src/write.rs`; what it writes reads like
+code and is not yet a program).
+
+Next: the loom writing in its window, held to applang's parser; applang's own parser as a
+card; cards kept across a reload; a look with a small table of its own (what followed this
+sight last time).
 
 ## Evolution: prediction, lineage, selection
 

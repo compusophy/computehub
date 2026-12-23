@@ -19,8 +19,8 @@
 //! An arm's name may end in `+`: every node also tries a method each tick (`loom::method`: a
 //! card that is a way of looking, not a network). Or in `*`: methods only, no network trained.
 //! Or in `~`: as `*`, and what a node keeps it changes as looks (`look`: programs), not as
-//! methods. `KEEP=n` in the environment lets a strong node keep n cards, `SEED=n` gives the nodes
-//! other dice. An arm of ways only
+//! methods. `KEEP=n` in the environment lets a strong node keep n cards, `JUDGE=n` has it judge by
+//! n bytes of text, `SEED=n` gives the nodes other dice. An arm of ways only
 //! ends by reading the test text with every method kept as the look it is, which must give the
 //! same bits.
 //!
@@ -31,7 +31,7 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use loom::tape::Use;
 use loom::{Limits, Node, mix};
@@ -69,15 +69,16 @@ fn main() {
         );
         std::process::exit(2);
     };
-    let texts = read(Path::new(&a[0]), &a[1], bytes as usize);
+    let texts = lab::files(Path::new(&a[0]), &a[1], bytes as usize);
     // The parts the text to learn from is dealt into, and the nodes.
     let parts = if matches!(arm, "split" | "part") { (count as usize).max(1) } else { 1 };
     let count = if arm == "part" { 1 } else { (count as usize).max(1) };
     let mut members: Vec<Member> = (0..count)
         .map(|i| {
             let weak = arm == "pair" && i == 1;
-            let keep = std::env::var("KEEP").ok().and_then(|k| k.parse().ok());
-            let strong = Limits { keep: keep.unwrap_or(STRONG.keep), ..STRONG };
+            let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse().ok());
+            let (keep, judge) = (env("KEEP").unwrap_or(STRONG.keep), env("JUDGE"));
+            let strong = Limits { keep, judge: judge.unwrap_or(STRONG.judge), ..STRONG };
             let limits = if weak { WEAK } else { strong };
             let seed = std::env::var("SEED").ok().and_then(|s| s.parse::<u64>().ok());
             let seed = seed.unwrap_or(0) * 1000 + 1 + i as u64;
@@ -210,31 +211,4 @@ fn same(node: &Node, test: &[Vec<u32>], counted: &[f32], tested: usize) {
         slow.as_secs_f64(),
         if as_methods == as_looks { "the same, byte for byte" } else { "NOT THE SAME" }
     );
-}
-
-/// The files under `dir` ending in `suffix`, in their paths' order, until `most` bytes.
-fn read(dir: &Path, suffix: &str, most: usize) -> Vec<Vec<u8>> {
-    let mut paths: Vec<PathBuf> = Vec::new();
-    let mut dirs = vec![dir.to_path_buf()];
-    while let Some(d) = dirs.pop() {
-        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                dirs.push(p);
-            } else if p.to_string_lossy().ends_with(suffix) {
-                paths.push(p);
-            }
-        }
-    }
-    paths.sort();
-    let (mut out, mut size) = (Vec::new(), 0);
-    for p in paths {
-        let Ok(text) = std::fs::read(&p) else { continue };
-        if size + text.len() > most {
-            break;
-        }
-        size += text.len();
-        out.push(text);
-    }
-    out
 }
