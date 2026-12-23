@@ -244,7 +244,7 @@ impl Hub {
                 let cores = cores.min(1024) as u16;
                 let info = Info { name, kind, cores, ram_mb, gpu, ..Info::default() };
                 self.pool = Pool::new(info);
-                let ours = [SERVE, TESTED, KEY, bond::BOND, GIVES, FIND, loom::GIVES];
+                let ours = [SERVE, TESTED, KEY, bond::BOND, GIVES, FIND, loom::GIVES, loom::KEPT];
                 let ours = |l: &&str| ours.iter().any(|p| l.starts_with(p));
                 let (kept, pins): (Vec<&str>, _) = lines.partition(ours);
                 self.pins = pins.into_iter().map(String::from).collect();

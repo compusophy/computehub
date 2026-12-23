@@ -339,8 +339,10 @@ own child replaced meanwhile is never sent), a link that lacks one asks and gets
 checks the bytes against the name, and hands it to its own node to judge. The trail that starts
 and stops it is the colony's, on a message of its own; while it lasts a device's workers are the
 loom's node, else the colony's members. A profile keeps what it gives (a core or none, let loose
-or not); cards are not kept across a reload: they come back from the links, or are trained
-again.
+or not) and the ways of looking its node keeps, each as its card (a line of at most a
+kilobyte, beside the profile's linked devices): when the page loads again the node is given
+them to judge anew, by the rule every card is kept by. A network is too large to keep so: it
+comes back from the links, or is trained again.
 
 Every node starts from the same 400 KB of verified applang programs (`web/tape/seed.txt`,
 fetched when the loom is first wanted). The window also reads the text files of the home folder
@@ -362,8 +364,13 @@ seconds after the window opened: 1.669 bits a byte against 2.502 for counting al
 of the bits saved, by eleven methods and one network (networks alone had saved 8% in fifty
 seconds).
 
-Not built yet: cards four times smaller (8 bits a weight); the loom writing; a node's cards
-kept across a reload.
+What a tab found outlasts the tab (2026-12-23). Seen in a browser: a tab's node, a minute
+old, read at 1.668 bits a byte with twelve ways of looking, which the profile kept; the page
+was loaded again, and eighteen seconds after its window opened the new node read at 1.624,
+35.1% under counting, holding the programs the old one had found, and went on from there. A
+released loom gets better by the day, not by the session.
+
+Not built yet: cards four times smaller (8 bits a weight); what it writes held to a parser.
 
 ## The public loom: joining with no code
 

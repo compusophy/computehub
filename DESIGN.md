@@ -1348,8 +1348,13 @@ one, and a text is drawn from them (`programs/loom/src/write.rs`). Its window ta
 beginning and shows what the tab's own node writes on from it: lines that read like code and
 are not yet a program.
 
-Next: what it writes held to applang's parser; applang's own parser as a card; cards kept
-across a reload; a look with a small table of its own (what followed this sight last time).
+A profile keeps the ways of looking its node keeps: after a reload the new node judges them
+again and goes on from where the old one was.
+
+Next: what it writes held to applang's parser; applang's own parser as a card; a look with a
+small table of its own (what followed this sight last time); devices lending each other the
+counts of their own text (counts add: a look's counts over two texts are its counts over
+each, added, so what a device knows can cross without its text).
 
 ## Evolution: prediction, lineage, selection
 

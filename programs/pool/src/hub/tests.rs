@@ -408,3 +408,10 @@ fn a_stranger_can_use_up_only_a_strangers_share() {
     net.run(100);
     assert!(net.hubs[0].pool.peers.is_empty(), "a flood closes the link");
 }
+
+#[test]
+fn a_card_a_profile_kept_is_the_looms_and_no_pinned_key() {
+    let net = Net::new(["card 4c4f4d31\nloom 1 on\nsha-256 CC:CC", ""]);
+    assert_eq!(net.hubs[0].pins, ["sha-256 CC:CC"]);
+    assert_eq!((net.hubs[0].pool.loom.cores, net.hubs[0].pool.loom.free), (Some(1), true));
+}

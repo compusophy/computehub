@@ -1,7 +1,7 @@
 //! Devices linked, each a whole [`Pool`], their nodes' answers scripted: what the pool carries
 //! for the loom and when a node runs. (The node itself is tested in the `loom` program.)
 
-use super::{CARD, GIVES, PART, PROGRAM, Seed, TELL, name};
+use super::{CARD, GIVES, KEPT, PART, PROGRAM, Seed, TELL, name};
 use crate::colony::{HOP, LIFE};
 use crate::msg::Msg;
 use crate::pool::{Act, Info, Pool};
@@ -320,4 +320,39 @@ fn a_text_asked_for_goes_to_the_node_once_and_what_it_wrote_stays_shown() {
     assert!(w.devices[0].fed.pop().expect("its next line").1.ends_with(" s"));
     w.answer(0, &format!("20 5000 4000 6400 30000 20 s{}", hex(b"five six\n")));
     assert_eq!(shown(&w).as_deref(), Some("five six\n"));
+}
+
+#[test]
+fn the_ways_of_looking_a_node_keeps_outlast_its_tab() {
+    let mut w = World::new(1, &[]);
+    assert!(w.devices[0].pool.loom(7, "watch", w.now));
+    w.settle();
+    // The node keeps a way of looking and a network, both its own.
+    let (way, net) = (b"LOM1 a way of looking".to_vec(), vec![7u8; 3000]);
+    let who = hex(b"id0 Device 0");
+    let kept = |c: &[u8], text: &str| {
+        format!(" k{:016x},{:016x},0,0,{who},{} c{}", name(c), 0, hex(text.as_bytes()), hex(c))
+    };
+    let line = ["20 5000 4000 6400 30000 20", &kept(&way, "see word @here"), &kept(&net, "")];
+    w.answer(0, &line.concat());
+    // The profile keeps the way, not the network, and is told there is news to keep.
+    let p = &mut w.devices[0].pool;
+    assert_eq!(p.loom_lines(), vec![format!("{KEPT}{}", hex(&way))]);
+    assert!(p.loom.fresh);
+    p.loom.fresh = false;
+    w.answer(0, &line.concat());
+    assert!(!w.devices[0].pool.loom.fresh, "the same ways kept are no news");
+    // The page loads again: the lines kept go to the new pool, and its node is given the card
+    // to judge, once, after its name and text.
+    let lines = w.devices[0].pool.loom_lines();
+    let mut again = World::new(1, &[]);
+    for l in lines.iter().chain(&lines).chain(&["card zz".to_string(), "card ".to_string()]) {
+        again.devices[0].pool.loom_line(l);
+    }
+    assert!(again.devices[0].pool.loom(7, "watch", again.now));
+    again.settle();
+    let first = again.devices[0].fed.pop().expect("its first line").1;
+    assert!(first.ends_with(&format!(" c{}", hex(&way))), "{first}");
+    again.answer(0, "20 5000 4000 6400 30000 20");
+    assert!(!again.devices[0].fed.pop().expect("its next line").1.contains(" c"));
 }

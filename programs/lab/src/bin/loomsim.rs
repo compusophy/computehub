@@ -15,6 +15,8 @@
 //! - `leave N`: N strong nodes; the first, which a maker would run, leaves halfway.
 //! - `split N`: N strong nodes that each hold a different part of the text to learn from.
 //! - `part N`: one of those nodes alone, the measure `split` is held to.
+//! - `lend N`: as `split`, and every node's ways of looking also count what the others hold,
+//!   as if each lent the others its counts (counts add); its plain counts stay its own.
 //!
 //! An arm's name may end in `+`: every node also tries a method each tick (`loom::method`: a
 //! card that is a way of looking, not a network). Or in `*`: methods only, no network trained.
@@ -60,18 +62,18 @@ fn main() {
     let (count, ticks) = match (arm, a.len()) {
         ("alone", 5) => (Some(1), n(4)),
         ("pair", 5) => (Some(2), n(4)),
-        ("crowd" | "leave" | "split" | "part", 6) => (n(4), n(5)),
+        ("crowd" | "leave" | "split" | "part" | "lend", 6) => (n(4), n(5)),
         _ => (None, None),
     };
     let (Some(count), Some(ticks), Some(bytes)) = (count, ticks, n(2)) else {
         eprintln!(
-            "usage: loomsim DIR SUFFIX BYTES alone|pair TICKS | crowd|leave|split|part N TICKS"
+            "usage: loomsim DIR SUFFIX BYTES alone|pair TICKS | crowd|leave|split|part|lend N TICKS"
         );
         std::process::exit(2);
     };
     let texts = lab::files(Path::new(&a[0]), &a[1], bytes as usize);
     // The parts the text to learn from is dealt into, and the nodes.
-    let parts = if matches!(arm, "split" | "part") { (count as usize).max(1) } else { 1 };
+    let parts = if matches!(arm, "split" | "part" | "lend") { (count as usize).max(1) } else { 1 };
     let count = if arm == "part" { 1 } else { (count as usize).max(1) };
     let mut members: Vec<Member> = (0..count)
         .map(|i| {
@@ -90,6 +92,8 @@ fn main() {
                 for chunk in t.chunks(loom::tape::CHUNK) {
                     if mine || loom::tape::role(loom::tape::name(chunk)) != Use::Learn {
                         node.learn(chunk);
+                    } else if arm == "lend" {
+                        node.lent.push(chunk.to_vec());
                     }
                 }
             }

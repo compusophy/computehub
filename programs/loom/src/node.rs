@@ -92,6 +92,11 @@ pub struct Node {
     pub told: Vec<u64>,
     /// Whether this node changes what it keeps as looks (programs) or as methods.
     pub looks: bool,
+    /// Text other devices hold, as far as their counts of it go: a way of looking counts it
+    /// with this node's own, and nothing else here reads it. It stands for the counts those
+    /// devices would lend (counts add: a look's counts over two texts are its counts over
+    /// each, added), before lending is built: the lab measures with it what lending is worth.
+    pub lent: Vec<Vec<u8>>,
     seen: BTreeSet<u64>,
     pub(crate) counts: Ngram,
     counted: BTreeSet<u64>,
@@ -116,6 +121,7 @@ impl Node {
             ledger: BTreeMap::new(),
             told: Vec::new(),
             looks: false,
+            lent: Vec::new(),
             seen: BTreeSet::new(),
             counts: Ngram::new(ORDER, VOCAB),
             counted: BTreeSet::new(),
@@ -170,7 +176,7 @@ impl Node {
 
     /// A way of looking's counts over the text this node learns from (a network has none).
     fn count(&self, card: &Card) -> Counts {
-        let texts = self.learn.iter().map(|n| &self.tape.chunks[n]);
+        let texts = self.learn.iter().map(|n| &self.tape.chunks[n]).chain(&self.lent);
         Way::of(card).map_or_else(Counts::default, |w| w.count(texts))
     }
 

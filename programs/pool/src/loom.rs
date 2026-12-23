@@ -34,6 +34,10 @@ pub const PROGRAM: &str = "loom";
 /// The line a profile keeps of the loom: `loom <cores, or -> <on or off>`, what this device
 /// gives and whether it is let loose.
 pub const GIVES: &str = "loom ";
+/// A line a profile keeps of a way of looking its node keeps: `card `, then the card in hex.
+/// When the page loads again the node judges it anew, by the rule every card is kept by, so
+/// what a device found is not lost with its tab. A network is too large to keep so.
+pub const KEPT: &str = "card ";
 /// The file of text every node starts from, beside the page.
 pub const SEED: &str = "tape/seed.txt";
 /// What parts two texts in that file.
@@ -151,6 +155,12 @@ impl Loom {
     /// Whether the card `name` is a method.
     fn method(&self, name: u64) -> bool {
         method(&self.said, name)
+    }
+
+    /// The ways of looking the node keeps, as cards: what a profile keeps of them.
+    fn ways(&self) -> impl Iterator<Item = &Vec<u8>> {
+        let way = |c: &&(u64, Vec<u8>)| self.method(c.0) && c.1.len() <= PUBLIC;
+        self.cards.iter().filter(way).map(|c| &c.1)
     }
 
     /// A node starts: it is given the text from the first, and to judge, the cards the last one
@@ -407,6 +417,7 @@ impl Pool {
     /// bytes) and whom its ledger credits. The next slice is as many steps as fill [`SLICE`] ms.
     fn loom_said(&mut self, line: &str, now: u64) {
         let l = &mut self.loom;
+        let before: Vec<Vec<u8>> = l.ways().cloned().collect();
         let mut words = line.split(' ');
         let mut n = || words.next().and_then(|w| w.parse::<u64>().ok()).unwrap_or(0);
         let (trained, bits, judged, counts, learned, steps) = (n(), n(), n(), n(), n(), n());
@@ -463,6 +474,10 @@ impl Pool {
         let said = pool::Loom { bits, counts, judged, learned, steps, sent, got, cards, ledger,
             wrote: l.wrote.clone(), ..pool::Loom::default() };
         l.said = said;
+        // The ways of looking kept are other ones: the profile's lines are to be kept anew.
+        if !l.ways().eq(before.iter()) {
+            l.fresh = true;
+        }
     }
 
     /// Each second: a device let loose renews the trail, and the links are offered what is new.
@@ -473,21 +488,28 @@ impl Pool {
         self.loom_offer(now);
     }
 
-    /// What this profile keeps of the loom, a line: nothing it has never been asked for.
+    /// What this profile keeps of the loom, a line each: what it gives (nothing it has never
+    /// been asked for), and the ways of looking its node keeps.
     pub fn loom_lines(&self) -> Vec<String> {
         let l = &self.loom;
-        if !l.free && l.cores.is_none() {
-            return Vec::new();
+        let mut lines = Vec::new();
+        if l.free || l.cores.is_some() {
+            let cores = l.cores.map_or("-".into(), |n| n.to_string());
+            lines.push([GIVES, &cores, if l.free { " on" } else { " off" }].concat());
         }
-        let cores = l.cores.map_or("-".into(), |n| n.to_string());
-        vec![[GIVES, &cores, if l.free { " on" } else { " off" }].concat()]
+        lines.extend(l.ways().map(|card| [KEPT, &sha::hex(card)].concat()));
+        lines
     }
 
-    /// A line this profile kept of the loom, as it starts.
+    /// A line this profile kept of the loom, as it starts: a card goes to the node to judge.
     pub fn loom_line(&mut self, line: &str) {
         if let Some(l) = line.strip_prefix(GIVES) {
             let (cores, free) = l.split_once(' ').unwrap_or((l, ""));
             (self.loom.cores, self.loom.free) = (cores.parse().ok(), free == "on");
+        } else if let Some(card) = line.strip_prefix(KEPT).and_then(unhex) {
+            if (1..=PUBLIC).contains(&card.len()) && !self.loom.inbox.contains(&card) {
+                self.loom.inbox.push_back(card);
+            }
         }
     }
 
