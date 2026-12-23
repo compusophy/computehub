@@ -399,6 +399,8 @@ fn apps_get_icons_labels_themes_and_fonts_fetched_once_in_order() {
     assert_eq!((h.icon("nope"), h.icon("nope"), *made.borrow()), (None, None, 3));
     let labels = ["terminal", "/apps/counter.app", "/tmp/éclair.app", ""].map(app_label);
     assert_eq!(labels, ["Terminal", "Counter", "Éclair", ""]);
+    // Pool's window is `links` to the registry (`pool` is the mesh's program); a file is itself.
+    assert_eq!(["links", "pool", "/apps/links.app"].map(app_label), ["Pool", "Pool", "Links"]);
     // Fonts are fetched once and added in order.
     let fetch = |id, f| Effect::Fetch { id, url: format!("fonts/symbols-{f}.ttf") };
     assert_eq!(h.say(1, "fonts;fonts").effects, [fetch(1, "a"), fetch(2, "b")]);

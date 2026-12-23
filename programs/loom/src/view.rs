@@ -13,8 +13,10 @@ use uiwire::{Event, Frame, Node, Request, Style, Variant};
 
 /// The ms between two words that the window shows.
 pub const RENEW: u32 = 20_000;
-/// Node ids: whether the loom is let loose, and the cores given (`CORES` + how many).
+/// Node ids: whether the loom is let loose, whether this tab joins the public loom, and the
+/// cores given (`CORES` + how many).
 pub const FREE: u32 = 2;
+pub const PUBLIC: u32 = 3;
 pub const CORES: u32 = 1000;
 /// The most bytes of the home folder's text given to the node, a file's most, and a request's.
 pub const TEXT: usize = 512 << 10;
@@ -118,6 +120,10 @@ impl View {
                 let Some(s) = Snap::decode(data) else { return false };
                 self.snap = s;
             }
+            Event::Click { id: PUBLIC } => {
+                let public = self.snap.loom.as_ref().is_some_and(|l| l.public);
+                self.ask(if public { "public off" } else { "public on" });
+            }
             Event::Click { id: FREE } => {
                 let free = self.snap.loom.as_ref().is_some_and(|l| l.free);
                 self.ask(if free { "free off" } else { "free on" });
@@ -219,6 +225,15 @@ impl View {
                 nodes.push(Node::Row { id: 0, gap: 6, children: vec![chip(0), chip(1)] });
                 let label = "Keep going with every window closed".into();
                 nodes.push(Node::Toggle { id: FREE, on: l.free, label });
+                let label = "Join the public loom".into();
+                nodes.push(Node::Toggle { id: PUBLIC, on: l.public, label });
+                let s = if l.strangers == 1 { "" } else { "s" };
+                let met = match (l.public, l.strangers) {
+                    (false, _) => String::new(),
+                    (true, 0) => "Looking for other people's devices. ".into(),
+                    (true, n) => format!("Linked to {n} other device{s}. "),
+                };
+                nodes.push(text(Style::Small, [&met, PUBLICLY].concat()));
             }
         }
         nodes.push(text(Style::Small, NOTE.into()));
@@ -228,6 +243,13 @@ impl View {
         Frame { seq: 0, title: "Loom".into(), nodes, requests }
     }
 }
+
+const PUBLICLY: &str = "This tab then links to the tabs of other people who chose the same, \
+for as long as the loom runs here. Only ways to look cross, which hold no text: never your \
+files, nor a network trained on them. The ways this device keeps cross with their makers' \
+names, yours and your linked devices'. The meeting place and the other side can see this \
+device's network address and its key, as with any direct link. It is off again when the page \
+reloads.";
 
 const NOTE: &str = "A model no one owns. Every device counts the text it holds, trains small \
 networks that predict the next byte, and tries ways of looking at a text (the word being \

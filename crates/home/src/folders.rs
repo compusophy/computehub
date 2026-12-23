@@ -19,8 +19,8 @@ use crate::icons::{self, CELL, State};
 pub const PREF: &str = "folders";
 pub const NAMES: [&str; 3] = ["System", "Games", "Productivity"];
 /// The folders before any move.
-const FIRST: &str = "0 activity\n0 settings\n0 feedback\n0 about\n0 welcome\n2 editor\n2 files\n\
-    1 monitor\n1 wyrm\n1 wandfall\n1 battlestation\n1 shop\n1 grandfather\n1 clock";
+const FIRST: &str = "0 activity\n0 links\n0 settings\n0 feedback\n0 about\n0 welcome\n2 editor\n\
+    2 files\n1 monitor\n1 wyrm\n1 wandfall\n1 battlestation\n1 shop\n1 grandfather\n1 clock";
 /// The panel's padding, the band its name takes, and its corner radius; risen from a dock tile,
 /// the gap it keeps above the tile (the overlay's above the Assistant's) and from the screen's
 /// sides.

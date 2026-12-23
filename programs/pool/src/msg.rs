@@ -140,6 +140,14 @@ pub enum Msg {
 }
 
 impl Msg {
+    /// Whether the message may cross a public link, one to a stranger's tab: only what keeps a
+    /// link alive and what a card needs. Not a trail: a stranger neither starts nor keeps going
+    /// a node here.
+    pub fn public(&self) -> bool {
+        use Msg::{Get, Have, Part, Ping, Pong};
+        matches!(self, Ping { .. } | Pong { .. } | Have { .. } | Get { .. } | Part { .. })
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut o = Out(Vec::new());
         match self {

@@ -10,12 +10,16 @@
 //! average (a rate) or as they were (a level). On a phone (narrower than [`PHONE`] px) it
 //! watches only while it has the focus, since another app covers it then. What it cannot know
 //! reads `—`.
+//!
+//! Pool, the mesh's window, is an app of its own, made here of the same cards and graphs
+//! ([`Links`], which shows the [`PoolPage`]).
 
 #![forbid(unsafe_code)]
 
 use std::mem;
 
 use icons::Glyph;
+pub use links::Links;
 pub use pool::PoolPage;
 use uiwire::stat::{self, Proc, Stats};
 use uiwire::{Event, Frame, Key, Node, Request, SIGIL, Style, Variant};
@@ -48,12 +52,12 @@ const CHART_H: u16 = 64;
 /// the storage bar blue, yellow when nearly full, red when unkept.
 const HUES: [u8; 4] = [11, 5, 2, 6];
 #[rustfmt::skip]
-const TILES: [(&str, &str, Glyph, u32); 8] = [
+const TILES: [(&str, &str, Glyph, u32); 9] = [
     ("about", "About", Glyph::About, 0xfbbf24), ("feedback", "Feedback", Glyph::Bug, 0x34d399),
     ("files", "Files", Glyph::Folder, 0x60a5fa), ("welcome", "Welcome", Glyph::Mark, 0xf472b6),
     ("settings", "Settings", Glyph::Cog, 0x94a3b8), ("editor", "Editor", Glyph::Editor, 0xfb923c),
     ("assistant", "Assistant", Glyph::Assistant, 0xa78bfa),
-    ("studio", "Studio", Glyph::Studio, 0x8b7bff),
+    ("studio", "Studio", Glyph::Studio, 0x8b7bff), ("links", "Pool", Glyph::Apps, 0x4ade80),
 ];
 const TERMINAL: (Glyph, u32) = (Glyph::Terminal, 0x2dd4bf);
 const DESKTOP_TILE: (Glyph, u32) = (Glyph::Mark, 0x94a3b8);
@@ -136,8 +140,6 @@ pub enum Page {
     Processes,
     /// A row's page, by its key: the desktop 0, Activity `u32::MAX`, else a pid.
     Of(u32),
-    /// The mesh: linked devices and the job they share.
-    Pool,
 }
 
 /// Activity: see the crate docs.
@@ -151,8 +153,6 @@ pub struct Activity {
     /// second and AI tokens a second; each row's CPU, by key.
     pub graphs: [History; 4],
     pub rows: Vec<(u32, History)>,
-    /// The Pool page's own.
-    pub pool: PoolPage,
     pub page: Page,
     /// The table's column, by its index in the head (0 the name; CPU at first).
     pub sort: Column,
@@ -189,8 +189,6 @@ pub struct Row {
 impl Activity {
     /// Handles one event; whether the window changed.
     pub fn event(&mut self, ev: &Event) -> bool {
-        // The Pool page's own: never a process row too (its linked devices' ids are past ROW).
-        let pool = self.pool.event(ev, &mut self.requests);
         match ev {
             // From the first size; and again once wide, if a phone's focus had paused it.
             Event::Resize { w, .. } => {
@@ -226,16 +224,10 @@ impl Activity {
             Event::Click { id: OWN } => self.page = Page::Of(OWN_KEY),
             Event::Click { id } if *id == NAV => self.page = Page::Performance,
             Event::Click { id } if *id == NAV + 1 => self.page = Page::Processes,
-            // The Pool page shown: the pool starts if it is not running, so the links and
-            // figures this profile keeps show at once.
-            Event::Click { id } if *id == NAV + 2 => {
-                self.page = Page::Pool;
-                self.requests.push(Request::Link { what: "open".into() });
-            }
             Event::Click { id } if (SORT..SORT + 4).contains(id) => {
                 self.sort = Column((id - SORT) as u8)
             }
-            Event::Click { id } if *id >= ROW && !pool => self.page = Page::Of(id - ROW),
+            Event::Click { id } if *id >= ROW => self.page = Page::Of(id - ROW),
             _ => {}
         }
         // A page whose process is gone shows the table.
@@ -414,15 +406,13 @@ impl Activity {
     fn nodes(&self) -> Vec<Node> {
         let on = match self.page {
             Page::Performance => 0,
-            Page::Pool => 2,
             _ => 1,
         };
-        let labels = "Performance\nProcesses\nPool".into();
+        let labels = "Performance\nProcesses".into();
         let mut nodes = vec![Node::Pages { id: NAV, on, labels }];
         nodes.extend(match self.page {
             Page::Performance => self.performance(),
             Page::Processes => self.processes(),
-            Page::Pool => self.pool.nodes(self.width >= NARROW),
             Page::Of(key) => self
                 .table()
                 .into_iter()
@@ -733,6 +723,7 @@ fn count(n: usize, one: &str, more: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { more })
 }
 
+mod links;
 mod pool;
 #[cfg(test)]
 mod tests;

@@ -793,6 +793,8 @@ fn the_meshs_snapshots_and_frames_come_back_whole() {
     };
     let loom = crate::pool::Loom {
         on: true,
+        public: true,
+        strangers: 2,
         cores: 1,
         bits: 45_352,
         counts: 50_287,

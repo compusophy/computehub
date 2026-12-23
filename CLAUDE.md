@@ -116,7 +116,7 @@ programs/    wasm32-wasip1 programs (dist/bin/), app language, dev crates
   assistant/ the AI using the desktop; chats/ files/: its chats, files
   tiny/ lab/ a transformer; dev: its corpus, training, measures
   system/    About, Editor, Feedback, Files, Welcome, Settings
-  activity/  resource monitor; pool/ fractal/ sha/: the mesh and its colony,
+  activity/  resource monitor, and Pool's window; pool/ fractal/ sha/: the mesh and its colony,
              demo, hash
   circles/   the colony's first problem: search, exact check, its window
   loom/      the colony's model: cards, the mix, a node's rules, its window

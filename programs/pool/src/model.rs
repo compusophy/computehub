@@ -173,7 +173,7 @@ pub fn why(status: u32, r: &Reading) -> String {
 }
 
 /// A question this tab asked the pool's model: the link its answer comes on (0: this tab's own
-/// model), its name, and the answer as Activity shows it.
+/// model), its name, and the answer as Pool's window shows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Asking {
     pub link: u32,

@@ -17,7 +17,8 @@
 //!         | u32 mem | u32 tested | u8 floor
 //! colony: u8 on | u8 free | u16 cores | u16 m, m rung
 //! rung:   bytes best | bytes owners | u16 k, k (str who | u32 finds | u64 gain)
-//! loom:   u8 on | u8 free | u16 cores | u64 bits | u64 counts | u32 judged | u32 learned
+//! loom:   u8 on | u8 free | u8 public | u16 strangers | u16 cores | u64 bits | u64 counts
+//!         | u32 judged | u32 learned
 //!         | u64 steps | u64 sent | u64 got | u16 m, m (u64 name | u64 parent | str maker
 //!         | u32 steps | u32 params | str method) | u16 k, k (str maker | u64 bits)
 //! ```
@@ -30,7 +31,7 @@
 use crate::{Out, Reader};
 
 /// The format's version, a snapshot's first byte.
-pub const VERSION: u8 = 11;
+pub const VERSION: u8 = 12;
 /// A linked device's [`Bond::state`]: not reached (its tab closed, or not found yet), being
 /// reached (the link opening), here, or disconnected by this device (the link kept).
 pub const OFFLINE: u8 = 0;
@@ -74,11 +75,14 @@ pub struct Snap {
 /// loose here, and the cores this device gives it; what its node last said: the bits its mix and
 /// its counts alone spend on the text it judges by, that text's bytes, the bytes it learns from
 /// and the steps of the card it is training; the bytes of cards sent and got on links; the
-/// cards it keeps; and the bits each maker's cards saved it.
+/// cards it keeps; and the bits each maker's cards saved it. And whether this tab joins the
+/// public loom, and how many strangers' tabs it is linked to there.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Loom {
     pub on: bool,
     pub free: bool,
+    pub public: bool,
+    pub strangers: u16,
     pub cores: u16,
     pub bits: u64,
     pub counts: u64,
@@ -266,7 +270,8 @@ impl Snap {
         }
         o.u8(self.loom.is_some().into());
         if let Some(l) = &self.loom {
-            o.u8(l.on.into()).u8(l.free.into()).u16(l.cores).u64(l.bits).u64(l.counts);
+            o.u8(l.on.into()).u8(l.free.into()).u8(l.public.into()).u16(l.strangers);
+            o.u16(l.cores).u64(l.bits).u64(l.counts);
             o.u32(l.judged).u32(l.learned).u64(l.steps).u64(l.sent).u64(l.got);
             o.u16(l.cards.len() as u16);
             for c in &l.cards {
@@ -384,7 +389,8 @@ impl Snap {
 
 impl Loom {
     fn get(r: &mut Reader<'_>) -> Option<Loom> {
-        let (on, free, cores) = (r.bool()?, r.bool()?, r.u16()?);
+        let (on, free, public, strangers) = (r.bool()?, r.bool()?, r.bool()?, r.u16()?);
+        let cores = r.u16()?;
         let (bits, counts, judged, learned) = (r.u64()?, r.u64()?, r.u32()?, r.u32()?);
         let (steps, sent, got) = (r.u64()?, r.u64()?, r.u64()?);
         let card = |r: &mut Reader<'_>| {
@@ -394,8 +400,8 @@ impl Loom {
         let cards = (0..r.u16()?).map(|_| card(r)).collect::<Option<_>>()?;
         let ledger = (0..r.u16()?).map(|_| Some((r.str()?, r.u64()?))).collect::<Option<_>>()?;
         #[rustfmt::skip]
-        let loom = Loom { on, free, cores, bits, counts, judged, learned, steps, sent, got, cards,
-            ledger };
+        let loom = Loom { on, free, public, strangers, cores, bits, counts, judged, learned,
+            steps, sent, got, cards, ledger };
         Some(loom)
     }
 }

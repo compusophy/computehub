@@ -119,7 +119,7 @@ impl Bond {
         })
     }
 
-    /// What Activity shows of it.
+    /// What Pool's window shows of it.
     pub fn shown(&self) -> pool::Bond {
         let state = match self.step {
             _ if self.off => pool::OFF,
@@ -450,7 +450,7 @@ impl Hub {
         self.bond_lost(link);
     }
 
-    /// Activity asks of a bond: `reconnect <key>` (try now) or `unlink <key>`.
+    /// Pool's window asks of a bond: `reconnect <key>` (try now) or `unlink <key>`.
     pub(super) fn link_ask(&mut self, what: &str) {
         let now = self.now;
         let (verb, key) = what.split_once(' ').unwrap_or((what, ""));

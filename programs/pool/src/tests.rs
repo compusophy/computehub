@@ -961,3 +961,47 @@ fn a_fill_waits_for_the_workers_it_started_before_saying_it_ran_out() {
     let (lines, _) = fed(&mut t);
     assert!(lines.iter().any(|l| l.0 == 203 && l.1.contains(" ram 128 ")), "{lines:?}");
 }
+
+#[test]
+fn a_window_that_says_it_shows_the_pool_is_sent_its_snapshots_for_a_while() {
+    use uiwire::relay::{to_desk as d, to_pool as p};
+    let mut h = crate::Hub::default();
+    h.frame(frame(p::INFO, 0, 0, 0, "2 0 0 0\nagent\n"));
+    // The snapshots told to process 5 since the last call.
+    let told = |h: &mut crate::Hub| {
+        let (bytes, mut n) = (std::mem::take(&mut h.out), 0);
+        let mut b = &bytes[..];
+        while let Some((f, used)) = uiwire::relay::Frame::take(b) {
+            let ev = uiwire::Event::decode(&f.data);
+            let snap = matches!(ev, Some(uiwire::Event::Pool { .. }));
+            n += usize::from(f.op == d::TELL && f.a == 5 && snap);
+            b = &b[used..];
+        }
+        n
+    };
+    // Nobody watches: none is sent, whatever changes (here the page's quota).
+    h.frame(frame(p::QUOTA, 256, 0, 500, ""));
+    h.pump();
+    assert_eq!(told(&mut h), 0);
+    // Pool's window (process 5) says it shows (Link `open`): one at once, then each change.
+    h.frame(frame(p::ASK, 5, 7, 1000, "open"));
+    h.pump();
+    assert_eq!(told(&mut h), 1);
+    h.frame(frame(p::QUOTA, 512, 0, 3000, ""));
+    h.pump();
+    assert_eq!(told(&mut h), 1);
+    // Said again, as its timer does while it shows, it lasts from then.
+    let view = crate::hub::VIEW as u32;
+    h.frame(frame(p::ASK, 5, 7, 20_000, "open"));
+    h.frame(frame(p::QUOTA, 1024, 0, 20_000 + view - 1, ""));
+    h.pump();
+    assert_eq!(told(&mut h), 1);
+    // No such word for that long (the window closed, or hidden): no more.
+    h.frame(frame(p::QUOTA, 2048, 0, 20_000 + view, ""));
+    h.pump();
+    assert_eq!(told(&mut h), 0);
+    // What else it asks of a link is no such word.
+    h.frame(frame(p::ASK, 5, 7, 20_001 + view, "connect sha-256 AB"));
+    h.pump();
+    assert_eq!(told(&mut h), 0);
+}

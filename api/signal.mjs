@@ -8,6 +8,11 @@
 //   join\n<code>           answers the offer kept under the code (404: none, or not here yet)
 //   answer\n<code>\n<sdp>  keeps the answer to the code's offer
 //   poll\n<code>           answers the answer, once (204: none yet; 404: no such code)
+//   wait\n<offer>          as host, and the code is also given to whoever seeks next: the
+//                          public place, where two tabs that do not know each other meet
+//                          (each chose to: the loom's "join the public loom")
+//   seek\n<code>           answers a code that waits, once and never the asker's own
+//                          (204: no one waits)
 //
 // Codes live in this instance's own memory for TTL_MS, then are forgotten, as is an answer once
 // read: nothing is stored anywhere else. Another instance knows none of them, so a tab that misses
@@ -23,8 +28,11 @@ const PER_MINUTE = 120;
 const ALPHABET = '34679ACDEFGHJKMNPQRTUVWXY';
 const CODE_LEN = 5;
 const MAILBOX = /^[0-9A-F]{24}$/;
+const MAX_WAITING = 500;
 const codes = new Map();
 const hits = new Map();
+// The codes that wait in the public place, oldest first.
+let waiting = [];
 
 // Whether `key` may make one more request this minute (counting it if so).
 function allow(key, now) {
@@ -125,13 +133,24 @@ export default async function handler(req, res) {
   const [code, ...more] = rest.split('\n');
   const entry = codes.get(code.trim().toUpperCase());
   switch (op) {
-    case 'host': {
+    case 'host':
+    case 'wait': {
       if (!description(rest)) return send(res, 400, 'not a description');
       if (codes.size >= MAX_CODES) return send(res, 503, 'busy');
       const c = newCode();
       if (!c) return send(res, 503, 'busy');
       codes.set(c, { t: now, offer: rest, answer: null });
+      if (op === 'wait') waiting = [...waiting, c].slice(-MAX_WAITING);
       return send(res, 200, c);
+    }
+    case 'seek': {
+      // The oldest code that still waits unanswered and is not the asker's own.
+      const own = code.trim().toUpperCase();
+      waiting = waiting.filter((c) => codes.has(c) && !codes.get(c).answer);
+      const found = waiting.find((c) => c !== own);
+      if (!found) return send(res, 204);
+      waiting = waiting.filter((c) => c !== found);
+      return send(res, 200, found);
     }
     case 'meet': {
       const box = code.trim().toUpperCase();
@@ -157,6 +176,6 @@ export default async function handler(req, res) {
       codes.delete(code.trim().toUpperCase());
       return send(res, 200, entry.answer);
     default:
-      return send(res, 400, 'host, meet, join, answer or poll');
+      return send(res, 400, 'host, meet, join, answer, poll, wait or seek');
   }
 }

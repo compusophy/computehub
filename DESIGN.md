@@ -1331,9 +1331,13 @@ it, and a window on the home screen shows a node's mix, its cards, what each gre
 whose cards saved it how many bits. Every node starts from the same seed text and adds the text
 files of its own home folder.
 
+A person may also join the public loom: their tab meets strangers' tabs with no code, on
+links that carry only cards (and of those only methods, which hold no text), are never bonded
+or kept, and can neither run a job here nor start a node (`programs/pool/src/hub/public.rs`;
+`docs/loom.md` has what a review found before it shipped).
+
 Next: a richer language of sights and a model that writes methods, applang's own parser as a
-card, a mix that weighs a card by where it is sure, the loom writing, and a public pool anyone
-joins from a link.
+card, the loom writing, and cards as programs any tab compiles for itself.
 
 ## Evolution: prediction, lineage, selection
 

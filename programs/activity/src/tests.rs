@@ -70,7 +70,9 @@ fn it_watches_from_its_first_size_and_frames_only_what_changes() {
         (f.title.as_str(), &f.requests[..]),
         ("Activity", &[Request::Watch { on: true }][..])
     );
-    assert!(matches!(f.nodes[0], Node::Pages { on: 0, .. }));
+    // Two pages: the pool has a window of its own.
+    let pages = Node::Pages { id: NAV, on: 0, labels: "Performance\nProcesses".into() };
+    assert!(f.nodes[0] == pages && !a.event(&Event::Click { id: NAV + 2 }));
     assert!(texts(&f.nodes).contains(&"Asking the desktop\u{2026}".to_string()));
     // The same again changes nothing; a sample does.
     assert!(!a.event(&Event::Resize { w: 720, h: 560 }) && !a.event(&Event::Focus { on: false }));
@@ -272,10 +274,9 @@ fn a_pool_snapshot_close_on_the_last_still_brings_each_devices_model_and_speed()
 }
 
 #[test]
-fn a_linked_devices_buttons_ask_the_pool_by_its_key_and_stay_on_the_pool_page() {
+fn a_linked_devices_buttons_ask_the_pool_by_its_key() {
     use uiwire::pool::{Bond, OFF, OFFLINE, ONLINE, Snap};
-    let mut a = Activity::default();
-    a.event(&Event::Click { id: NAV + 2 });
+    let mut l = Links::default();
     let bond =
         |key: &str, state| Bond { name: "Linux".into(), key: key.into(), state, ..Bond::default() };
     let bonds = vec![
@@ -283,20 +284,19 @@ fn a_linked_devices_buttons_ask_the_pool_by_its_key_and_stay_on_the_pool_page() 
         bond("sha-256 EE:FF", OFFLINE),
         bond("sha-256 GG:HH", OFF),
     ];
-    a.event(&Event::Pool { data: Snap { at: 1, bonds, ..Snap::default() }.encode() });
+    l.event(&Event::Pool { data: Snap { at: 1, bonds, ..Snap::default() }.encode() });
     // Connected: Disconnect. Away: Try now, Disconnect. Disconnected (kept): Connect. Each:
     // Unlink. The key said short.
-    let shown = format!("{:?}", a.nodes());
+    let shown = format!("{:?}", l.frame().nodes);
     assert!(shown.contains("Linked devices") && shown.contains("key AA:BB:CC"), "{shown}");
     assert!(shown.contains("connected") && shown.contains("disconnected \u{b7} link kept"));
     let count = |label: &str| shown.matches(&format!("label: \"{label}\"")).count();
     let counts = [count("Disconnect"), count("Try now"), count("Connect"), count("Unlink")];
     assert_eq!(counts, [2, 1, 1, 3], "{shown}");
-    a.frame();
     for id in [1, 2, 3, 6] {
-        a.event(&Event::Click { id: pool::BOND + id });
+        l.event(&Event::Click { id: pool::BOND + id });
     }
-    let asked = a.frame().requests;
+    let asked = l.frame().requests;
     assert_eq!(
         asked,
         [
@@ -306,14 +306,12 @@ fn a_linked_devices_buttons_ask_the_pool_by_its_key_and_stay_on_the_pool_page() 
             Request::Link { what: "connect sha-256 GG:HH".into() },
         ]
     );
-    assert!(matches!(a.page, Page::Pool));
 }
 
 #[test]
 fn a_memory_floor_is_said_in_words_the_desktops_fonts_have() {
     use uiwire::pool::{Device, Snap};
-    let mut a = Activity::default();
-    a.event(&Event::Click { id: NAV + 2 });
+    let mut l = Links::default();
     let d = |name: &str, floor| Device {
         name: name.into(),
         tested: 1,
@@ -323,18 +321,61 @@ fn a_memory_floor_is_said_in_words_the_desktops_fonts_have() {
         ..Device::default()
     };
     let snap = Snap { at: 1, devices: vec![d("A", true), d("B", false)], ..Snap::default() };
-    a.event(&Event::Pool { data: snap.encode() });
-    let shown = format!("{:?}", a.nodes());
+    l.event(&Event::Pool { data: snap.encode() });
+    let shown = format!("{:?}", l.frame().nodes);
     assert!(!shown.contains('\u{2265}'), "no sign the fonts lack");
     assert!(shown.contains("2.0+ GB") && shown.contains("at least 2.0 GB usable"), "{shown}");
     assert!(shown.contains("4.0+ GB usable RAM"), "a total with a floor in it is one too");
 }
 
 #[test]
-fn showing_the_pool_page_starts_the_pool_so_what_it_keeps_shows() {
-    let mut a = Activity::default();
-    a.frame();
-    a.event(&Event::Click { id: NAV + 2 });
-    let asked = a.frame().requests;
-    assert!(asked.contains(&Request::Link { what: "open".into() }), "{asked:?}");
+fn pools_window_is_the_pool_alone_and_says_it_shows_at_its_first_size_and_each_tick() {
+    let mut l = Links::default();
+    let shows = Request::Link { what: "open".into() };
+    // Its first size: a timer, and the word that starts the pool, so what it keeps shows, and
+    // has it send its snapshots here.
+    assert!(l.event(&Event::Resize { w: 560, h: 640 }));
+    let f = l.frame();
+    assert_eq!(f.title, "Pool");
+    assert_eq!(f.requests, [Request::Timer { ms: links::RENEW }, shows.clone()]);
+    // The page alone, scrolled; narrow, its table has fewer columns.
+    let [Node::Scroll { children, .. }] = &f.nodes[..] else { panic!("{:?}", f.nodes) };
+    assert!(matches!(&children[..], [Node::Col { gap: 10, .. }]));
+    assert_eq!(texts(&f.nodes)[0], "Pool");
+    let head = |f: &Frame| {
+        all(&f.nodes).iter().find_map(|n| match n {
+            Node::Columns { labels, .. } => Some(labels.clone()),
+            _ => None,
+        })
+    };
+    assert_eq!(head(&f).as_deref(), Some("Device\tCPU\tShare"));
+    // The same size again changes nothing; wide, every column, and it starts once.
+    assert!(!l.event(&Event::Resize { w: 560, h: 640 }));
+    assert!(l.event(&Event::Resize { w: NARROW, h: 640 }));
+    let f = l.frame();
+    assert!(f.requests.is_empty(), "{:?}", f.requests);
+    assert_eq!(head(&f).as_deref(), Some("Device\tCPU\tRAM\tStorage\tShare"));
+    // Each tick says it shows still: the pool sends its snapshots a while after the last word.
+    // Taking the focus says it too (no tick came while it was hidden); losing it says nothing.
+    assert!(l.event(&Event::Tick { ms: links::RENEW }));
+    assert!(l.event(&Event::Focus { on: true }));
+    assert_eq!(l.frame().requests, [shows.clone(), shows]);
+    assert!(!l.event(&Event::Focus { on: false }));
+    // The page's buttons open the colony's apps from here, as they did from Activity.
+    for id in [pool::CIRCLES, pool::FRACTAL] {
+        assert!(l.event(&Event::Click { id }));
+    }
+    let open = |name: &str| Request::Open { name: name.into() };
+    assert_eq!(l.frame().requests, [open("circles"), open("fractal")]);
+    // Every edit gets a frame, one that changes nothing too: the desktop waits for it.
+    assert!(l.event(&Event::Change { id: pool::CODE, version: 1, text: String::new() }));
+}
+
+#[test]
+fn pools_window_is_named_in_the_table_as_the_other_system_apps_are() {
+    // Its program runs as `links`: Pool in the table, in a window of its own, no Terminal's.
+    let procs: [P; 1] = [(2, 5, stat::RUNS, "links", 0, Some((0, 3_000)))];
+    let (a, _) = shown(720, &[sample(1_000, &[], &procs, 0, 0)]);
+    let row = a.table().into_iter().find(|r| r.key == 2).unwrap();
+    assert_eq!((row.name.as_str(), row.terminal, row.window), ("Pool", false, 5));
 }

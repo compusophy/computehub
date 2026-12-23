@@ -101,6 +101,8 @@ pub struct Peer {
     probe: Option<(u64, u32)>,
     pub open: bool,
     pub heard: u64,
+    /// A stranger's tab, met in the public place ([`crate::hub`]): only cards cross its link.
+    pub public: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

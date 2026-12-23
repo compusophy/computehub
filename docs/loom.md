@@ -234,3 +234,44 @@ seconds).
 
 Not built yet: cards four times smaller (8 bits a weight); the loom writing; a node's cards
 kept across a reload.
+
+## The public loom: joining with no code
+
+A person may switch on "Join the public loom" in the window. Their tab then meets the tabs of
+other people who chose the same, through the signalling function: it asks whether a tab waits
+(`seek`); if one does it answers that tab's offer as a paired tab would, else it leaves its own
+(`wait`) and asks for the answer, seeking again each time so two that arrive together still
+meet (and if each answered the other, both drop the same one of the two links). Three such
+links at most; it is off again when the page reloads.
+
+A public link is to a stranger and is nothing like a paired one (`programs/pool/src/hub/
+public.rs`):
+
+- Only what a card needs crosses it, either way: a card's offer, the asking, its parts, and the
+  ping that keeps a link alive. A job, a question to the model a tab shares, what a device is,
+  a bond, the colony's finds and both trails are dropped at the hub, at the one place where
+  messages leave and the one where they come in. No trail crosses, so a stranger neither starts
+  nor keeps going a node here.
+- It is never pinned, bonded or kept.
+- Only methods are offered to it or given: they hold no text. Never a network, which is trained
+  on the device's own text and may remember it. A card of more than 512 bytes is not taken from
+  one.
+- What a stranger sends can use up only a stranger's share: 256 offers a link, 16 cards waiting
+  to be judged (after the person's own devices' cards), 60 messages a second, past which the
+  link is closed. A name is held to be seen only once its card came whole, so offering it and
+  sending rubbish spoils nothing.
+- A link's number is never used again, and one that was ever public stays so to the hub: closed
+  here, nothing crosses it and the page saying it opened again opens nothing.
+
+That last rule came from a review done before it shipped. As first written, a public link the
+hub had dropped (the stranger went quiet for 15 seconds) was forgotten, and a stranger who then
+opened a fresh channel on the same connection was taken for a paired device: it could have
+started workers, asked the shared model and raised the trails. The same review found a name
+could be spoilt by offering it, that a stranger could fill the queue this person's own devices
+use, that a tab could be handed its own offer, and that the hub's count of its posts ran past
+the 16 bits the page answers with (after 65,535 posts it would have gone deaf: about six days
+of the public place). All fixed, each with a test.
+
+Known and left: a card's maker is what the card says (a stranger can sign a method as anyone);
+whoever asks the function can read a waiting offer, which holds the tab's addresses and key;
+one tab that keeps seeking can take every waiting offer and answer none.

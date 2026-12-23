@@ -793,10 +793,12 @@ fn window_size((w, h): (f32, f32)) -> Option<(i32, i32)> {
     Some((side(w + 2.0)?, side(h + TITLEBAR_H + 1.0)?))
 }
 
-/// What a person calls the app `name`: `"/apps/counter.app"` is `"Counter"`.
+/// What a person calls the app `name`: `"/apps/counter.app"` is `"Counter"`, and `"links"`,
+/// the pool's window (`pool` names the mesh's program in `/bin`), is `"Pool"`.
 pub fn app_label(name: &str) -> String {
     let base = name.rsplit('/').next().unwrap_or(name);
-    let mut chars = base.strip_suffix(".app").unwrap_or(base).chars();
+    let base = if name == "links" { "pool" } else { base.strip_suffix(".app").unwrap_or(base) };
+    let mut chars = base.chars();
     chars.next().map(upper).into_iter().chain(chars).collect()
 }
 

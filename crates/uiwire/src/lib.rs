@@ -22,7 +22,7 @@
 //! person uses next ([`Request::Yield`]: a game it started). A request carries its [`Act`] as the
 //! act's own bytes, so only the overlay links the act's encoder and only the desktop its decoder.
 //!
-//! The OS's own windows alone (Activity's and Settings', which run its `system` program) may
+//! The OS's own windows alone (Activity's, Pool's, Settings', which run its `system` program) may
 //! watch the desktop's meters ([`Request::Watch`], answered by [`Event::Stats`] in the [`stat`]
 //! format), end a process ([`Request::End`]), set a preference ([`Request::Pref`]) and reset the
 //! device ([`Request::Reset`]), and hear what Settings shows ([`Event::Prefs`], [`Event::Face`]);
@@ -519,29 +519,30 @@ pub enum Request {
     Tty { cols: u16, rows: u16 },
     /// The Terminal's window only: bytes typed into the shell's console.
     Input { data: Vec<u8> },
-    /// Activity's window only: link this tab to another's (the mesh, [`pool`]): `code` empty
+    /// Pool's window only: link this tab to another's (the mesh, [`pool`]): `code` empty
     /// shows a pairing code for the other tab to enter, else joins the tab showing `code`.
     Pair { code: String },
-    /// Activity's window only: measure each link's throughput, both ways.
+    /// Pool's window only: measure each link's throughput, both ways.
     Measure,
     /// Run `chunks` on every core of the linked tabs, each a line for `/bin/<name> work` there
     /// to read and answer; each answer comes back as an [`Event::Done`]. A new job ends the last.
     Job { name: String, chunks: Vec<String> },
-    /// Activity's window only: ask the pool's model `text` (the fastest a device shares); the
+    /// Pool's window only: ask the pool's model `text` (the fastest a device shares); the
     /// answer comes as it is written, in the [`pool`] snapshots.
     Ask { text: String },
-    /// Activity's window only: share this device's model with the linked tabs, the local
+    /// Pool's window only: share this device's model with the linked tabs, the local
     /// OpenAI-compatible server at `url` (`http://localhost:8080`, as llama-server); empty stops.
     Serve { url: String },
-    /// Activity's window only: measure this device (its CPU, one core and all, and the memory a
+    /// Pool's window only: measure this device (its CPU, one core and all, and the memory a
     /// tab can hold), the results in the [`pool`] snapshots and told to every linked tab.
     Test,
-    /// Activity's window only: measure all the memory this device can give before it starts to
+    /// Pool's window only: measure all the memory this device can give before it starts to
     /// swap (the pool's workers fill it until its oldest pages slow, then free it all).
     Memory,
-    /// Activity's window only: a linked device ([`pool::Bond`]), named by its key: `reconnect
+    /// Pool's window only: a linked device ([`pool::Bond`]), named by its key: `reconnect
     /// <key>` tries to reach it now, `unlink <key>` forgets it here and asks it to forget this one;
-    /// `open` (the Pool page shown) only starts the pool, so what it keeps shows.
+    /// `open` (the window shows: said at its first size and again while it does) starts the pool,
+    /// so what it keeps shows, and has it send its snapshots there until a while after the last.
     Link { what: String },
     /// The overlay only: it steps aside for window `win`, which the person uses next (a game it
     /// started, an app it opened). That window takes the keys (raised while the overlay shows);

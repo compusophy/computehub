@@ -119,11 +119,14 @@ fn names_open_studio_and_the_first_size_starts_it() {
     let got = [sys("about"), sys("feedback"), sys("files:~/a"), sys("editor:~/b.txt")];
     assert_eq!(got, [want(0, true), want(1, true), want(2, false), want(4, false)]);
     assert_eq!(sys("activity"), want(5, true));
+    // Pool's window is `links` (`/bin/pool` is the mesh's program); `pool` opens it too.
+    assert_eq!([sys("links"), sys("pool")], [want(6, true), want(6, true)]);
+    assert_eq!((SYSTEM[6].1, sys("pool:x")), ("Pool", None));
     assert!(SYSTEM[2].2.glyph == Glyph::Folder && open("system").is_none());
     // Until their first frames, the windows of programs that open on a field take typing.
     let typing = |n: &str| open(n).is_some_and(|a| a.wants_text_input());
     let fields = ["studio", "studio:a.app", "assistant", "editor:~/b", "feedback", "terminal"];
-    let none = ["about", "files:~/a", "welcome", "activity", "settings", "/tmp/x.app"];
+    let none = ["about", "files:~/a", "welcome", "activity", "links", "settings", "/tmp/x.app"];
     assert!(fields.iter().all(|n| typing(n)) && none.iter().all(|n| !typing(n)));
     // Before a frame: a still note, the title its own; no process yet; it takes typing.
     let mut s = Sys::new(false);

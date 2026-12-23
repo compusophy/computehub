@@ -4,7 +4,7 @@ use uiwire::{Event, Frame, Key, Node, REVEAL, Request, SIGIL, Style, Variant, mo
 use vfs::Vfs;
 
 use super::*;
-use crate::feedback::{AREA, BOX, GO, KIND, MAX, NEAR, THANKS};
+use crate::feedback::{AGAIN, ANOTHER, AREA, BOX, GO, KIND, MAX, NEAR, SENT, THANKS};
 use crate::files::{CRUMB, ENTRY, LIST, MAX_ROWS, UP, size};
 
 impl Disk for Vfs {
@@ -127,6 +127,8 @@ fn the_name_it_runs_as_picks_the_app() {
         ("system about", "about"),
         ("bin/system.wasm files /", "files"),
         ("/bin/welcome", "welcome"),
+        ("activity", "activity"),
+        ("/bin/links", "links"),
     ] {
         assert_eq!(view(&argv(ok)).map(|v| v.0), Some(name), "{ok}");
     }
@@ -139,6 +141,8 @@ fn the_name_it_runs_as_picks_the_app() {
         "editor a b",
         "system system about",
         "welcome x",
+        "links x",
+        "pool",
     ];
     for no in no {
         assert!(view(&argv(no)).is_none(), "{no:?}");
@@ -146,11 +150,32 @@ fn the_name_it_runs_as_picks_the_app() {
     assert!(view(&[]).is_none());
     // In a terminal there is no window: it says so, and how to open one, where it is seen.
     assert_eq!(hint("files"), "files: an app with a window; open it with: open files");
+    // Pool's runs as `links` (`pool` is the mesh's program) and opens as `pool`.
+    assert_eq!(hint("links"), "links: an app with a window; open it with: open pool");
     assert_eq!([hint_to([true; 3]), hint_to([false, true, false])], [Some(1); 2]);
     // `about > out.txt`, and `about < in.txt > out.txt`: stdout a file, still a terminal.
     assert_eq!([hint_to([true, false, true]), hint_to([false, false, true])], [Some(2); 2]);
     assert_eq!(hint_to([true, false, false]), Some(2));
     assert_eq!(hint_to([false; 3]), None, "a window's console is no terminal");
+}
+
+#[test]
+fn pool_is_a_window_of_its_own_and_activity_has_no_pool_page() {
+    // Pool's window: the page alone, scrolled. Its first size starts the pool and has it send
+    // its snapshots (a timer says it shows still).
+    let mut w = Win::new("links");
+    let f = w.last(&[resize(560)]);
+    let shows = Request::Link { what: "open".into() };
+    assert_eq!(f.title, "Pool");
+    assert_eq!(f.requests, [Request::Timer { ms: 20_000 }, shows.clone()]);
+    assert!(matches!(&f.nodes[..], [Node::Scroll { .. }]) && texts(&f.nodes)[0] == "Pool");
+    assert!(texts(&f.nodes).contains(&"Link a new device"));
+    assert_eq!(w.last(&[Event::Tick { ms: 20_000 }]).requests, [shows]);
+    // Activity's: Performance and Processes.
+    let f = Win::new("activity").last(&[resize(760)]);
+    let pages = Node::Pages { id: activity::NAV, on: 0, labels: "Performance\nProcesses".into() };
+    assert_eq!(f.nodes[0], pages);
+    assert!(!texts(&f.nodes).contains(&"Link a new device"));
 }
 
 #[test]
@@ -233,19 +258,32 @@ fn feedback_sends_its_kind_text_and_context_and_thanks() {
     assert!(w.click(KIND + 1).is_empty(), "Idea already");
     let f = w.last(&[Event::Click { id: KIND }, Event::Click { id: BOX }]);
     assert_eq!((chips(&f), toggle(&f)), (vec!["Bug".to_string()], Some(false)));
-    // Send: the request, a fresh empty text with the keyboard in it, and the thanks.
+    // Send: the request, and the keyboard let go (feedback #31: it closed and came back). The
+    // form gives way to a page that says it was sent and what was, the mark brought in
+    // (feedback #30: the text had vanished over a line of thanks), with nothing to type in.
     let f = w.click(GO).pop().unwrap();
     let sent =
         Request::Feedback { kind: "bug".into(), text: "Hello\nworld".into(), context: false };
-    assert_eq!(f.requests, [sent, Request::Focus { id: AREA + 1 }]);
+    assert_eq!(f.requests, [sent, Request::Focus { id: 0 }]);
+    assert!(area(&f).is_none() && send(&f).is_none());
+    let said = texts(&f.nodes);
+    assert_eq!(said, [SENT, THANKS, "Bug: Hello\u{2026}", ANOTHER]);
+    let mark = Node::Glyph { glyph: icons::Glyph::Mark as u8 | REVEAL, size: 89 };
+    assert!(all(&f.nodes).contains(&&mark));
+    // A late Change of the old text changes nothing, and nothing more is sent from there.
+    let f = w.last(&[change(AREA, "stale")]);
+    assert!(texts(&f.nodes).contains(&THANKS) && area(&f).is_none());
+    let enter = |m| Event::Key { id: 0, key: Key::Enter, mods: m, ch: '\0' };
+    assert!(w.send(&[enter(mods::CTRL), Event::Click { id: GO }]).is_empty());
+    // Write another: a fresh empty text, the keyboard in it. Near the most a count shows; past
+    // it Send waits (nothing is cut); at the most, Ctrl+Enter sends.
+    let f = w.click(AGAIN).pop().unwrap();
+    assert_eq!(f.requests, [Request::Focus { id: AREA + 1 }]);
     assert!(
         matches!(area(&f), Some(Node::Area { id, value, .. }) if id == AREA + 1 && value.is_empty())
     );
-    assert!(texts(&f.nodes).contains(&THANKS));
-    // A late Change of the old text is no text; a new one hides the thanks. Near the most a
-    // count shows; past it Send waits (nothing is cut); at the most, Ctrl+Enter sends.
-    let f = w.last(&[change(AREA, "stale")]);
-    assert!(texts(&f.nodes).contains(&THANKS) && send(&f) == Some(Variant::Normal));
+    assert!(!texts(&f.nodes).contains(&THANKS) && send(&f) == Some(Variant::Normal));
+    assert!(w.click(AGAIN).is_empty(), "the form has no such button");
     let said = |f: &Frame| {
         let t = texts(&f.nodes).into_iter().find(|t| t.contains(" bytes")).map(String::from);
         let error =

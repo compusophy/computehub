@@ -55,7 +55,7 @@ impl Relay {
         self.posts.contains(&id)
     }
 
-    /// Process `pid` asked for `r`: Pair (from Activity's window alone) as its code, Measure,
+    /// Process `pid` asked for `r`: Pair (from Pool's window alone) as its code, Measure,
     /// Job as its program's name, then its chunks, a line each; Ask its question, Serve its URL;
     /// Test; Link what it asks; Memory; Colony what it asks.
     pub fn ask(&mut self, pid: u32, r: &Request, now: f64) {

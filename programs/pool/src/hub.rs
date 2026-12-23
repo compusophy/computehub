@@ -13,6 +13,7 @@
 //! starts again with the pool; so are the colony's best finds and what this device gives it.
 
 pub mod bond;
+pub mod public;
 #[cfg(test)]
 mod tests;
 
@@ -32,6 +33,8 @@ pub const TRIES: u32 = 8;
 pub const OPEN: u64 = 30_000;
 /// ms between two times the colony's news is kept: a find comes every second at first.
 const KEEP: u64 = 5000;
+/// ms a window that said it shows the pool is sent its snapshots: it says so again while it does.
+pub const VIEW: u64 = 45_000;
 /// A chunk's longest line, and a job's most chunks.
 pub const LINE: usize = 4096;
 pub const CHUNKS: usize = 1 << 16;
@@ -55,6 +58,14 @@ enum Op {
     Fetch(u32, String, usize),
     /// The text every node of the loom starts from ([`loom::SEED`]).
     Tape,
+    /// The public place ([`public`]): whether a tab waits; this tab's offer left there for link
+    /// `.0`; the offer under a code that waits; this tab's answer for link `.0`; the answer to
+    /// link `.0`'s offer.
+    Seek,
+    Hold(u32),
+    Enter(String),
+    Tell(u32),
+    Hear(u32),
     /// A chat to the model this tab shares: its body goes to the pool as it comes.
     Model,
     /// What the model's server says of itself: gathered, then to the pool.
@@ -83,7 +94,8 @@ struct Pairing {
 /// for each link, the devices linked for good, this tab's own fingerprint, the nonces sent on
 /// links just paired (link, nonce, whether this tab showed the code), links that said goodbye and
 /// when they close; posts in flight (each its id, what it is and its body so far), the last post
-/// and link ids, the process watching, the snapshot last sent and to whom, when the next may go
+/// and link ids, the process watching, the processes whose windows show the pool and until when
+/// each is sent it ([`VIEW`]), the snapshot last sent and to whom, when the next may go
 /// and when a wake was last asked for, the clock (page ms), what testing measured as last kept,
 /// when the colony's news may next be kept, and the frames for the desktop.
 #[derive(Debug, Default)]
@@ -101,12 +113,14 @@ pub struct Hub {
     last_post: u32,
     last_link: u32,
     watcher: u32,
+    viewers: Vec<(u32, u64)>,
     told: (Vec<u8>, Vec<u32>),
     next_snap: u64,
     woken: Option<u64>,
     pub now: u64,
     kept_test: crate::test::Measured,
     next_keep: u64,
+    public: public::Public,
     pub out: Vec<u8>,
 }
 
@@ -156,10 +170,19 @@ impl Hub {
     }
 
     /// Posts `body` to `url` as `op`.
+    /// The next post's number: 1 to 65,535 and round again, as the page counts them (it
+    /// answers with a post's low 16 bits, so a larger number would never be answered).
+    fn posting(&mut self) -> u32 {
+        self.last_post = self.last_post % 0xffff + 1;
+        let id = self.last_post;
+        self.posts.retain(|p| p.0 != id);
+        id
+    }
+
     fn post_to(&mut self, url: &str, op: Op, body: &str) {
-        self.last_post += 1;
-        self.posts.push((self.last_post, op, Vec::new()));
-        self.send(to_desk::POST, self.last_post, [url, "\n", body].concat().as_bytes());
+        let id = self.posting();
+        self.posts.push((id, op, Vec::new()));
+        self.send(to_desk::POST, id, [url, "\n", body].concat().as_bytes());
     }
 
     fn post(&mut self, op: Op, body: &str) {
@@ -278,7 +301,7 @@ impl Hub {
                     self.own_fp = fp;
                     self.keep();
                 }
-                if self.meet_signal(f.a, &sdp) {
+                if self.meet_signal(f.a, &sdp) || self.public_signal(f.a, &sdp) {
                     return;
                 }
                 let Some(p) = self.pairing.as_ref().filter(|p| p.link == f.a) else { return };
@@ -288,16 +311,21 @@ impl Hub {
                 };
                 self.post(body.0, &body.1);
             }
-            to_pool::LINKED => self.linked(f.a),
+            // Only a link this tab is making opens: the page saying so of any other, one
+            // closed here above all, opens nothing.
+            to_pool::LINKED if self.making(f.a) => self.linked(f.a),
+            to_pool::LINKED => {}
             to_pool::DATA => {
                 // A message on a link being made before its open was heard: it is open.
-                let pairing = self.pairing.as_ref().is_some_and(|p| p.link == f.a);
-                let meeting = self.bonds.iter().any(|b| b.link == f.a);
-                if (pairing || meeting) && self.pool.peers.iter().all(|p| p.link != f.a) {
+                if self.making(f.a) && self.pool.peers.iter().all(|p| p.link != f.a) {
                     self.linked(f.a);
                 }
+                if !self.public_heard(f.a) {
+                    return;
+                }
                 self.pool.count(f.a, 0, f.data.len());
-                if let Some(m) = Msg::decode(&f.data) {
+                // What may not cross a public link is dropped here, before anything reads it.
+                if let Some(m) = Msg::decode(&f.data).filter(|m| self.crosses(f.a, m)) {
                     if !self.bond_heard(f.a, &m) {
                         self.pool.heard(f.a, m, now);
                     }
@@ -306,6 +334,7 @@ impl Hub {
             to_pool::UNLINKED => {
                 self.pool.unlinked(f.a, now);
                 self.bond_lost(f.a);
+                self.public_lost(f.a);
                 if self.pairing.as_ref().is_some_and(|p| p.link == f.a) {
                     self.stop("The link failed: try again, both devices on one network");
                 }
@@ -355,9 +384,10 @@ impl Hub {
         self.pool.linked(link, known, self.now);
         self.pool.peers.last_mut().into_iter().for_each(|p| p.info.id.clone_from(&id));
         self.bond_linked(link, paired);
+        self.public_linked(link);
     }
 
-    /// Process `pid` asked for `r`: Pair, Measure, Ask, Serve and Test (from Activity's window
+    /// Process `pid` asked for `r`: Pair, Measure, Ask, Serve, Test and Link (from Pool's window
     /// alone), Job.
     pub fn ask(&mut self, pid: u32, r: Request) {
         let now = self.now;
@@ -383,7 +413,16 @@ impl Hub {
                 self.keep();
             }
             Request::Test => self.pool.test(now),
-            Request::Link { what } => self.link_ask(&what),
+            Request::Link { what } => {
+                // A window that shows the pool says so (`open`): the snapshots go there a while.
+                if what == "open" {
+                    match self.viewers.iter_mut().find(|v| v.0 == pid) {
+                        Some(v) => v.1 = now + VIEW,
+                        None => self.viewers.push((pid, now + VIEW)),
+                    }
+                }
+                self.link_ask(&what);
+            }
             Request::Memory => self.pool.test_memory(now),
             Request::Colony { what } => match what.strip_prefix(loom::GIVES) {
                 Some(what) => _ = self.pool.loom(pid, what, now),
@@ -396,9 +435,9 @@ impl Hub {
                 let (url, per) = at.split_once(' ').unwrap_or((at, "1"));
                 let per = per.parse().unwrap_or(1usize).clamp(1, 64);
                 let url = url.to_string();
-                self.last_post += 1;
-                self.posts.push((self.last_post, Op::Fetch(pid, name, per), Vec::new()));
-                self.send(to_desk::FETCH, self.last_post, url.as_bytes());
+                let id = self.posting();
+                self.posts.push((id, Op::Fetch(pid, name, per), Vec::new()));
+                self.send(to_desk::FETCH, id, url.as_bytes());
                 self.note = ["Fetching ", &url].concat();
             }
             Request::Job { name, chunks } => {
@@ -432,6 +471,9 @@ impl Hub {
         }
         if op == Op::Tape {
             return self.pool.loom.seeded(Some(body).filter(|_| status == 200));
+        }
+        if matches!(op, Op::Seek | Op::Hold(_) | Op::Enter(_) | Op::Tell(_) | Op::Hear(_)) {
+            return self.public_answered(op, status, body);
         }
         if let Op::Fetch(pid, name, per) = op {
             if status != 200 {
@@ -472,7 +514,8 @@ impl Hub {
     }
 
     /// After a batch of frames: pairing's next try or its end, the pool's tick, what the pool
-    /// asks, the snapshot for the watcher and the job's window, and the next wake.
+    /// asks, the snapshot for the watcher, the job's window and the windows that show the pool,
+    /// and the next wake.
     pub fn pump(&mut self) {
         let now = self.now;
         if let Some(p) = self.pairing.as_mut() {
@@ -488,6 +531,7 @@ impl Hub {
         }
         self.meet(now);
         self.goodbyes(now);
+        self.public_tick();
         self.pool.tick(now);
         self.acts();
         // What a test measured (the CPU's half, then the memory too) is kept for this profile,
@@ -499,9 +543,9 @@ impl Hub {
         // The loom's node starts from a text every device can get: fetched once it is wanted.
         if self.pool.loom.seed == loom::Seed::Wanted {
             self.pool.loom.seed = loom::Seed::Asked;
-            self.last_post += 1;
-            self.posts.push((self.last_post, Op::Tape, Vec::new()));
-            self.send(to_desk::FETCH, self.last_post, loom::SEED.as_bytes());
+            let id = self.posting();
+            self.posts.push((id, Op::Tape, Vec::new()));
+            self.send(to_desk::FETCH, id, loom::SEED.as_bytes());
         }
         let mut to: Vec<u32> = Some(self.watcher).filter(|w| *w != 0).into_iter().collect();
         to.extend(self.pool.job.as_ref().map(|j| j.window).filter(|w| !to.contains(w)));
@@ -509,6 +553,13 @@ impl Hub {
         to.extend(Some(window).filter(|w| *w != 0 && self.pool.wanted(now) && !to.contains(w)));
         let window = Some(self.pool.loom.window).filter(|w| *w != 0 && !to.contains(w));
         to.extend(window.filter(|_| self.pool.loom_wanted(now)));
+        // And the windows that said they show the pool, each until a while after its last word.
+        self.viewers.retain(|v| v.1 > now);
+        for v in &self.viewers {
+            if !to.contains(&v.0) {
+                to.push(v.0);
+            }
+        }
         let code = self.pairing.as_ref().filter(|p| p.host).map_or("", |p| p.code.as_str());
         let mut snap = self.pool.snap(now, &self.note, code);
         snap.bonds = self.bonds.iter().map(bond::Bond::shown).collect();
@@ -531,7 +582,8 @@ impl Hub {
         let pairing = self.pairing.as_ref().map(|p| p.at.unwrap_or(p.until));
         let bye = self.bye.iter().map(|b| b.1).min();
         let keep = Some(self.next_keep).filter(|_| news);
-        let due = [self.pool.due(), pairing, later, self.meet_due(), bye, keep];
+        let public = self.public_due();
+        let due = [self.pool.due(), pairing, later, self.meet_due(), bye, keep, public];
         if let Some(t) = due.into_iter().flatten().min().filter(|&t| self.woken != Some(t)) {
             self.woken = Some(t);
             self.send(to_desk::WAKE, t.saturating_sub(now).min(60_000) as u32, &[]);
@@ -542,6 +594,8 @@ impl Hub {
         while !self.pool.out.is_empty() {
             for a in std::mem::take(&mut self.pool.out) {
                 match a {
+                    // What may not cross a public link is dropped here, before it is sent.
+                    Act::Send(link, m) if !self.crosses(link, &m) => {}
                     Act::Send(link, m) => {
                         let data = m.encode();
                         self.pool.count(link, data.len(), 0);
@@ -559,6 +613,7 @@ impl Hub {
                     Act::Unlink(link) => {
                         self.send(to_desk::UNLINK, link, &[]);
                         self.bond_lost(link);
+                        self.public_lost(link);
                     }
                     Act::Done { window, index, node, out } => {
                         let ev = Event::Done { index, node, out }.encode();

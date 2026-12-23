@@ -15,7 +15,7 @@ fn main() -> ExitCode {
         OpenOptions::new().write(true).open("/dev/consctl").and_then(|mut f| f.write_all(b"rawon"));
     if raw.is_err() || std::env::args().len() > 1 {
         eprintln!(
-            "pool: the mesh's program, which the desktop runs; pair devices in Activity's Pool"
+            "pool: the mesh's program, which the desktop runs; pair devices in Pool (open pool)"
         );
         return ExitCode::FAILURE;
     }

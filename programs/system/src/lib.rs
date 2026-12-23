@@ -1,12 +1,13 @@
-//! About, Editor, Feedback, Files, Welcome, Activity and Settings: compusophyOS's system apps as
-//! one wasm32-wasip1 GUI program (`dist/bin/system.wasm`) on the [`uiwire`] protocol, fetched
-//! when one first opens and never with the boot download. It runs the app its name says, as the
-//! /bin markers `about`, `editor`, `feedback`, `files`, `welcome`, `activity` and `settings` run
-//! it ([`view`]): [`About`], [`Editor`] (on a file, if one follows), [`Feedback`], [`Files`] (at a
-//! folder, if one follows), [`Welcome`], [`Activity`] or [`Settings`]. [`serve`] runs one until
-//! its window closes; run in a terminal, which has no window for it, it says how to open one
-//! ([`hint`]). Files and Editor reach files through a [`Disk`]: [`Fs`] in the program
-//! (`std::fs`, which WASI serves from the desktop's VFS), a VFS in tests.
+//! About, Editor, Feedback, Files, Welcome, Activity, Pool and Settings: compusophyOS's system
+//! apps as one wasm32-wasip1 GUI program (`dist/bin/system.wasm`) on the [`uiwire`] protocol,
+//! fetched when one first opens and never with the boot download. It runs the app its name says,
+//! as the /bin markers `about`, `editor`, `feedback`, `files`, `welcome`, `activity`, `links`
+//! (Pool's: `/bin/pool` is the mesh's program) and `settings` run it ([`view`]): [`About`],
+//! [`Editor`] (on a file, if one follows), [`Feedback`], [`Files`] (at a folder, if one follows),
+//! [`Welcome`], [`Activity`], [`Links`] or [`Settings`]. [`serve`] runs one until its window
+//! closes; run in a terminal, which has no window for it, it says how to open one ([`hint`]).
+//! Files and Editor reach files through a [`Disk`]: [`Fs`] in the program (`std::fs`, which WASI
+//! serves from the desktop's VFS), a VFS in tests.
 
 #![forbid(unsafe_code)]
 
@@ -22,7 +23,7 @@ mod welcome;
 use std::io::{self, ErrorKind, Read, Write};
 
 pub use about::About;
-pub use activity::Activity;
+pub use activity::{Activity, Links};
 pub use editor::Editor;
 pub use feedback::Feedback;
 pub use files::Files;
@@ -64,6 +65,17 @@ impl View for Activity {
 
     fn frame(&mut self) -> Frame {
         Activity::frame(self)
+    }
+}
+
+/// Pool (Activity's crate) as the window of this program.
+impl View for Links {
+    fn event(&mut self, ev: &Event, _: &mut dyn Disk) -> bool {
+        Links::event(self, ev)
+    }
+
+    fn frame(&mut self) -> Frame {
+        Links::frame(self)
     }
 }
 
@@ -120,7 +132,8 @@ impl Disk for Fs {
 
 /// The app `argv` names by its first word's file name (less a `.wasm`; `system <app> ...` names
 /// it next), and the app: About, Editor (a new note, or the file after it), Feedback, Files at
-/// home or at the folder after it, Welcome, Activity or Settings. `None` for any other.
+/// home or at the folder after it, Welcome, Activity, Pool (as `links`) or Settings. `None` for
+/// any other.
 pub fn view(argv: &[String]) -> Option<(&'static str, Box<dyn View>)> {
     let base = |s: &str| {
         let name = s.rsplit('/').next().unwrap_or(s);
@@ -140,14 +153,17 @@ pub fn view(argv: &[String]) -> Option<(&'static str, Box<dyn View>)> {
         ("files", [dir]) => ("files", Box::new(Files::new(dir))),
         ("welcome", []) => ("welcome", Box::new(Welcome::default())),
         ("activity", []) => ("activity", Box::new(Activity::default())),
+        ("links", []) => ("links", Box::new(Links::default())),
         ("settings", []) => ("settings", Box::new(Settings::default())),
         _ => return None,
     })
 }
 
-/// What the app `name` says run in a terminal: it has a window, and how to open it.
+/// What the app `name` says run in a terminal: it has a window, and how to open it (Pool's,
+/// which runs as `links`, as `pool`).
 pub fn hint(name: &str) -> String {
-    [name, ": an app with a window; open it with: open ", name].concat()
+    let open = if name == "links" { "pool" } else { name };
+    [name, ": an app with a window; open it with: open ", open].concat()
 }
 
 /// Where the hint goes, by which of stdin, stdout and stderr are a terminal (`ttys`): to

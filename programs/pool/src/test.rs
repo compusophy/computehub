@@ -1,4 +1,4 @@
-//! Testing this device (Activity's Pool page, "Test this device"): measured, not reported. The
+//! Testing this device (Pool's window, "Test this device"): measured, not reported. The
 //! browser's own figures are guesses (Firefox gives no memory, Chrome rounds it and caps it at 32
 //! GB), so the pool times real work on workers of its own, `/bin/gauge work`, none of a job's:
 //!

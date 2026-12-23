@@ -1,6 +1,6 @@
-//! Activity's Pool page: the mesh, as the rest of Activity shows this tab. The devices linked for
-//! good (here or not, Reconnect, Unlink) and linking a new one (show a code, or enter the other
-//! device's); the pool's size and how busy it is over the minute, how fast it
+//! The Pool page, all of Pool's window ([`super::Links`]): the mesh, as Activity shows this tab.
+//! The devices linked for good (here or not, Reconnect, Unlink) and linking a new one (show a code,
+//! or enter the other device's); the pool's size and how busy it is over the minute, how fast it
 //! answers chunks and steps; each device (sortable), its share of the work in its color; each
 //! link's round trip and traffic over the minute, both ways, and its throughput when measured;
 //! the job, if one runs; the model a device shares, asked from here, and this device's to share. The pool program sends a snapshot ([`Snap`]) at most once a second

@@ -194,6 +194,8 @@ $ echo a > x > y
 sh: only one > per command
 $ open terminal
 [open terminal]
+$ open pool
+[open links]
 $ open /apps/demo.app
 [open /apps/demo.app]
 $ open launcher
@@ -207,7 +209,7 @@ $ edit notes.txt
 $ edit counter.app
 [open studio:~/counter.app]
 $ apps
-studio  assistant  terminal  files  editor  activity  circles  loom  settings  feedback  about  welcome  monitor  computer  wyrm  wandfall  battlestation
+studio  assistant  terminal  files  editor  activity  pool  circles  loom  settings  feedback  about  welcome  monitor  computer  wyrm  wandfall  battlestation
 /apps/demo.app
 ~/counter.app
 $ uname -a

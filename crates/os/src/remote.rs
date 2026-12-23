@@ -8,7 +8,7 @@
 //! Meanwhile the window of a program that opens on a field ([`TYPING`]) wants text input. A frame's
 //! title is the window's and its requests are honored (Size in the first only; Focus when the frame
 //! holds that Input, Code or Area; Feedback goes to the page; Watch, End, Pref (`theme` a theme),
-//! Reset, Tty and Input from the OS's own windows alone, Activity's and Settings' (its own
+//! Reset, Tty and Input from the OS's own windows alone, Activity's, Pool's and Settings' (its own
 //! `bin/system.wasm`) and the Terminal's (its `bin/terminal.wasm`), never what a `/bin` file names,
 //! which hear [`Event::Prefs`] and [`Event::Face`] after the first Resize, then once they change;
 //! the Terminal's runs the shell on an [`apps::Console`] and hears its own keys, text and wheel as
@@ -85,19 +85,21 @@ pub fn set_zone(minutes: i32) {
 
 /// A system app as (name, title, icon, size, whether compact).
 pub type SystemApp = (&'static str, &'static str, AppIcon, (f32, f32), bool);
-/// About, Feedback, Files, Welcome, Editor, Activity and Settings: one program, bin/system.wasm,
-/// run as the name of its /bin marker.
+/// About, Feedback, Files, Welcome, Editor, Activity, Pool and Settings: one program,
+/// bin/system.wasm, run as the name of its /bin marker (Pool's is `links`: `/bin/pool` is the
+/// mesh's program).
 #[rustfmt::skip]
-pub const SYSTEM: [SystemApp; 7] = [
+pub const SYSTEM: [SystemApp; 8] = [
     ("about", "About", icon(Glyph::About, 0xfbbf24), (560.0, 640.0), true),
     ("feedback", "Feedback", icon(Glyph::Bug, 0x34d399), (520.0, 420.0), true),
     ("files", "Files", icon(Glyph::Folder, 0x60a5fa), (640.0, 480.0), false),
     ("welcome", "Welcome", icon(Glyph::Mark, 0xf472b6), (520.0, 768.0), true),
     ("editor", "Editor", icon(Glyph::Editor, 0xfb923c), (640.0, 560.0), false),
     ("activity", "Activity", icon(Glyph::Pulse, 0x22d3ee), (760.0, 580.0), true),
+    ("links", "Pool", icon(Glyph::Apps, 0x4ade80), (560.0, 640.0), true),
     ("settings", "Settings", icon(Glyph::Cog, 0x94a3b8), (720.0, 520.0), true),
 ];
-/// The program the OS's own windows run, whatever /bin holds: Activity's, Settings'.
+/// The program the OS's own windows run, whatever /bin holds: Activity's, Pool's, Settings'.
 const OWN: &str = "bin/system.wasm";
 /// Studio's size: room for the app beside its prompt.
 const STUDIO_SIZE: Option<(f32, f32)> = Some((880.0, 560.0));
@@ -118,13 +120,16 @@ const fn icon(glyph: Glyph, hue: u32) -> AppIcon {
     AppIcon { glyph, hue: Rgba::hex(hue) }
 }
 
-/// The app for a window name: About, Feedback, Files, Welcome, Editor or Activity ([`SYSTEM`];
-/// `"files:<dir>"` is Files at that folder, `"editor:<path>"` Editor on that file), the Assistant
-/// for `"assistant"`, Studio with nothing open for `"studio"` or on `<path>` for
-/// `"studio:<path>"`, or running a `.app` path (relative: in `/apps`).
+/// The app for a window name: About, Feedback, Files, Welcome, Editor, Activity or Pool
+/// ([`SYSTEM`]; `"files:<dir>"` is Files at that folder, `"editor:<path>"` Editor on that file,
+/// `"pool"` Pool, as `"links"` is), the Assistant for `"assistant"`, Studio with nothing open for
+/// `"studio"` or on `<path>` for `"studio:<path>"`, or running a `.app` path (relative: in
+/// `/apps`).
 pub fn open(name: &str, ai: &Ai) -> Option<Box<dyn App>> {
     let (head, arg) = match name.split_once(':') {
         Some((head @ ("files" | "editor"), arg)) => (head, Some(arg)),
+        // Pool's window by the name people know it by: its own is taken (`/bin/pool`).
+        _ if name == "pool" => ("links", None),
         _ => (name, None),
     };
     if let Some(&(prog, title, size)) = CLOCKS.iter().find(|c| c.0 == name) {
@@ -137,7 +142,7 @@ pub fn open(name: &str, ai: &Ai) -> Option<Box<dyn App>> {
         let argv = [prog].into_iter().chain(arg).map(String::from).collect();
         let mut r = Remote::new(&["/bin/", prog].concat(), argv, ai);
         (r.title, r.icon, r.size, r.compact) = (title.into(), icon, Some(size), compact);
-        r.own = matches!(prog, "activity" | "settings").then_some(OWN);
+        r.own = matches!(prog, "activity" | "links" | "settings").then_some(OWN);
         r.types = TYPING.contains(&head);
         return Some(Box::new(r));
     }
@@ -206,8 +211,8 @@ pub struct Remote {
     argv: Vec<String>,
     pid: Option<u32>,
     ai: Ai,
-    /// The program of the OS's own window (Activity's and Settings' share one; the Terminal's;
-    /// Circles'), what Settings shows as it was last told, and the Terminal's console.
+    /// The program of the OS's own window (Activity's, Pool's and Settings' share one; the
+    /// Terminal's; Circles'), what Settings shows as it was last told, and the Terminal's console.
     own: Option<&'static str>,
     prefs: Option<([bool; 3], u8)>,
     tty: Option<apps::Console>,

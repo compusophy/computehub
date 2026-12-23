@@ -172,7 +172,7 @@ fn a_member_learns_trains_and_says_what_it_keeps() {
 
 #[test]
 fn the_window_shows_the_node_and_asks_for_what_is_tapped() {
-    use crate::view::{CORES, FREE, View};
+    use crate::view::{CORES, FREE, PUBLIC, View};
     use uiwire::pool::{Loom, Snap};
     use uiwire::{Event, Node, Request};
     // The window is a column in a scroller: its texts.
@@ -253,8 +253,17 @@ fn the_window_shows_the_node_and_asks_for_what_is_tapped() {
     }
     // Taps ask the pool, and the window says it shows every so often.
     assert!(v.event(&Event::Click { id: FREE }) && v.event(&Event::Click { id: CORES }));
-    assert!(v.event(&Event::Tick { ms: 0 }));
-    assert_eq!(asks(&v.frame()), ["loom free on", "loom cores 0", "loom watch"]);
+    assert!(v.event(&Event::Tick { ms: 0 }) && v.event(&Event::Click { id: PUBLIC }));
+    let asked = asks(&v.frame());
+    assert_eq!(asked, ["loom free on", "loom cores 0", "loom watch", "loom public on"]);
+    // Joined, it says how many other people's devices it is linked to, and what crosses.
+    let joined = Loom { on: true, public: true, strangers: 2, ..Loom::default() };
+    let snap = Snap { at: 6, loom: Some(joined), ..Snap::default() };
+    assert!(v.event(&Event::Pool { data: snap.encode() }));
+    let shown = texts(&v.frame());
+    assert!(shown.contains("Linked to 2 other devices. This tab then links"), "{shown}");
+    assert!(v.event(&Event::Click { id: PUBLIC }));
+    assert_eq!(asks(&v.frame()), ["loom public off"]);
     assert!(!v.event(&Event::Click { id: 77 }));
 }
 

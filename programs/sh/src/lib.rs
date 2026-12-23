@@ -16,21 +16,14 @@ use std::mem;
 pub use vfs::Entry;
 use vfs::Vfs;
 
-/// The apps `open` knows by name.
+/// The apps `open` knows by name (`pool`: Pool's window, never the mesh's program `/bin/pool`).
 #[rustfmt::skip]
-pub const APPS: [&str; 17] = ["studio", "assistant", "terminal", "files", "editor",
-    "activity", "circles", "loom", "settings", "feedback", "about", "welcome", "monitor",
+pub const APPS: [&str; 18] = ["studio", "assistant", "terminal", "files", "editor",
+    "activity", "pool", "circles", "loom", "settings", "feedback", "about", "welcome", "monitor",
     "computer", "wyrm", "wandfall", "battlestation"];
 /// The desktop's themes, in its order.
 const THEMES: [&str; 4] = ["Dusk", "Dawn", "Mono Dark", "Mono Light"];
 const GREETING: &str = "\x1b[1mcompusophyOS terminal\x1b[m \u{2014} type 'help'.\n";
-const KEYS: &str = "Up and Down recall history, Ctrl+C cancels the line, Ctrl+L clears the \
-screen, Ctrl+D on an empty line closes the terminal. Quotes group words: \"a b\" or 'a b'; ~ \
-is home, # starts a comment. Other words run programs from /bin or ~/.local/bin, as \
-wc [-lwmc] [file]... and rev [file]... (no file: what they are given); they join with |, read \
-a file with <, write one with > (>> appends). Commands join with ; (or && to run the next if \
-one succeeds, || if it fails); * and ? in a word match the names in a directory: *.app, \
-~/apps/*.";
 /// What `uname` prints: the system's name (`-s`, alone the default), its node's (`-n`), its
 /// release (`-r`) and its machine (`-m`); `-a` all.
 const UNAME: [&str; 4] = ["compusophyOS", "compusophy", "0.2", "wasm32"];
@@ -186,9 +179,6 @@ fn help(io: &mut Io<'_>, cols: usize) {
         wrap_line(&line, cols, lead, &mut s);
         s.push('\n');
     }
-    s.push('\n');
-    wrap_line(KEYS, cols, 0, &mut s);
-    s.push('\n');
     io.out(&s);
 }
 
@@ -995,6 +985,9 @@ fn size(n: u64, human: bool) -> String {
 
 fn open(s: &mut Shell, args: &[&str], _: u32, io: &mut Io<'_>, sys: &mut dyn Sys) {
     match args[0] {
+        // Pool's window runs as `links` (`/bin/pool` is the mesh's program): asked for by that
+        // name, so the desktop brings up the one it has.
+        "pool" => io.ask("open", "links"),
         app if APPS.contains(&app) => io.ask("open", app),
         app if app.ends_with(".app") => s.each(args, io, sys, Op::Open),
         app => io.err(&["open: ", app, ": no such app (see 'apps')"]),

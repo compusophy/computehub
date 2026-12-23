@@ -1,7 +1,8 @@
-//! The `system` program (see the library): About, Editor, Feedback, Files, Welcome, Activity or
-//! Settings, as its name says. Run in a terminal (on any of its std fds: `about > out.txt` too),
-//! it says how to open its window instead. Exit status: 0 when its window closes or its events end (or after the hint),
-//! 1 when its devices fail, 2 for a name or arguments it does not know.
+//! The `system` program (see the library): About, Editor, Feedback, Files, Welcome, Activity,
+//! Pool or Settings, as its name says. Run in a terminal (on any of its std fds:
+//! `about > out.txt` too), it says how to open its window instead. Exit status: 0 when its window
+//! closes or its events end (or after the hint), 1 when its devices fail, 2 for a name or
+//! arguments it does not know.
 
 #![forbid(unsafe_code)]
 
@@ -12,7 +13,8 @@ fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().collect();
     let Some((name, mut view)) = system::view(&argv) else {
         eprintln!(
-            "usage: about | editor [file] | feedback | files [dir] | welcome | activity | settings"
+            "usage: about | editor [file] | feedback | files [dir] | welcome | activity | links \
+             | settings"
         );
         return ExitCode::from(2);
     };

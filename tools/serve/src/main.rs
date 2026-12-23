@@ -26,6 +26,8 @@ use std::{env, fs, process, thread};
 
 /// Pairing codes as `/api/signal` keeps them: (code, offer, answer).
 static CODES: Mutex<Vec<(String, String, Option<String>)>> = Mutex::new(Vec::new());
+/// The codes that wait in the public place, oldest first.
+static WAITING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// The headers every response sends unless `--plain`.
 const ISOLATION: &str = "Cross-Origin-Opener-Policy: same-origin\r\n\
@@ -131,17 +133,30 @@ fn handle(mut stream: TcpStream, root: &Path, extra: &str) -> io::Result<()> {
 
 /// `/api/signal`'s answer to `body` (see api/signal.mjs): `host` keeps an offer under a new
 /// code (`meet` under the mailbox named, the last replaced), `join` gives it, `answer` keeps the
-/// answer, `poll` gives that once. Codes count up.
+/// answer, `poll` gives that once. `wait` is `host` whose code also waits in the public place,
+/// and `seek` gives the oldest code that waits there unanswered, once, never the asker's own.
+/// Codes count up.
 fn signal(body: &str) -> (&'static str, String) {
     let mut codes = CODES.lock().unwrap_or_else(|e| e.into_inner());
     let (op, rest) = body.split_once('\n').unwrap_or((body, ""));
     let (code, sdp) = rest.split_once('\n').unwrap_or((rest, ""));
     let i = codes.iter().position(|c| c.0 == code);
     match (op, i) {
-        ("host", _) => {
+        ("host" | "wait", _) => {
             let code = format!("K{}", 7000 + codes.len());
             codes.push((code.clone(), rest.into(), None));
+            if op == "wait" {
+                WAITING.lock().unwrap_or_else(|e| e.into_inner()).push(code.clone());
+            }
             ("200 OK", code)
+        }
+        ("seek", _) => {
+            let mut waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner());
+            waiting.retain(|w| codes.iter().any(|c| c.0 == *w && c.2.is_none()));
+            match waiting.iter().position(|w| w != code) {
+                Some(i) => ("200 OK", waiting.remove(i)),
+                None => ("204 No Content", String::new()),
+            }
         }
         ("meet", _) if code.len() == 24 && sdp.starts_with("v=0") => {
             codes.retain(|c| c.0 != code);

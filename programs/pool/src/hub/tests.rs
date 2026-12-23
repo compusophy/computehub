@@ -5,6 +5,8 @@ use uiwire::relay::{Frame, to_desk as d, to_pool as p};
 
 use super::bond::{self, Step};
 use super::{Hub, fingerprint};
+use crate::loom;
+use crate::msg::Msg;
 
 const AGENTS: [&str; 2] = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/141.0",
@@ -13,10 +15,13 @@ const AGENTS: [&str; 2] = [
 const KEYS: [&str; 2] = ["sha-256 AA:AA", "sha-256 BB:BB"];
 
 /// Two hubs and what lies between them: the server's codes and mailboxes as api/signal keeps
-/// them, the links open (each end's hub and link), what each kept, every body posted, the clock.
+/// them and the codes that wait in its public place, the links open (each end's hub and link),
+/// every message sent on one, what each kept, every body posted, the clock.
 struct Net {
     hubs: [Hub; 2],
     codes: Vec<(String, String, Option<String>)>,
+    waiting: Vec<String>,
+    sent: Vec<Msg>,
     open: Vec<[(usize, u32); 2]>,
     kept: [String; 2],
     posted: Vec<String>,
@@ -46,7 +51,8 @@ impl Net {
             hub
         });
         let kept = kept.map(String::from);
-        Net { hubs, codes: Vec::new(), open: Vec::new(), kept, posted: Vec::new(), now: 0 }
+        let (codes, waiting, sent, open) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        Net { hubs, codes, waiting, sent, open, kept, posted: Vec::new(), now: 0 }
     }
 
     fn tell(&mut self, h: usize, op: u8, a: u32, b: u32, data: Vec<u8>) {
@@ -66,10 +72,21 @@ impl Net {
         let (code, sdp) = rest.split_once('\n').unwrap_or((rest, ""));
         let i = self.codes.iter().position(|c| c.0 == code);
         match (op, i) {
-            ("host", _) => {
+            ("host" | "wait", _) => {
                 let code = ["K", &self.codes.len().to_string()].concat();
                 self.codes.push((code.clone(), rest.into(), None));
+                if op == "wait" {
+                    self.waiting.push(code.clone());
+                }
                 (200, code)
+            }
+            ("seek", _) => {
+                let codes = &self.codes;
+                self.waiting.retain(|w| codes.iter().any(|c| c.0 == *w && c.2.is_none()));
+                match self.waiting.iter().position(|w| w != code) {
+                    Some(i) => (200, self.waiting.remove(i)),
+                    None => (204, String::new()),
+                }
             }
             ("meet", _) if code.len() == 24 => {
                 self.codes.retain(|c| c.0 != code);
@@ -109,6 +126,7 @@ impl Net {
                     self.tell(there.0, p::LINKED, there.1, 0, Vec::new());
                 }
                 d::SEND => {
+                    self.sent.extend(Msg::decode(&f.data));
                     if let Some((h2, l2)) = self.other(h, f.a) {
                         self.tell(h2, p::DATA, l2, 0, f.data);
                     }
@@ -273,4 +291,120 @@ fn disconnect_ends_the_connection_and_keeps_the_link_and_connect_brings_it_back(
     net.run(20_000);
     assert!(net.linked(), "{:?}", net.posted.iter().rev().take(4).collect::<Vec<_>>());
     assert!(!net.hubs[0].bonds[0].off);
+}
+
+#[test]
+fn two_tabs_that_join_the_public_loom_meet_with_no_code_and_only_cards_cross() {
+    let mut net = Net::new(["", ""]);
+    let ask = |net: &mut Net, h: usize, what: &str| net.tell(h, p::ASK, 7, 9, what.into());
+    // One tab's person joins: it waits alone, linked to no one. The other's joins: they meet.
+    ask(&mut net, 0, "loom watch");
+    ask(&mut net, 0, "loom public on");
+    net.run(6000);
+    assert!(net.open.is_empty() && net.posted.iter().any(|b| b.starts_with("wait\nv=0")));
+    ask(&mut net, 1, "loom watch");
+    ask(&mut net, 1, "loom public on");
+    net.run(20_000);
+    assert!(net.linked(), "{:?}", net.posted);
+    // Strangers: named by this tab, not pinned, not bonded, nothing kept of them.
+    for h in 0..2 {
+        let (hub, peer) = (&net.hubs[h], &net.hubs[h].pool.peers[0]);
+        assert!(peer.public && !peer.known && hub.bonds.is_empty());
+        assert_eq!(
+            (peer.info.name.as_str(), peer.info.kind.as_str()),
+            ("Public device 1", "public")
+        );
+        assert!(!net.kept[h].contains(KEYS[1 - h]) && !net.kept[h].contains("bond "));
+        assert_eq!(hub.pool.loom_shown(hub.now).map(|l| (l.public, l.strangers)), Some((true, 1)));
+    }
+    // The node of one keeps a method and a network: the stranger is offered, and gets, the
+    // method alone.
+    let method = b"LOM1 a method, as far as the pool can tell".to_vec();
+    let network = vec![7u8; 300];
+    let card = |name, method: &str| uiwire::pool::Card {
+        name,
+        method: method.into(),
+        ..uiwire::pool::Card::default()
+    };
+    let l = &mut net.hubs[0].pool.loom;
+    l.cards = vec![(loom::name(&method), method.clone()), (loom::name(&network), network.clone())];
+    l.said.cards = vec![card(loom::name(&method), "word@here"), card(loom::name(&network), "")];
+    net.run(35_000);
+    ask(&mut net, 0, "loom watch");
+    ask(&mut net, 1, "loom watch");
+    assert_eq!(net.hubs[1].pool.loom.said.got, method.len() as u64);
+    assert_eq!(net.hubs[0].pool.loom.said.sent, method.len() as u64);
+    // The stranger asks for the network by name all the same, and asks to run a job: nothing.
+    let stranger = net.hubs[0].pool.peers[0].link;
+    let get = Msg::Get { name: loom::name(&network) }.encode();
+    net.tell(0, p::DATA, stranger, 0, get);
+    let job = Msg::Job { job: 1, name: "fractal".into() }.encode();
+    net.tell(0, p::DATA, stranger, 0, job);
+    net.tell(0, p::DATA, stranger, 0, Msg::Trail { left: 60_000 }.encode());
+    net.tell(0, p::DATA, stranger, 0, Msg::Loom { left: 60_000 }.encode());
+    net.run(3000);
+    assert_eq!(net.hubs[0].pool.loom.said.sent, method.len() as u64);
+    assert!(!net.hubs[0].pool.busy() && !net.hubs[0].pool.wanted(net.hubs[0].now));
+    // All that ever crossed: what keeps a link alive, and what a card needs.
+    assert!(net.sent.iter().all(Msg::public), "{:?}", net.sent.iter().find(|m| !m.public()));
+    for kind in ["Ping", "Have", "Get", "Part"] {
+        assert!(net.sent.iter().any(|m| format!("{m:?}").starts_with(kind)), "{kind}");
+    }
+    // Its person turns the public place off: the link closes, on both sides.
+    ask(&mut net, 0, "loom public off");
+    net.run(2000);
+    assert!(net.open.is_empty() && net.hubs.iter().all(|h| h.pool.peers.is_empty()));
+    // The stranger's page says the closed link opened again and sends a job on it, a trail, a
+    // card's offer: the link is no device, and nothing that came on it was read. A link that
+    // was ever a stranger's is never taken for a paired one.
+    let before = net.sent.len();
+    net.tell(0, p::LINKED, stranger, 0, Vec::new());
+    for m in [
+        Msg::Job { job: 2, name: "fractal".into() },
+        Msg::Trail { left: 60_000 },
+        Msg::Have { name: 5, len: 100 },
+        Msg::Ping { t: 1 },
+    ] {
+        net.tell(0, p::DATA, stranger, 0, m.encode());
+    }
+    net.run(2000);
+    let hub = &net.hubs[0];
+    assert!(hub.pool.peers.is_empty() && !hub.pool.busy() && !hub.pool.wanted(hub.now));
+    assert_eq!(net.sent.len(), before, "nothing answered on it either");
+    // A link no one is making does not open at all, whatever the page says.
+    net.tell(1, p::LINKED, 9999, 0, Vec::new());
+    assert!(net.hubs[1].pool.peers.is_empty());
+}
+
+#[test]
+fn a_stranger_can_use_up_only_a_strangers_share() {
+    let mut net = Net::new(["", ""]);
+    let ask = |net: &mut Net, h: usize, what: &str| net.tell(h, p::ASK, 7, 9, what.into());
+    for h in 0..2 {
+        ask(&mut net, h, "loom watch");
+        ask(&mut net, h, "loom public on");
+    }
+    net.run(20_000);
+    assert!(net.linked());
+    let stranger = net.hubs[0].pool.peers[0].link;
+    // It offers a name and sends bytes that are not that card: the name is not spoilt, and is
+    // asked for again when offered again (by anyone).
+    let card = vec![5u8; 80];
+    let name = loom::name(&card);
+    let have = |net: &mut Net| {
+        net.tell(0, p::DATA, stranger, 0, Msg::Have { name, len: 80 }.encode());
+    };
+    let gets = |net: &Net| net.sent.iter().filter(|m| **m == Msg::Get { name }).count();
+    have(&mut net);
+    net.tell(0, p::DATA, stranger, 0, Msg::Part { name, at: 0, part: vec![6u8; 80] }.encode());
+    net.run(100);
+    have(&mut net);
+    net.run(100);
+    assert_eq!(gets(&net), 2);
+    // Too many messages in a second, and it is dropped.
+    for t in 0..200 {
+        net.tell(0, p::DATA, stranger, 0, Msg::Ping { t }.encode());
+    }
+    net.run(100);
+    assert!(net.hubs[0].pool.peers.is_empty(), "a flood closes the link");
 }
