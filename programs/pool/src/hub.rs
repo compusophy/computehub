@@ -380,7 +380,9 @@ impl Hub {
         let fp = self.heard_fp.iter().find(|h| h.0 == link).map(|h| h.1.clone());
         let fp = fp.unwrap_or_default();
         let (known, id) = (!fp.is_empty() && self.pins.contains(&fp), id(&fp));
-        if !known && !fp.is_empty() {
+        // (Only what is a key is pinned: a pin is a line a profile keeps, and no line a
+        // device's description could say may read as another of them.)
+        if !known && fp.starts_with("sha-") {
             self.pins.push(fp);
             self.keep();
         }
@@ -432,7 +434,15 @@ impl Hub {
             }
             Request::Memory => self.pool.test_memory(now),
             Request::Colony { what } => match what.strip_prefix(loom::GIVES) {
-                Some(what) => _ = self.pool.loom(pid, what, now),
+                Some(what) => {
+                    self.pool.loom(pid, what, now);
+                    // What its person just chose of the loom is kept at once: a switch
+                    // turned off stays off though the page goes away the next moment.
+                    let chose = ["free ", "public ", "cores "].iter().any(|w| what.starts_with(w));
+                    if chose && self.pool.loom.fresh {
+                        self.keep();
+                    }
+                }
                 None => _ = self.pool.colony(pid, &what, now),
             },
             // A job whose one chunk is `@<url> <per>`: its chunks are the lines of that

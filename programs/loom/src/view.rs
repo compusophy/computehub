@@ -509,8 +509,12 @@ const PUBLICLY: &str = "This tab then links to the tabs of other people who chos
 for as long as the loom runs here. Two things cross. Ways to look, which hold no text, with \
 their makers' names: those of the open loom, below. And the public tape: texts someone gave \
 to everyone, one at a time. Never a file you did not give, nor a network trained on your \
-files. The meeting place and the other side can see this device's network address and its \
-key, as with any direct link. It is off again when the page reloads.";
+files. The meeting place, the service that tells a device its own address (a server of \
+Google's) and the other side see this device's network address, and the first and the last \
+its key, as with any direct link. It is off again when the page reloads. Unless the loom \
+keeps going with every window closed, by the switch above: then, each time this page \
+loads and with no window open, this device joins again by itself and shows its address \
+so, until either switch is turned off, in every tab of this profile that is open.";
 
 const OPENLY: &str = "Beside the loom above, which reads by everything this device holds, \
 this device runs a second one that is given only what every device has: the text all start \

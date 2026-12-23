@@ -508,7 +508,8 @@ other people who chose the same, through the signalling function: it asks whethe
 (`seek`); if one does it answers that tab's offer as a paired tab would, else it leaves its own
 (`wait`) and asks for the answer, seeking again each time so two that arrive together still
 meet (and if each answered the other, both drop the same one of the two links). Three such
-links at most; it is off again when the page reloads.
+links at most; it is off again when the page reloads, unless the device is let loose
+(it keeps going with every window closed): that one joins again by itself.
 
 A public link is to a stranger and is nothing like a paired one (`programs/pool/src/hub/
 public.rs`):
@@ -545,6 +546,33 @@ of the public place). All fixed, each with a test.
 Known and left: a card's maker is what the card says (a stranger can sign a method as anyone);
 whoever asks the function can read a waiting offer, which holds the tab's addresses and key;
 one tab that keeps seeking can take every waiting offer and answer none.
+
+**A device let loose joins again by itself** (2026-12-23). Joining is asked for anew each
+time a page loads, but for a device whose loom is let loose ("Keep going with every window
+closed"): its profile keeps the word (`loom 1 on public`), the pool starts when the page
+loads, with no window open, and the device joins again. One left running is then there
+for whoever joins, with the tape and the open loom's cards. Its person is told what that
+shows: each time the page loads, the device's address goes to the meeting place, to the
+server that tells a device its own address, and to whoever joins, until either switch is
+turned off. A review before it shipped, by a reader with no part in the writing, found no
+way for a stranger, a linked device, a program or pasted text to make a device join; and
+found that a switch turned off was kept only seconds later, so a page closed at once
+joined again when next loaded (what a person chooses of the loom is now kept at once);
+that the pool started at load only for a profile with a device linked for good, so most
+would not have joined again at all; that a device giving the loom no core joined all the
+same, with no node to judge or offer anything (it no longer joins); that a pinned key was
+any line a linked device's description said, where a profile's lines are read by how they
+begin (only a key is pinned now); and that removing a profile left what the pool kept of
+it, which a new profile that came by its number would have been linked and let loose by
+(it goes with the profile). Known and left: two tabs of one profile each keep the
+profile's lines whole, so a switch turned off in one is written back by the other; it has
+to be turned off in every tab that is open, and the window says so.
+
+Seen in a browser (two profiles in two tabs): one, with no device linked, was let loose
+and joined, and its profile held `loom - on public` within the second; its page was loaded
+anew and no window opened; the other joined and within a minute said "Linked to 1 other
+device". Join turned off in the first, its profile held `loom - on` within the second, and
+after its page loaded anew the other went back to looking for other people's devices.
 
 ## The public tape: text given on purpose (2026-12-23)
 
@@ -684,7 +712,10 @@ page was loaded anew.
 Known and left:
 
 - The tape lives in the tabs that are open and the profiles that come back. With no device
-  there, nothing is offered: a device that is always there to hold it is the next step.
+  there, nothing is offered. A device let loose ("Keep going with every window closed")
+  that joined the public loom now joins again by itself when its page loads anew (its
+  profile keeps the word: `loom 1 on public`), so one left running is there for whoever
+  joins, with the tape and the open loom's cards; no device is yet left so.
 - Who gave a text is what the gift says, as a card's maker is.
 - Text of the kind all read that says nothing passes the rule: a program's lines in
   another order, what a loom itself writes. It costs a device no

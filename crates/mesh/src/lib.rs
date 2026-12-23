@@ -118,12 +118,17 @@ impl Relay {
             self.tell(to_pool::TICK, 0, 0, vec![], now);
         }
         // A profile with devices linked for good starts the pool at once: they find each other
-        // again whenever both are open.
+        // again whenever both are open. So does one whose loom is let loose (the pool's line
+        // `loom <cores> on`, or `on public` where it joins the public loom): it goes on with
+        // no window open, from the moment the page loads.
         if !self.looked {
             self.looked = true;
             let kept = ctl.storage_get(&self.pins()).unwrap_or_default();
             // Line by line: `str::contains` would ship a substring searcher in the boot.
-            if kept.split('\n').any(|l| l.starts_with(BOND)) {
+            let loose = |l: &str| {
+                l.starts_with("loom ") && (l.ends_with(" on") || l.ends_with(" on public"))
+            };
+            if kept.split('\n').any(|l| l.starts_with(BOND) || loose(l)) {
                 self.tell(to_pool::TICK, 0, 0, vec![], now);
             }
         }

@@ -1400,9 +1400,14 @@ programs by that rule read programs it had never seen in 8.7% fewer bits; holdin
 them at a time, as a device does (a profile keeps them in the page's storage, so the tape
 outlasts its tabs), in 3.8% fewer.
 
-Next: applang's own parser as a card (what the grammar allows next, as chances); a look with
-a small table of its own (what followed this sight last time); more room for the tape, and
-a device that is always there to hold it.
+A device let loose that joined the public loom joins again by itself when its page loads
+anew: one left running is there for whoever joins, holding the tape and the open loom's
+cards.
+
+Next: a device left running so (it shows its network address to whoever joins: its
+person's to decide); the text every device has counted once for both nodes, and with that
+more room for the tape; applang's own parser as a card (what the grammar allows next, as
+chances); a look with a small table of its own (what followed this sight last time).
 
 ## Evolution: prediction, lineage, selection
 

@@ -293,6 +293,44 @@ fn a_profile_keeps_what_it_gives_the_loom() {
     assert_eq!((q.loom.cores, q.loom.free, q.loom_given()), (Some(0), true, 0));
     q.loom_line("loom - off");
     assert_eq!((q.loom.cores, q.loom.free, q.loom_given()), (None, false, 1));
+    // Whether it joins the public loom is kept of a device let loose, and of no other: that
+    // one joins again by itself when the page loads anew.
+    p.loom.fresh = false;
+    assert!(!q.loom.public && p.loom(7, "public on", 0) && p.loom.fresh);
+    assert_eq!(p.loom_lines(), vec![format!("{GIVES}0 on public")]);
+    let mut q = Pool::default();
+    p.loom_lines().iter().for_each(|l| q.loom_line(l));
+    assert_eq!((q.loom.cores, q.loom.free, q.loom.public), (Some(0), true, true));
+    p.loom.fresh = false;
+    assert!(p.loom(7, "public off", 0) && p.loom.fresh);
+    assert_eq!(p.loom_lines(), vec![format!("{GIVES}0 on")]);
+    assert!(p.loom(7, "public on", 0) && p.loom(7, "free off", 0));
+    assert_eq!(p.loom_lines(), vec![format!("{GIVES}0 off")], "not let loose: not kept");
+    let mut q = Pool::default();
+    q.loom_line("loom 1 off public");
+    assert_eq!((q.loom.free, q.loom.public), (false, false), "nor read where it is not");
+    q.loom.fresh = false;
+    assert!(q.loom(7, "public on", 0) && !q.loom.fresh, "nothing to keep of it");
+    // Only the line as a pool writes it says so, and the last line read is the one that
+    // holds: nothing else in a profile turns a switch on, and none stays on by an old line.
+    for odd in ["loom 1 on public public", "loom 1 on public ", "loom 1 on  public", "loom public"]
+    {
+        let mut q = Pool::default();
+        q.loom_line(odd);
+        assert_eq!((q.loom.free, q.loom.public), (false, false), "{odd}");
+    }
+    let mut q = Pool::default();
+    ["loom - on public", "loom 1 on"].iter().for_each(|l| q.loom_line(l));
+    assert_eq!((q.loom.cores, q.loom.free, q.loom.public), (Some(1), true, false));
+    // A device that loaded so and is told to leave, or is let loose no longer, keeps that.
+    let mut q = Pool::default();
+    q.loom_line("loom 1 on public");
+    assert!(q.loom.public && q.loom(7, "public off", 0) && q.loom.fresh);
+    assert_eq!(q.loom_lines(), vec![format!("{GIVES}1 on")]);
+    let mut q = Pool::default();
+    q.loom_line("loom 1 on public");
+    assert!(q.loom(7, "free off", 0) && q.loom.fresh);
+    assert_eq!(q.loom_lines(), vec![format!("{GIVES}1 off")]);
     // Let loose, a device renews the trail itself.
     let mut w = World::new(1, &[]);
     assert!(w.devices[0].pool.loom(7, "free on", w.now));

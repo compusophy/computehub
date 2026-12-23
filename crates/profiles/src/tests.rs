@@ -13,7 +13,7 @@ fn profiles_keep_their_own_keys_and_the_first_keeps_todays() {
     // Profile 0's keys are the ones from before profiles: nothing was moved.
     let today = "compusophy.home compusophy.home.bad compusophy.home.mark compusophy.theme \
         compusophy.dock compusophy.home.order compusophy.grain compusophy.ai.model \
-        compusophy.reports compusophy.outbox";
+        compusophy.reports compusophy.outbox compusophy.mesh.pins compusophy.mesh.tape";
     assert_eq!(PER_PROFILE.map(|k| key(0, k)).join(" "), today);
     assert_eq!(
         [key(7, "home"), key(1000, "theme")],

@@ -217,7 +217,7 @@ impl Hub {
         match op {
             Op::Seek => {
                 self.public.seeking = false;
-                let room = self.strangers() < MOST && self.pool.loom.public;
+                let room = self.strangers() < MOST && self.joins();
                 let free = room && self.public.join.is_none();
                 match code(body).filter(|_| ok && free) {
                     // Another tab waits: its offer is asked for.
@@ -285,7 +285,7 @@ impl Hub {
     /// another stranger the function is asked again.
     pub(super) fn public_tick(&mut self) {
         let now = self.now;
-        if !(self.pool.loom.public && self.pool.loom_wanted(now)) {
+        if !(self.joins() && self.pool.loom_wanted(now)) {
             for link in self.public.links.clone() {
                 self.public_close(link);
             }
@@ -325,9 +325,16 @@ impl Hub {
         }
     }
 
+    /// Whether this tab joins the public loom: its person said so, and the device gives the
+    /// loom a core (one that runs no node has nothing to judge or offer, and no cause to
+    /// show a stranger its address).
+    fn joins(&self) -> bool {
+        self.pool.loom.public && self.pool.loom_given() > 0
+    }
+
     /// When the public place next wants the hub to look.
     pub(super) fn public_due(&self) -> Option<u64> {
-        let on = self.pool.loom.public && self.pool.loom_wanted(self.now);
+        let on = self.joins() && self.pool.loom_wanted(self.now);
         let at = match self.public.seeking {
             true => self.now + FIRST,
             false => self.public.next.max(self.now + 1),

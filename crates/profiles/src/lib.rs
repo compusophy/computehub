@@ -29,7 +29,7 @@ pub const LIST: &str = "compusophy.profiles";
 pub const LIST_BAD: &str = "compusophy.profiles.bad";
 pub const LAST: &str = "compusophy.last";
 /// What a profile keeps, each under [`key`].
-pub const PER_PROFILE: [&str; 10] = [
+pub const PER_PROFILE: [&str; 12] = [
     "home",
     "home.bad",
     "home.mark",
@@ -40,6 +40,11 @@ pub const PER_PROFILE: [&str; 10] = [
     "ai.model",
     "reports",
     "outbox",
+    // What the pool keeps: the devices linked, what the loom is given and whether it is let
+    // loose, the cards and the public tape. Gone with the profile: a new one that came by
+    // its number would else be linked, and let loose, as the old one was.
+    "mesh.pins",
+    "mesh.tape",
 ];
 /// The most profiles a browser holds, and a name's longest (chars).
 pub const MAX: usize = 8;

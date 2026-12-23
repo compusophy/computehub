@@ -520,3 +520,54 @@ fn a_text_given_crosses_the_public_loom_as_a_gift_and_nothing_else_of_a_device_d
     assert_eq!(net.hubs[0].pool.loom.said.sent, sent);
     assert!(net.sent.iter().all(|m| texts.iter().all(|t| !format!("{m:?}").starts_with(t))));
 }
+
+#[test]
+fn devices_let_loose_that_joined_the_public_loom_meet_again_with_no_one_asking() {
+    // Two profiles, each of a device let loose that had joined the public loom: their pages
+    // load, no window opens, no one asks anything, and they meet as strangers.
+    let mut net = Net::new(["loom 1 on public\n", "loom 1 on public\n"]);
+    net.run(40_000);
+    assert!(net.linked(), "{:?}", net.posted);
+    for hub in &net.hubs {
+        assert!(hub.pool.peers[0].public && hub.bonds.is_empty());
+        assert_eq!(hub.pool.loom_shown(hub.now).map(|l| (l.public, l.free)), Some((true, true)));
+    }
+    // One whose profile kept no such word waits to be asked: it meets no one. Nor does one
+    // that gives the loom no core: it runs no node, and has no cause to show its address.
+    for kept in ["loom 1 on\n", "loom 0 on public\n"] {
+        let mut net = Net::new([kept, "loom 1 on public\n"]);
+        net.run(40_000);
+        assert!(!net.linked() && net.hubs.iter().all(|h| h.pool.peers.is_empty()), "{kept}");
+        assert!(!net.posted.iter().any(|b| b.contains(KEYS[0])), "{kept}: it showed no one");
+    }
+}
+
+#[test]
+fn what_a_person_chooses_of_the_loom_is_kept_at_once_and_off_stays_off() {
+    let mut net = Net::new(["", ""]);
+    // (A twentieth of a second for what the hub says to be carried: it keeps a profile's
+    // lines again only five seconds after it last did, but for what its person chose.)
+    let ask = |net: &mut Net, h: usize, what: &str| {
+        net.tell(h, p::ASK, 7, 9, what.into());
+        net.run(50);
+    };
+    let line = |net: &Net| net.kept[0].lines().find(|l| l.starts_with("loom ")).map(String::from);
+    // Let loose and joined: the profile keeps it the moment it is chosen, not seconds on.
+    ask(&mut net, 0, "loom watch");
+    ask(&mut net, 0, "loom free on");
+    assert_eq!(line(&net).as_deref(), Some("loom - on"));
+    ask(&mut net, 0, "loom public on");
+    assert_eq!(line(&net).as_deref(), Some("loom - on public"));
+    // Turned off, it is off in what the profile keeps at once: a page that goes away the
+    // next moment does not join again when it loads.
+    ask(&mut net, 0, "loom public off");
+    assert_eq!(line(&net).as_deref(), Some("loom - on"));
+    let kept = net.kept[0].clone();
+    let mut again = Net::new([kept.as_str(), "loom 1 on public\n"]);
+    again.run(40_000);
+    assert!(!again.linked() && again.hubs[0].pool.loom.free && !again.hubs[0].pool.loom.public);
+    // And a device let loose no longer keeps neither word.
+    ask(&mut net, 0, "loom public on");
+    ask(&mut net, 0, "loom free off");
+    assert_eq!(line(&net), None, "{}", net.kept[0]);
+}

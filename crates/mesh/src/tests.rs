@@ -106,9 +106,15 @@ fn the_pool_starts_when_needed_hears_frames_once_ready_and_its_asks_are_done() {
 
 #[test]
 fn a_profile_with_devices_linked_for_good_starts_the_pool_at_once() {
-    for (kept, starts) in
-        [("sha-256 AB", false), ("sha-256 AB\nbond h 00 0\tA\tc\tsha-256 AB", true)]
-    {
+    // (And one whose loom is let loose: it goes on with no window open.)
+    for (kept, starts) in [
+        ("sha-256 AB", false),
+        ("sha-256 AB\nbond h 00 0\tA\tc\tsha-256 AB", true),
+        ("sha-256 AB\nloom 1 off", false),
+        ("loom 1 on public public", false),
+        ("sha-256 AB\nloom 1 on\ncard 00", true),
+        ("loom - on public", true),
+    ] {
         let (mut k, mut fs, mut ctl, mut r) =
             (Kernel::new(), Vfs::new(), Ctl::default(), Relay::default());
         k.set_isolated(true);

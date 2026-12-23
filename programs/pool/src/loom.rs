@@ -46,8 +46,12 @@ use crate::pool::{Act, Pool, dec, num};
 /// The program whose `work` is a node.
 pub const PROGRAM: &str = "loom";
 /// The line a profile keeps of the loom: `loom <cores, or -> <on or off>`, what this device
-/// gives and whether it is let loose.
+/// gives and whether it is let loose; and then ` public` where a device let loose joins the
+/// public loom, which it does again by itself when the page loads anew: a device that goes
+/// on with no one watching is there for whoever joins, and holds the tape meanwhile.
 pub const GIVES: &str = "loom ";
+/// What that line ends in where a device let loose joins the public loom.
+const JOINS: &str = " public";
 /// A line a profile keeps of a way of looking its node keeps: `card `, then the card in hex.
 /// When the page loads again the node judges it anew, by the rule every card is kept by, so
 /// what a device found is not lost with its tab. A network is too large to keep so.
@@ -459,6 +463,8 @@ impl Pool {
                 if on == "off" {
                     self.loom.tape.left();
                 }
+                // (A device let loose keeps whether it joins.)
+                self.loom.fresh |= self.loom.free;
             }
             // A text given to the public tape, by its person and on purpose; or no longer.
             ("give", text) => return self.tape_give(text),
@@ -959,7 +965,9 @@ impl Pool {
         let mut lines = Vec::new();
         if l.free || l.cores.is_some() {
             let cores = l.cores.map_or("-".into(), |n| n.to_string());
-            lines.push([GIVES, &cores, if l.free { " on" } else { " off" }].concat());
+            let free = if l.free { " on" } else { " off" };
+            let joins = if l.free && l.public { JOINS } else { "" };
+            lines.push([GIVES, &cores, free, joins].concat());
         }
         let (ways, open) = l.kept();
         lines.extend(ways.into_iter().map(|card| [KEPT, &sha::hex(card)].concat()));
@@ -973,7 +981,14 @@ impl Pool {
         if self.loom.tape.line(line) {
         } else if let Some(l) = line.strip_prefix(GIVES) {
             let (cores, free) = l.split_once(' ').unwrap_or((l, ""));
+            // Whether it joins the public loom is kept only of a device let loose: else that
+            // is asked for anew each time the page loads.
+            let (free, joins) = match free.strip_suffix(JOINS) {
+                Some(free) => (free, free == "on"),
+                None => (free, false),
+            };
             (self.loom.cores, self.loom.free) = (cores.parse().ok(), free == "on");
+            self.loom.public = joins;
         } else if let Some(card) = line.strip_prefix(KEPT).and_then(unhex) {
             if (1..=PUBLIC).contains(&card.len()) && !self.loom.inbox.contains(&card) {
                 self.loom.again.insert(name(&card));
