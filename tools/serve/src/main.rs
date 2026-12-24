@@ -139,8 +139,8 @@ fn handle(mut stream: TcpStream, root: &Path, extra: &str) -> io::Result<()> {
 /// answer, `poll` gives that once. `wait` is `host` whose code also waits in the public place,
 /// and `seek` gives the code that waits there unanswered, is not the asker's own nor one of
 /// those it names after, and was given out least lately; it waits on until it is answered, an
-/// offer is answered once, and one answered and not yet read says so (410). A code is
-/// forgotten three minutes after it was given or answered.
+/// offer is answered once, and one answered says whether the answer was read yet (409, or
+/// 410). A code is forgotten three minutes after it was given, answered or read.
 /// Codes count up.
 fn signal(body: &str) -> (&'static str, String) {
     let mut codes = CODES.lock().unwrap_or_else(|e| e.into_inner());
@@ -185,16 +185,20 @@ fn signal(body: &str) -> (&'static str, String) {
             ("200 OK", String::new())
         }
         ("join", Some(i)) if codes[i].2.is_none() => ("200 OK", codes[i].1.clone()),
+        ("join", Some(i)) if codes[i].1.is_empty() => ("409 Conflict", "read".into()),
         ("join", Some(_)) => ("410 Gone", "answered".into()),
         ("answer", Some(i)) if codes[i].2.is_none() => {
             codes[i].2 = Some(sdp.into());
             born.iter_mut().filter(|b| b.0 == code).for_each(|b| b.1 = Instant::now());
             ("200 OK", String::new())
         }
-        ("poll", Some(i)) if codes[i].2.is_some() => {
-            ("200 OK", codes.remove(i).2.unwrap_or_default())
+        // Given once: the offer goes, and that the answer was read stays the code's time over.
+        ("poll", Some(i)) if codes[i].2.is_some() && !codes[i].1.is_empty() => {
+            codes[i].1.clear();
+            born.iter_mut().filter(|b| b.0 == code).for_each(|b| b.1 = Instant::now());
+            ("200 OK", codes[i].2.clone().unwrap_or_default())
         }
-        ("poll", Some(_)) => ("204 No Content", String::new()),
+        ("poll", Some(i)) if codes[i].2.is_none() => ("204 No Content", String::new()),
         _ => ("404 Not Found", "no such code".into()),
     }
 }

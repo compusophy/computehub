@@ -625,6 +625,24 @@ bits). Two things were found on the way:
 - An offer stands until the meeting place has forgotten it: 200 s, where the place
   keeps one 180 s. A device made a fresh offer after 150 s, and for 30 s more the old
   code was given out with no one behind it.
+- The meeting place is the function's own memory, and the function runs as more than
+  one instance at times, each knowing only what was left with it. Seen on the live
+  site with the rules above shipped: for minutes the laptop and the stranger each asked
+  an instance that held only its own offer (twelve asks through one address found an
+  offer waiting, twelve through the other none; a minute later both found the same
+  one), and an instance went and took the laptop's offer with it, which then stood
+  where no one could find it. So a device told twice running that the function knows no
+  such code offers anew; and whether an answer was read is said only by the instance
+  that gave it out (`join`, 409: it keeps that much of a code once its answer is
+  read), so one that knows nothing of a code marks no one. Once both offers were with
+  one instance the two linked, by the laptop answering the stranger's, the stranger
+  having answered the laptop's once in vain. Left: two devices whose asks reach
+  different instances do not meet until they reach the same one. A place that outlives
+  an instance needs a store outside the function.
+- An offer that says one key and is no description a browser takes was tried at every
+  asking for as long as it waited, by every device (test offers left by hand did it:
+  a connection made and closed every 15 s). The page makes no answer to such: it is
+  tried once, and left.
 
 Two reviews before the rules shipped, by a reader with no part in the writing. Neither
 found a way to make a device offer or answer with its switch off, to pass anything but
@@ -651,9 +669,12 @@ again every 45 s and they never link); two that can link neither way try twice e
 waiting and its answers read, each answered the false one, they leave each other's true
 offers, and link once an offer of their own has stood unanswered (with the forgetting
 off they stay apart); with the answers unread they link at once; an offer that says two
-keys is read once and never answered. The function itself, run by hand: three offers
-handed out in turn, those named passed over, a second answer refused, an answer unread
-said to be so, an offer of two keys or none refused.
+keys is read once and never answered, and so is one no browser takes; an offer the
+function forgot is made anew within 45 s; told by an instance that knows nothing, a
+device marks no one, answers once more, and marks when told the answer was read. The
+function itself, run by hand: three offers handed out in turn, those named passed over,
+a second answer refused, an answer said to be unread and then read, an offer of two
+keys, of none, or of a key not in plain letters refused.
 
 Not yet seen: a stranger from another network, where devices reach each other by their
 public addresses and no local name is asked for. Left as it is: a device paired by a

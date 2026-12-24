@@ -1405,8 +1405,10 @@ anew: one left running is there for whoever joins, holding the tape and the open
 cards. A laptop of compusophy's is left so (2026-12-23): a stranger who came to the live
 site linked with it and kept a card its open node made.
 
-Next: a stranger from another network seen to link with it; the text every device has
-counted once for both nodes, and with that
+Next: a stranger from another network seen to link with it; a meeting place that
+outlives an instance of its function (it is the function's memory, and the function
+runs as more than one at times); the text every device has counted once for both nodes,
+and with that
 more room for the tape; applang's own parser as a card (what the grammar allows next, as
 chances); a look with a small table of its own (what followed this sight last time).
 

@@ -23,7 +23,8 @@ const KEYS: [&str; 4] = ["sha-256 AA:AA", "sha-256 BB:BB", "sha-256 CC:CC", "sha
 /// whether a link it offers never opens (as between some browsers on one network); how many
 /// codes were given; how many answers the function will still refuse (as another
 /// instance of it does, that knows no such code); and when each code of the public place
-/// was given, which the function forgets three minutes on.
+/// was given, which the function forgets three minutes on; the codes whose answers were
+/// read; and how many asks of an answered code will be told it knows none (another instance).
 struct Net {
     hubs: Vec<Hub>,
     codes: Vec<(String, String, Option<String>)>,
@@ -38,6 +39,8 @@ struct Net {
     made: usize,
     refuse: u32,
     waited: Vec<(String, u32)>,
+    read: Vec<String>,
+    blind: u32,
 }
 
 /// Hub `h`'s description for its link `l`: its key, and where it came from.
@@ -71,8 +74,8 @@ impl Net {
         let (taped, deaf) = (vec![String::new(); hubs.len()], vec![false; hubs.len()]);
         let kept = kept.iter().map(|k| String::from(*k)).collect();
         let (codes, waiting, sent, open) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        let (posted, waited) = (Vec::new(), Vec::new());
-        let (now, made, refuse) = (0, 0, 0);
+        let (posted, waited, read) = (Vec::new(), Vec::new(), Vec::new());
+        let (now, made, refuse, blind) = (0, 0, 0, 0);
         Net {
             hubs,
             codes,
@@ -87,6 +90,8 @@ impl Net {
             made,
             refuse,
             waited,
+            read,
+            blind,
         }
     }
 
@@ -141,6 +146,11 @@ impl Net {
                 (200, String::new())
             }
             ("join", Some(i)) if self.codes[i].2.is_none() => (200, self.codes[i].1.clone()),
+            ("join", Some(_)) if self.blind > 0 => {
+                self.blind -= 1;
+                (404, "no such code".into())
+            }
+            ("join", Some(_)) if self.read.iter().any(|r| r == code) => (409, "read".into()),
             ("join", Some(_)) => (410, "answered".into()),
             ("answer", Some(_)) if self.refuse > 0 => {
                 self.refuse -= 1;
@@ -151,9 +161,12 @@ impl Net {
                 self.waited.iter_mut().filter(|w| w.0 == code).for_each(|w| w.1 = now);
                 (200, String::new())
             }
+            ("poll", Some(_)) if self.read.iter().any(|r| r == code) => {
+                (404, "no such code".into())
+            }
             ("poll", Some(i)) => match self.codes[i].2.clone() {
                 Some(answer) => {
-                    self.codes.remove(i);
+                    self.read.push(code.into());
                     (200, answer)
                 }
                 None => (204, String::new()),
@@ -171,6 +184,8 @@ impl Net {
             let text = String::from_utf8_lossy(&f.data).into_owned();
             match f.op {
                 // An offer made, or an answer to the offer given.
+                // (No browser takes a description that says `a=bad`: the link fails at once.)
+                d::LINK if text.contains("a=bad") => self.tell(h, p::UNLINKED, f.a, 0, Vec::new()),
                 d::LINK => self.tell(h, p::SIGNAL, f.a, 0, sdp(h, f.a).into_bytes()),
                 d::ACCEPT => {
                     let Some(there) = from(&text).filter(|_| !self.deaf[h]) else { continue };
@@ -608,6 +623,42 @@ fn an_offer_that_says_two_keys_is_read_once_and_never_answered() {
     // It names the code to the function from then on, and waits with an offer of its own.
     assert!(net.posted.iter().any(|b| b.starts_with("seek\n") && b.ends_with("\nF0")));
     assert!(count("wait\n") >= 1 && net.open.is_empty());
+}
+
+#[test]
+fn an_offer_no_browser_takes_is_tried_once_and_one_the_function_forgot_is_made_anew() {
+    let count = |net: &Net, op: &str| net.posted.iter().filter(|b| b.starts_with(op)).count();
+    // An offer that says a key and is no description a browser takes: the page makes no
+    // answer to it. Tried once, then named to the function as left, and never read again.
+    let mut net = Net::new(["loom 1 on\n", "loom 1 on public\n"]);
+    let bad = ["v=0\r\na=fingerprint:", KEYS[0], "\r\na=bad\r\n"].concat();
+    net.codes.push(("F9".into(), bad, None));
+    net.waiting.push("F9".into());
+    net.run(120_000);
+    assert_eq!((count(&net, "join\nF9"), count(&net, "answer\n")), (1, 0), "{:?}", net.posted);
+    assert!(net.posted.iter().any(|b| b.starts_with("seek\n") && b.ends_with("\nF9")));
+    // The function forgets every offer (the instance that held them is gone): a device
+    // told twice that it knows no such code offers anew, well before its offer's time is up.
+    let mut net = Net::new(["loom 1 on public\n", "loom 1 on\n"]);
+    net.run(20_000);
+    let before = count(&net, "wait\n");
+    assert_eq!(before, 1);
+    (net.codes, net.waiting) = (Vec::new(), Vec::new());
+    net.run(45_000);
+    assert_eq!(count(&net, "wait\n"), 2, "{:?}", net.posted);
+    // And an instance that knows nothing of an answer says nothing of whether it was read:
+    // the device answers that device's next offer too, and marks it only once told so.
+    let by = |net: &Net, h: usize| {
+        let its = |b: &&String| b.starts_with("answer\n") && b.contains(KEYS[h]);
+        net.posted.iter().filter(its).count()
+    };
+    let mut net = Net::new(["loom 1 on public\n", "loom 1 on\n"]);
+    (net.deaf, net.blind) = (vec![true, false], 1);
+    net.run(6000);
+    net.tell(1, p::ASK, 7, 9, "loom public on".into());
+    net.run(180_000);
+    assert!(net.linked(), "{:?}", net.posted);
+    assert_eq!((by(&net, 1), by(&net, 0)), (2, 1), "{:?}", net.posted);
 }
 
 #[test]

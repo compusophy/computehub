@@ -57,22 +57,26 @@ pub const LEFT: usize = 8;
 const KEY: usize = 256;
 
 /// This tab's offer in the public place: its link, the code the function gave it (empty until
-/// it has), when it was made, and once it was answered, by when the link must open.
+/// it has), when it was made, once it was answered, by when the link must open, and how many
+/// times running the function knew no such code.
 #[derive(Debug)]
 struct Wait {
     link: u32,
     code: String,
     made: u64,
     until: Option<u64>,
+    lost: u8,
 }
 
 /// Another tab's offer this tab is answering: its link (0 until the offer came), the code, by
-/// when the link must open, and whether the function took this tab's answer.
+/// when the link must open, whether the page made an answer to it, and whether the function
+/// took that answer.
 #[derive(Debug)]
 struct Join {
     link: u32,
     code: String,
     until: u64,
+    signed: bool,
     told: bool,
 }
 
@@ -166,7 +170,8 @@ impl Hub {
     fn public_offer(&mut self) {
         let link = self.public_link();
         self.send(to_desk::LINK, link, &[]);
-        self.public.wait = Some(Wait { link, code: String::new(), made: self.now, until: None });
+        let (code, made) = (String::new(), self.now);
+        self.public.wait = Some(Wait { link, code, made, until: None, lost: 0 });
     }
 
     /// Closes public link `link` here, whatever it was doing.
@@ -184,16 +189,27 @@ impl Hub {
         p.heard.retain(|h| h.0 != link);
         // Gone while this tab was still answering its offer, the answer taken: the function
         // is asked whether that answer was read. (One it did not take was no try.)
-        let told = |j: &&Join| link != 0 && j.link == link && j.told;
-        let code = p.join.as_ref().filter(told).map(|j| j.code.clone());
+        let join = p.join.as_ref().filter(|j| link != 0 && j.link == link);
+        let code = join.filter(|j| j.told).map(|j| j.code.clone());
+        // Gone before the page made an answer: no description a browser takes. Left.
+        let unread = join.filter(|j| !j.signed).map(|j| j.code.clone());
+        let making = join.is_some() || p.wait.as_ref().is_some_and(|w| w.link == link);
         let key = p.ends.iter().find(|e| e.0 == link && !e.2 && !e.1.is_empty());
         if let (Some(code), Some(key)) = (code, key.map(|e| e.1.clone())) {
             self.post(Op::Tried(key), &["join\n", &code].concat());
         }
         let p = &mut self.public;
         p.ends.retain(|e| e.0 != link);
-        // An offer left for being a linked device's may be wanted now.
-        p.left.clear();
+        // A link that was open is gone: an offer left for being its device's may be wanted
+        // now.
+        if !making {
+            p.left.clear();
+        }
+        if let Some(code) = unread {
+            p.left.push(code);
+            let over = p.left.len().saturating_sub(LEFT);
+            p.left.drain(..over);
+        }
         if p.wait.as_ref().is_some_and(|w| w.link == link) {
             p.wait = None;
         }
@@ -245,7 +261,8 @@ impl Hub {
         }
         if self.public.wait.as_ref().is_some_and(|w| w.link == link) {
             self.post(Op::Hold(link), &["wait\n", sdp].concat());
-        } else if let Some(j) = self.public.join.as_ref().filter(|j| j.link == link) {
+        } else if let Some(j) = self.public.join.as_mut().filter(|j| j.link == link) {
+            j.signed = true;
             let body = ["answer\n", &j.code, "\n", sdp].concat();
             self.post(Op::Tell(link), &body);
         }
@@ -266,8 +283,8 @@ impl Hub {
                     // Another tab waits: its offer is asked for.
                     Some(c) if !left => {
                         self.post(Op::Enter(c.clone()), &["join\n", &c].concat());
-                        let until = now + OPEN;
-                        self.public.join = Some(Join { link: 0, code: c, until, told: false });
+                        let (until, signed, told) = (now + OPEN, false, false);
+                        self.public.join = Some(Join { link: 0, code: c, until, signed, told });
                     }
                     // No one waits (204, and nothing else: a function that fails is asked
                     // again later, no link made meanwhile), or one whose offer this tab read
@@ -320,7 +337,8 @@ impl Hub {
                 }
                 let link = self.public_link();
                 self.public.ends.push((link, key, false));
-                self.public.join = Some(Join { link, code: c, until: now + OPEN, told: false });
+                let (until, signed, told) = (now + OPEN, false, false);
+                self.public.join = Some(Join { link, code: c, until, signed, told });
                 self.send(to_desk::LINK, link, body.as_bytes());
             }
             Op::Tell(link) => {
@@ -332,10 +350,11 @@ impl Hub {
                     j.told = true;
                 }
             }
-            // No such code now: the offer's tab read the answer this tab gave, and no link
-            // came of it. Answered in vain. (410: it waits there unread. No one tried.)
+            // The offer's tab read the answer this tab gave, and no link came of it: answered
+            // in vain. (410: it waits there unread, no one tried. 404: this instance of the
+            // function knows nothing of it, which says nothing.)
             Op::Tried(key) => {
-                if status == 404 {
+                if status == 409 {
                     let v = &mut self.public.vain;
                     v.retain(|v| v.0 != key);
                     v.push((key, now + VAIN));
@@ -350,6 +369,13 @@ impl Hub {
                         w.until = Some(now + OPEN);
                         self.public.ends.push((link, super::fingerprint(body), true));
                         self.send(to_desk::ACCEPT, link, body.as_bytes());
+                    } else {
+                        // The function knows no such code, twice running: the instance
+                        // that held the offer is gone, and no one can find it. Offered anew.
+                        w.lost = if status == 404 { w.lost + 1 } else { 0 };
+                        if w.lost >= 2 {
+                            self.public_close(link);
+                        }
                     }
                 }
             }

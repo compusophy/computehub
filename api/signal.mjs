@@ -6,7 +6,8 @@
 //                          digits from a secret only they hold), replacing the last; the rest
 //                          below works with a mailbox as with a code
 //   join\n<code>           answers the offer kept under the code (404: none, or not here yet;
-//                          410: answered, and the answer not yet read)
+//                          410: answered, and the answer not yet read; 409: answered, and the
+//                          answer read, which only the instance that gave it out can say)
 //   answer\n<code>\n<sdp>  keeps the answer to the code's offer
 //   poll\n<code>           answers the answer, once (204: none yet; 404: no such code)
 //   wait\n<offer>          as host, and the code is also given to whoever seeks next: the
@@ -184,7 +185,8 @@ export default async function handler(req, res) {
     }
     case 'join':
       if (!entry) return send(res, 404, 'no such code');
-      // (Answered, the answer unread: whoever gave it learns by this that no one tried it.)
+      // (Whoever answered learns by these whether anyone tried: read, or still unread.)
+      if (entry.read) return send(res, 409, 'read');
       return entry.answer ? send(res, 410, 'answered') : send(res, 200, entry.offer);
     case 'answer': {
       const sdp = more.join('\n');
@@ -195,9 +197,10 @@ export default async function handler(req, res) {
       return send(res, 200);
     }
     case 'poll':
-      if (!entry) return send(res, 404, 'no such code');
+      if (!entry || entry.read) return send(res, 404, 'no such code');
       if (!entry.answer) return send(res, 204);
-      codes.delete(code.trim().toUpperCase());
+      // Given once. That it was read is kept the code's time over, and nothing else of it.
+      codes.set(code.trim().toUpperCase(), { t: now, offer: '', answer: '-', read: true });
       return send(res, 200, entry.answer);
     default:
       return send(res, 400, 'host, meet, join, answer, poll, wait or seek');
