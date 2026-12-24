@@ -393,6 +393,44 @@ fn a_linked_tabs_job_of_another_program_waits_until_this_tabs_own_is_done() {
 }
 
 #[test]
+fn a_chunk_is_answered_to_the_device_that_gave_it_and_to_no_other() {
+    // C helps A's job 1: its one worker is at A's tile 5. Every device numbers its jobs from
+    // 1, so B's first job is job 1 too, and of the same program: C helps B from now, and its
+    // worker, which no one stopped, finishes A's tile.
+    let (mut c, mut to_a) = (tab("C", 1), Vec::new());
+    c.pool.linked(1, false, 0);
+    c.pool.linked(2, false, 0);
+    c.pool.heard(1, Msg::Job { job: 1, name: "fractal".into() }, 0);
+    acts(&mut c, &mut to_a);
+    c.pool.heard(1, Msg::Give { job: 1, chunks: vec![(5, "a5".into())] }, 0);
+    acts(&mut c, &mut to_a);
+    assert_eq!(c.fed, [(101, "5 a5".to_string())]);
+    c.pool.heard(2, Msg::Job { job: 1, name: "fractal".into() }, 2);
+    c.pool.out.clear();
+    // Its answer is A's tile: it went to B as B's tile 5, drawn from A's view and counted as
+    // clean. It goes to no one now (A takes the tile back as it does any left out).
+    c.pool.output(101, b"5 10 ha5 ra5\n", 3);
+    let done = |a: &Act| matches!(a, Act::Send(_, Msg::Done { .. }));
+    assert!(!c.pool.out.iter().any(done), "{:?}", c.pool.out);
+    // Nor does a worker that ends at A's tile leave it among the tiles B gave: of B's two,
+    // the one it held goes back, and A's is not fed again as B's.
+    let (mut c, mut to_a) = (tab("C", 2), Vec::new());
+    c.pool.linked(1, false, 0);
+    c.pool.linked(2, false, 0);
+    c.pool.heard(1, Msg::Job { job: 1, name: "fractal".into() }, 0);
+    acts(&mut c, &mut to_a);
+    c.pool.heard(1, Msg::Give { job: 1, chunks: vec![(5, "a5".into())] }, 0);
+    acts(&mut c, &mut to_a);
+    c.pool.heard(2, Msg::Job { job: 1, name: "fractal".into() }, 2);
+    c.pool.heard(2, Msg::Give { job: 1, chunks: vec![(7, "b7".into())] }, 2);
+    acts(&mut c, &mut to_a);
+    assert_eq!(c.fed, [(101, "5 a5".to_string()), (102, "7 b7".to_string())]);
+    let _ = (c.pool.ended(101, 3), c.pool.ended(102, 3));
+    let leased = c.pool.snap(3, "", "").job.map(|j| (j.mine, j.queued));
+    assert_eq!(leased, Some((false, 1)), "B's tile waits again, A's does not wait as B's");
+}
+
+#[test]
 fn measuring_a_link_times_a_run_each_way_and_pings_time_the_round_trip() {
     let (mut a, mut b) = (tab("A", 1), tab("B", 1));
     a.pool.linked(1, false, 0);

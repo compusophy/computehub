@@ -116,11 +116,15 @@ enum Kind {
     Help,
 }
 
+/// A chunk a worker is at: its job's id and its index there, what it is to this tab, and for a
+/// chunk helped the link of the tab that gave it (0 else): every tab numbers its jobs from 1,
+/// so a job's id alone does not say whose it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Task {
     job: u32,
     index: u32,
     kind: Kind,
+    owner: u32,
 }
 
 /// A worker: its pid, whether it reads lines yet, its chunk and that chunk's line, output short
@@ -465,7 +469,7 @@ impl Pool {
                     }
                 }
                 (Kind::Check, Some(j), _) if j.id == t.job => j.checks.push_front(t.index),
-                (Kind::Help, _, Some(h)) if h.job == t.job => {
+                (Kind::Help, _, Some(h)) if (h.owner, h.job) == (t.owner, t.job) => {
                     h.leased.push_front((t.index, w.input))
                 }
                 _ => {}
@@ -517,8 +521,11 @@ impl Pool {
                     j.mismatched += u32::from(j.hashes[t.index as usize] != hash(out));
                 }
             }
+            // (Its answer is for the tab that gave it: a job helped since, of another tab
+            // and the same id, takes none of it.)
             Kind::Help => {
-                if let Some(h) = self.help.as_mut().filter(|h| h.job == t.job) {
+                let gave = |h: &&mut Help| (h.owner, h.job) == (t.owner, t.job);
+                if let Some(h) = self.help.as_mut().filter(gave) {
                     (h.done, h.last) = (h.done + 1, now);
                     let done = Msg::Done { job: t.job, index: t.index, out: out.into() };
                     self.out.push(Act::Send(h.owner, done));
@@ -611,20 +618,21 @@ impl Pool {
             if let Some(i) = j.queue.pop_front() {
                 j.state[i as usize] = State::Out(0, now);
                 return Some((
-                    Task { job, index: i, kind: Kind::Own },
+                    Task { job, index: i, kind: Kind::Own, owner: 0 },
                     j.inputs[i as usize].clone(),
                 ));
             }
             if let Some(i) = j.checks.pop_front() {
                 return Some((
-                    Task { job, index: i, kind: Kind::Check },
+                    Task { job, index: i, kind: Kind::Check, owner: 0 },
                     j.inputs[i as usize].clone(),
                 ));
             }
         }
         if let Some(h) = self.help.as_mut().filter(|h| h.name == program) {
             if let Some((i, line)) = h.leased.pop_front() {
-                return Some((Task { job: h.job, index: i, kind: Kind::Help }, line));
+                let task = Task { job: h.job, index: i, kind: Kind::Help, owner: h.owner };
+                return Some((task, line));
             }
         }
         let j = self.job.as_mut().filter(|j| j.ended.is_none() && j.name == program)?;
@@ -634,7 +642,8 @@ impl Pool {
         });
         let (_, i) = oldest.min()?;
         (j.state[i], j.steals) = (State::Out(0, now), j.steals + 1);
-        Some((Task { job: j.id, index: i as u32, kind: Kind::Own }, j.inputs[i].clone()))
+        let task = Task { job: j.id, index: i as u32, kind: Kind::Own, owner: 0 };
+        Some((task, j.inputs[i].clone()))
     }
 
     /// Helping: asks the job's tab for chunks when it has few, unless an ask is out, or the
