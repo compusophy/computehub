@@ -433,7 +433,7 @@ fn a_line_ends_with_a_status_and_sh_runs_scripts() {
 fn the_line_editor_takes_a_terminals_keys() {
     let (mut sh, mut w) = (Shell::default(), world());
     let typed = |sh: &mut Shell, w: &mut World, keys: &str| {
-        sh.feed(keys.as_bytes(), w);
+        sh.feed(keys.as_bytes(), false, w);
         plain(&std::mem::take(&mut sh.out))
     };
     // Arrows, Home, Delete and Backspace edit the line; Enter runs it, then a prompt.
@@ -453,13 +453,13 @@ fn the_line_editor_takes_a_terminals_keys() {
     // A job's status marks the prompt, which starts a row wherever the job left the cursor:
     // a row of spaces wraps past what it wrote, then goes.
     w.status = Ok(3);
-    sh.feed(b"hi\r", &mut w);
+    sh.feed(b"hi\r", false, &mut w);
     let after = [&" ".repeat(80), "\r\x1b[K\x1b[31m3 \x1b[1;32mguest"].concat();
     assert!(sh.out.starts_with(&after), "{:?}", sh.out);
     w.status = Err(6);
     assert!(typed(&mut sh, &mut w, "hi\r").contains("sh: hi: too many programs are running\n"));
     // An ask shows nothing: no line follows it.
-    sh.feed(b"theme dawn\r", &mut w);
+    sh.feed(b"theme dawn\r", false, &mut w);
     assert!(std::mem::take(&mut sh.out).contains("Dawn\x07\x1b[31m"));
     // Ctrl+D on an empty line ends the shell; on a line, nothing.
     typed(&mut sh, &mut w, "a\x04\x7f");
@@ -469,13 +469,64 @@ fn the_line_editor_takes_a_terminals_keys() {
 }
 
 #[test]
+fn a_key_the_end_of_a_read_cuts_waits_for_its_rest() {
+    /// As `main` reads its console: 4096 bytes at a time, and more may wait behind a read that
+    /// filled its buffer.
+    fn read(sh: &mut Shell, w: &mut World, bytes: &[u8]) {
+        bytes.chunks(4096).for_each(|part| sh.feed(part, part.len() == 4096, w));
+    }
+    let (mut sh, mut w) = (Shell::default(), world());
+    let last = |sh: &Shell| sh.history.last().cloned().unwrap_or_default();
+    // A paste longer than a read, with a character across the two.
+    let paste = ["echo ", &"a".repeat(4090), "\u{e9}b\r"].concat();
+    assert_eq!(&paste.as_bytes()[4095..4097], "\u{e9}".as_bytes(), "the read ends inside it");
+    read(&mut sh, &mut w, paste.as_bytes());
+    assert_eq!(last(&sh), paste.trim_end());
+    // A character of two, three or four bytes, cut at each place, whatever the read's size.
+    for c in ["\u{e9}", "\u{4e16}", "\u{1f680}"] {
+        for at in 1..c.len() {
+            let line = ["echo ", c, " ", &at.to_string()].concat();
+            let (a, b) = line.as_bytes().split_at(5 + at);
+            [a, b, b"\r"].into_iter().for_each(|part| sh.feed(part, false, &mut w));
+            assert_eq!(last(&sh), line);
+        }
+    }
+    // A key pressed while a long paste still waits: its escape sequence across two reads, after
+    // the ESC or the `[`, is the arrow, and types no letter.
+    for fill in [4089, 4088] {
+        let keys = ["echo ", &"a".repeat(fill), "c\x1b[Db\r"].concat();
+        read(&mut sh, &mut w, keys.as_bytes());
+        assert_eq!(last(&sh), ["echo ", &"a".repeat(fill), "bc"].concat());
+    }
+    // The Escape key is an ESC alone, ending a read that left nothing behind: no key, and it
+    // takes none of what is typed next.
+    sh.feed(b"echo \x1b", false, &mut w);
+    sh.feed(b"[D\r", false, &mut w);
+    assert_eq!(last(&sh), "echo [D");
+    // Nor does a first byte whose rest never comes, or a sequence too long to be a key's.
+    sh.feed(b"\xe4", false, &mut w);
+    sh.feed(b"echo x\r", false, &mut w);
+    assert_eq!(last(&sh), "echo x");
+    sh.feed(["\x1b[", &"1".repeat(KEY_MAX)].concat().as_bytes(), true, &mut w);
+    assert!(sh.tail.is_empty());
+    sh.feed(b"echo y\r", false, &mut w);
+    assert_eq!(last(&sh), "echo y");
+}
+
+#[test]
 fn keys_decode_from_the_bytes_a_terminal_sends() {
     #[rustfmt::skip]
-    let cases: [(&[u8], (Key, usize)); 12] = [
+    let cases: [(&[u8], (Key, usize)); 21] = [
         (b"\x1bOA", (Key::Up, 3)), (b"\x1b[1;5C", (Key::Right, 6)), (b"\x1b[7~", (Key::Home, 4)),
         (b"\x1b[4~x", (Key::End, 4)), (b"\x1b[3~", (Key::Delete, 4)), (b"\x1b[5~", (Key::None, 4)),
-        ("é!".as_bytes(), (Key::Char('é'), 2)), (b"\xc3", (Key::None, 1)), (b"\x1b[", (Key::None, 2)),
+        ("é!".as_bytes(), (Key::Char('é'), 2)), ("🚀".as_bytes(), (Key::Char('🚀'), 4)),
         (b"\x1bx", (Key::None, 2)), (b"\r\n", (Key::Enter, 2)), (b"\t", (Key::None, 1)),
+        // Cut short by the end of the bytes: all of them, to wait for the rest.
+        (b"\x1b", (Key::Cut, 1)), (b"\x1b[", (Key::Cut, 2)), (b"\x1bO", (Key::Cut, 2)),
+        (b"\x1b[1;", (Key::Cut, 4)), (b"\xc3", (Key::Cut, 1)), (b"\xf0\x9f\x9a", (Key::Cut, 3)),
+        // No character: the byte alone, so the key after it is read.
+        (b"\xc3A", (Key::None, 1)), (b"\xf0A", (Key::None, 1)), (b"\x80", (Key::None, 1)),
+        (b"\xc0", (Key::None, 1)),
     ];
     for (bytes, want) in cases {
         assert_eq!(key(bytes), want, "{bytes:?}");

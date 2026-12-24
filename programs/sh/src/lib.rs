@@ -272,12 +272,19 @@ enum Key {
     Eof,
     Clear,
     Kill,
+    /// A key's start: the bytes end before its rest.
+    Cut,
     None,
 }
 
+/// The most bytes of a key cut short that wait for its rest: no key a terminal sends is longer.
+const KEY_MAX: usize = 16;
+
 /// The key at the start of `b` (not empty), as a terminal sends it, and its length: arrows,
-/// Home, End and Delete in their CSI and SS3 forms, Emacs's control keys, UTF-8. Anything else
-/// is `Key::None`, a sequence cut short at the end of `b` all of it.
+/// Home, End and Delete in their CSI and SS3 forms, Emacs's control keys, UTF-8. One that `b`
+/// ends inside (an ESC with no more, or with no final byte yet; a character short of its bytes)
+/// is `Key::Cut`, all of `b`. Anything else is `Key::None`: a byte that starts no character goes
+/// alone.
 fn key(b: &[u8]) -> (Key, usize) {
     let one = |k| (k, 1);
     match *b {
@@ -296,7 +303,7 @@ fn key(b: &[u8]) -> (Key, usize) {
         [0x0E, ..] => one(Key::Down),
         [0x1B, b'[' | b'O', ref rest @ ..] => {
             let Some(n) = rest.iter().position(|c| (0x40..=0x7E).contains(c)) else {
-                return (Key::None, b.len());
+                return (Key::Cut, b.len());
             };
             let k = match (&rest[..n], rest[n]) {
                 (_, b'A') => Key::Up,
@@ -310,6 +317,7 @@ fn key(b: &[u8]) -> (Key, usize) {
             };
             (k, 3 + n)
         }
+        [0x1B] => one(Key::Cut),
         [0x1B, _, ..] => (Key::None, 2),
         [c, ..] if c < 0x20 => one(Key::None),
         [c, ..] => {
@@ -319,9 +327,14 @@ fn key(b: &[u8]) -> (Key, usize) {
                 0xF0..=0xF7 => 4,
                 _ => 1,
             };
-            let ch =
-                b.get(..n).and_then(|s| std::str::from_utf8(s).ok()).and_then(|s| s.chars().next());
-            (ch.map_or(Key::None, Key::Char), n.min(b.len()))
+            match b.get(..n).map(std::str::from_utf8) {
+                Some(Ok(s)) => (s.chars().next().map_or(Key::None, Key::Char), n),
+                // Short of its bytes, and those there are a character's so far.
+                None if std::str::from_utf8(b).is_err_and(|e| e.error_len().is_none()) => {
+                    (Key::Cut, b.len())
+                }
+                _ => one(Key::None),
+            }
         }
         [] => (Key::None, 0),
     }
@@ -358,17 +371,19 @@ pub struct Shell {
     /// (its output may have left the cursor anywhere on a row).
     mark: String,
     ran: bool,
+    /// The start of a key the last bytes ended inside, which goes before the next.
+    tail: Vec<u8>,
 }
 
 impl Default for Shell {
     /// A shell in the guest's home, 80 columns by 24 rows.
     #[rustfmt::skip]
     fn default() -> Shell {
-        let (out, line, history, draft, mark) = Default::default();
+        let (out, line, history, draft, mark, tail) = Default::default();
         let (cols, rows, cwd) = (80, 24, Vfs::HOME.into());
         let (quit, status, pos, browse, caret, ran) = (false, 0, 0, None, (0, 0), false);
         Shell { out, cols, rows, quit, status, exited: None, cwd, line, pos, history, browse,
-            draft, caret, mark, ran }
+            draft, caret, mark, ran, tail }
     }
 }
 
@@ -471,11 +486,19 @@ impl Shell {
 
     /// Takes `bytes` from the console as a terminal sends them: printable text is typed at the
     /// caret, Enter runs the line, and the editing keys edit it (as `help` lists them). The line
-    /// is drawn again once, after them all.
-    pub fn feed(&mut self, mut bytes: &[u8], sys: &mut dyn Sys) {
-        let mut edited = false;
+    /// is drawn again once, after them all. A read gives what the console holds, as much as its
+    /// buffer takes, so it may end inside a key: a character short of its bytes waits for the
+    /// next bytes, and so does an escape sequence if `more` waited behind these (the read filled
+    /// its buffer); an ESC that ends any other read is the Escape key, and nothing.
+    pub fn feed(&mut self, bytes: &[u8], more: bool, sys: &mut dyn Sys) {
+        let held = [&mem::take(&mut self.tail)[..], bytes].concat();
+        let (mut bytes, mut edited) = (&held[..], false);
         while !bytes.is_empty() && !self.quit {
             let (k, n) = key(bytes);
+            if k == Key::Cut && bytes.len() <= KEY_MAX && (more || !bytes.starts_with(b"\x1b")) {
+                self.tail = bytes.to_vec();
+                break;
+            }
             bytes = bytes.get(n.max(1)..).unwrap_or_default();
             let len = self.line.len();
             match k {

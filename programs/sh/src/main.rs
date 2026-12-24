@@ -197,7 +197,8 @@ fn main() -> ExitCode {
         if let Some((cols, rows)) = Os::size() {
             (sh.cols, sh.rows) = (cols, rows);
         }
-        sh.feed(&buf[..n], &mut os);
+        // A read that filled the buffer may have left more behind it.
+        sh.feed(&buf[..n], n == buf.len(), &mut os);
         show(&std::mem::take(&mut sh.out), true);
     }
     ExitCode::from(sh.exited.unwrap_or(0))
