@@ -574,6 +574,37 @@ anew and no window opened; the other joined and within a minute said "Linked to 
 device". Join turned off in the first, its profile held `loom - on` within the second, and
 after its page loaded anew the other went back to looking for other people's devices.
 
+**One is left so** (2026-12-23). A laptop of compusophy's, at their word: Firefox on Linux
+with a profile of its own, the page open, both switches on. Its page was loaded anew with
+no window opened and it took up the public loom again by itself. A stranger then came to
+the live site from another device of the same network (a browser with an empty profile,
+a guest who opened the Loom window and turned Join on): the two linked directly (3 ms
+there and back), and the stranger's node kept a way of looking the laptop's open node had
+made (its window names the maker, a Firefox on Linux, among those whose cards saved it
+bits). Two things were found on the way:
+
+- Two devices linked in the public place went on answering each other's offers: each has
+  room for three strangers, so each still offers, and the other's offer is what its asking
+  finds. Where a second link opened one of the two was dropped, and it began again: a new
+  connection, and a new ask of the server that tells a device its address, every half
+  minute for as long as both stayed (the test of it saw six answers in forty seconds).
+  A device now answers no offer of one it is linked to or is linking to: it reads the
+  offer, sees whose key it has, and leaves it.
+- On one network a link forms in one direction only where the offer is Firefox's and the
+  other browser's firewall lets in nothing but replies. Firefox says its local name to
+  the network only once it has an answer; the browser that answers asks for that name
+  when it reads the offer, is told nothing, and is left with the public address, which a
+  home router seldom turns back inside; and what Firefox then sends it is not let in.
+  Seen outside the app, with nothing but the two browsers: Firefox offering, no link
+  (22 checks sent, none answered); the other offering, linked 0.13 s after the answer.
+  Here the stranger's five answers to the laptop's offers each failed after 15 s, and
+  the link came when the laptop answered the stranger's, 3 min after joining. Left as it
+  is: two such devices meet by the other's offer; devices on different networks reach
+  each other by their public addresses, where no local name is asked for. That, a
+  stranger from another network, is not yet seen. A device paired by a code offers
+  or answers by which one showed the code, so two such devices on one network pair only
+  with the code shown on the one that is not Firefox.
+
 ## The public tape: text given on purpose (2026-12-23)
 
 Cards travel; what a text says only travels with the text (above). So the public loom has a
@@ -720,7 +751,8 @@ Known and left:
   there, nothing is offered. A device let loose ("Keep going with every window closed")
   that joined the public loom now joins again by itself when its page loads anew (its
   profile keeps the word: `loom 1 on public`), so one left running is there for whoever
-  joins, with the tape and the open loom's cards; no device is yet left so.
+  joins, with the tape and the open loom's cards; a laptop of compusophy's is left so
+  (2026-12-23), and while it runs the tape and the open loom's cards are there.
 - Who gave a text is what the gift says, as a card's maker is.
 - Text of the kind all read that says nothing passes the rule: a program's lines in
   another order, what a loom itself writes. It costs a device no

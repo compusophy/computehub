@@ -385,6 +385,33 @@ fn two_tabs_that_join_the_public_loom_meet_with_no_code_and_only_cards_cross() {
 }
 
 #[test]
+fn two_tabs_linked_in_the_public_loom_make_no_second_link_to_each_other() {
+    // Each has room for more strangers, so each still offers and still asks who waits: the
+    // other's offer is all it finds, and it answers none of a device it is linked to.
+    let count = |net: &Net, op: &str| net.posted.iter().filter(|b| b.starts_with(op)).count();
+    // One waits there, the other comes; and both come at the same moment, where each
+    // answers the other's offer once and one of the two links goes.
+    let kept = [(["loom 1 on public\n", "loom 1 on\n"], 1), (["loom 1 on public\n"; 2], 2)];
+    for (kept, first) in kept {
+        let mut net = Net::new(kept);
+        net.run(6000);
+        net.tell(1, p::ASK, 7, 9, "loom public on".into());
+        net.run(40_000);
+        assert!(net.linked(), "{:?}", net.posted);
+        let (seeks, joins) = (count(&net, "seek\n"), count(&net, "join\n"));
+        assert_eq!(count(&net, "answer\n"), first, "{:?}", net.posted);
+        net.run(400_000);
+        assert!(net.linked());
+        assert_eq!(count(&net, "answer\n"), first, "an offer of a device linked was answered");
+        for hub in &net.hubs {
+            assert_eq!(hub.pool.peers[0].info.name, "Public device 1");
+        }
+        // Both went on asking, and each looked at what the other left there.
+        assert!(count(&net, "seek\n") > seeks + 20 && count(&net, "join\n") > joins);
+    }
+}
+
+#[test]
 fn a_stranger_can_use_up_only_a_strangers_share() {
     let mut net = Net::new(["", ""]);
     let ask = |net: &mut Net, h: usize, what: &str| net.tell(h, p::ASK, 7, 9, what.into());

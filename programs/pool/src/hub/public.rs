@@ -16,7 +16,9 @@
 //! at all, and the page saying it opened again opens nothing (`Hub::crosses`,
 //! `Hub::making`), so a stranger who goes quiet and comes back on the same link is not taken
 //! for a paired device. A stranger who sends more than [`FLOOD`] messages a second is dropped,
-//! and so is an offer that turns out to be this tab's own. No trail crosses, so a stranger can
+//! and so is an offer that turns out to be this tab's own, or that of a device it is linked to
+//! already: two tabs alone in the public place keep one link, and make no other while it
+//! lasts. No trail crosses, so a stranger can
 //! neither start nor keep going a node here; the links close when the loom is no longer wanted
 //! here, or its person turns the public place off. And the loom offers such a link only its
 //! methods, which hold no text ([`crate::loom`]).
@@ -250,14 +252,19 @@ impl Hub {
                 if !mine {
                     return;
                 }
-                // No offer, or this tab's own, which the function still held: nothing to answer.
-                let own = !self.own_fp.is_empty() && super::fingerprint(body) == self.own_fp;
-                if !ok || !body.starts_with("v=0") || own {
+                // No offer, or this tab's own, which the function still held, or one of a
+                // device this tab is linked to already or is linking to (each has room for
+                // more strangers, so each still offers, and the other's offer is what its
+                // asking finds): nothing to answer.
+                let key = super::fingerprint(body);
+                let own = !self.own_fp.is_empty() && key == self.own_fp;
+                let held = !key.is_empty() && self.public.ends.iter().any(|e| e.1 == key);
+                if !ok || !body.starts_with("v=0") || own || held {
                     self.public.join = None;
                     return;
                 }
                 let link = self.public_link();
-                self.public.ends.push((link, super::fingerprint(body), false));
+                self.public.ends.push((link, key, false));
                 self.public.join = Some(Join { link, code: c, until: now + OPEN });
                 self.send(to_desk::LINK, link, body.as_bytes());
             }

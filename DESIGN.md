@@ -1402,10 +1402,11 @@ outlasts its tabs), in 6.7% fewer (with the 128 KB a device kept at first, 3.8%)
 
 A device let loose that joined the public loom joins again by itself when its page loads
 anew: one left running is there for whoever joins, holding the tape and the open loom's
-cards.
+cards. A laptop of compusophy's is left so (2026-12-23): a stranger who came to the live
+site linked with it and kept a card its open node made.
 
-Next: a device left running so (it shows its network address to whoever joins: its
-person's to decide); the text every device has counted once for both nodes, and with that
+Next: a stranger from another network seen to link with it; the text every device has
+counted once for both nodes, and with that
 more room for the tape; applang's own parser as a card (what the grammar allows next, as
 chances); a look with a small table of its own (what followed this sight last time).
 
