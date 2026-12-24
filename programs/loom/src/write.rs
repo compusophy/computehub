@@ -117,6 +117,14 @@ impl Writer<'_> {
         self.fresh = true;
     }
 
+    /// The chance each one gives every next token, where the text stands: the node's counts
+    /// first, then each card it keeps, a row of [`VOCAB`] each (the 256 bytes, then the end of
+    /// the text). What the mix is made of, for joining them by another rule.
+    pub fn each(&mut self) -> &[f32] {
+        self.look();
+        &self.rows
+    }
+
     /// The chance the mix gives every next token, where the text stands: the 256 bytes, then
     /// the end of the text.
     pub fn spread(&mut self) -> Vec<f32> {
