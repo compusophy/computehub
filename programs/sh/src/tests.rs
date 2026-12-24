@@ -538,6 +538,69 @@ fn what_a_command_shows_asks_the_terminal_for_nothing_however_the_escape_is_spel
 }
 
 #[test]
+fn a_names_controls_show_as_question_marks_in_listings_errors_and_the_prompt() {
+    // A name may hold any character but `/` and NUL: here one that asks the Terminal, as a
+    // file, a directory, an app and an option; and one that goes back over its own line.
+    const ASK: &str = "\x1b]1729;open;studio\x07";
+    const SHOWN: &str = "?]1729;open;studio?";
+    let (mut sh, mut w) = (Shell::default(), world());
+    for dir in ["/tmp/c", "/tmp/d", "/tmp/e", "/tmp/g", &["/tmp/e/", ASK].concat()] {
+        w.fs.mkdir(dir).unwrap();
+    }
+    let app = [Vfs::HOME, "/", ASK, ".app"].concat();
+    let files =
+        ["/tmp/c/a\rb\x08\tc\x7f\u{9b}d", &["/tmp/d/", ASK].concat(), &["/tmp/g/--", ASK].concat()];
+    for file in files.into_iter().chain([&app[..], &["/tmp/e/", ASK, "/f"].concat()]) {
+        w.fs.write(file, b"").unwrap();
+    }
+    let lines = [
+        ("ls /tmp/c", "a?b??c??d\n".to_string()),
+        ("ls /tmp/d", [SHOWN, "\n"].concat()),
+        ("ls -l /tmp/d", ["-  0  ", SHOWN, "\n"].concat()),
+        ("ls /tmp/d/*", ["/tmp/d/", SHOWN, "\n"].concat()),
+        ("ls /tmp/e", ["\x1b[1;34m", SHOWN, "\x1b[m\n"].concat()),
+        ("ls /tmp/e/* /tmp/d", ["/tmp/d:\n", SHOWN, "\n\n/tmp/e/", SHOWN, ":\nf\n"].concat()),
+        ("cat /tmp/e/*", ["cat: /tmp/e/", SHOWN, ": is a directory\n"].concat()),
+        ("rm /tmp/e/*", ["rm: /tmp/e/", SHOWN, ": is a directory\n"].concat()),
+        ("mv a b /tmp/d/*", ["mv: /tmp/d/", SHOWN, ": not a directory\n"].concat()),
+        ("open /tmp/d/*", ["open: /tmp/d/", SHOWN, ": no such app (see 'apps')\n"].concat()),
+        ("theme /tmp/d/*", ["theme: /tmp/d/", SHOWN, ": no such theme (see 'theme')\n"].concat()),
+        ("exit /tmp/d/*", ["exit: /tmp/d/", SHOWN, ": not a status (0 to 255)\n"].concat()),
+        ("/tmp/d/*", ["sh: /tmp/d/", SHOWN, ": cannot execute\n"].concat()),
+        ("/tmp/e/*", ["/tmp/e/", SHOWN, ": command not found\n"].concat()),
+        ("cd /tmp/g; ls *", ["ls: unknown option --", SHOWN, "\n"].concat()),
+        ("cd /tmp/e/*; pwd", ["/tmp/e/", SHOWN, "\n"].concat()),
+    ];
+    for (line, want) in lines {
+        sh.out.clear();
+        sh.run(line, &mut w);
+        assert_eq!((line, &sh.out[..], asked(&sh.out)), (line, &want[..], vec![]));
+    }
+    // The prompt, drawn at every key, says the directory the same way, and counts its columns
+    // so: the caret after the 17 of `guest@compusophy:`, the directory's 26 and the 2 of `$ `.
+    sh.out.clear();
+    sh.feed(b"x\x7f", false, &mut w);
+    assert!(sh.out.contains(&["\x1b[1;34m/tmp/e/", SHOWN, "\x1b[m$ "].concat()), "{:?}", sh.out);
+    assert!(sh.out.ends_with("\r\x1b[45C") && asked(&sh.out).is_empty(), "{:?}", sh.out);
+    // The apps' list, and a script that is none.
+    sh.out.clear();
+    sh.run("apps", &mut w);
+    let listed = [Vfs::HOME, "/", SHOWN, ".app\n"].concat();
+    assert!(sh.out.contains(&listed) && asked(&sh.out).is_empty(), "{:?}", sh.out);
+    let said = sh.script(&[["/tmp/d/", ASK, "x"].concat()], &mut w);
+    let want = ["sh: /tmp/d/", SHOWN, "x: no such file or directory\n"].concat();
+    assert_eq!(said, Err((want, 127)));
+    let said = sh.script(&[["-", ASK].concat()], &mut w);
+    assert_eq!(said, Err((["sh: unknown option -", SHOWN, "\n"].concat(), 2)));
+    // To a file or a pipe a name goes as it is: what reads it gets the file's name.
+    sh.run("pwd > /tmp/p; ls /tmp/d > /tmp/l; ls /tmp/d | hi", &mut w);
+    assert_eq!(w.fs.read("/tmp/p"), Ok(["/tmp/e/", ASK, "\n"].concat().as_bytes()));
+    assert_eq!(w.fs.read("/tmp/l"), Ok([ASK, "\n"].concat().as_bytes()));
+    let piped = Job::decode(w.jobs.last().unwrap()).map(|j| j.data.to_vec());
+    assert_eq!(piped, Some([ASK, "\n"].concat().into_bytes()));
+}
+
+#[test]
 fn the_line_editor_counts_columns_as_the_terminal_does() {
     const PROMPT: &str = "guest@compusophy:~$ ";
     let chars = ['\u{2705}', '\u{1f680}', '\u{1f3fd}', '\u{20e3}', 'a', '\u{4e16}'];

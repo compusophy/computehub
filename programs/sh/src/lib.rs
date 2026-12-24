@@ -7,8 +7,9 @@
 //! commands run in turn (`;`, `&&`, `||`), and a word with a bare `*` or `?` is the names it
 //! matches. What only the desktop does (open an app, switch the theme) the shell asks of its
 //! Terminal in an escape, `OSC 1729 ; verb ; arg BEL`; what a command shows holds no escape but
-//! a CSI, so no file's text asks. Files and jobs are reached through a [`Sys`]: the program's
-//! WASI calls, or a VFS in tests.
+//! a CSI, and a file's name shows with a `?` for each control, so neither a file's text nor its
+//! name asks. Files and jobs are reached through a [`Sys`]: the program's WASI calls, or a VFS
+//! in tests.
 
 #![forbid(unsafe_code)]
 
@@ -77,7 +78,7 @@ const COMMANDS: [(&str, &str, usize, usize, &str, &str, Cmd); 20] = [
         s.each(if a.is_empty() { &["~"][..] } else { a }, io, sys, Op::Cd);
     }),
     ("pwd", "", 0, ANY, "pwd", "print the working directory",
-        |s, _, _, io, _| io.line(&[&s.cwd], "")),
+        |s, _, _, io, _| io.line(&[&io.name(&s.cwd)], "")),
     ("cat", "n", 1, ANY, "cat [-n] <file>...", "print files; -n numbers the lines",
         |s, a, f, io, sys| s.each(a, io, sys, Op::Cat(f != 0))),
     ("echo", "", 0, ANY, "echo [-n] <text>",
@@ -111,7 +112,7 @@ const COMMANDS: [(&str, &str, usize, usize, &str, &str, Cmd); 20] = [
         for dir in ["/apps", Vfs::HOME] {
             for e in sys.list(dir).unwrap_or_default() {
                 if !e.is_dir && e.name.ends_with(".app") {
-                    io.line(&[dir, "/", &e.name], "");
+                    io.line(&[dir, "/", &io.name(&e.name)], "");
                 }
             }
         }
@@ -421,9 +422,16 @@ impl<'a> Io<'a> {
         self.out("\n");
     }
 
-    /// Writes `parts` and a line break to the screen: an error, which fails the command.
+    /// A file's `name` (or its path) as stdout takes it: as it is to a file or a pipe, which
+    /// what reads them needs, and [`visible`] on the screen.
+    fn name(&self, name: &str) -> String {
+        if self.file.is_some() { name.into() } else { visible(name) }
+    }
+
+    /// Writes `parts` ([`visible`]: one may be a name) and a line break to the screen: an error,
+    /// which fails the command.
     fn err(&mut self, parts: &[&str]) {
-        push_all(&mut self.screen, parts);
+        parts.iter().for_each(|p| self.screen.push_str(&visible(p)));
         self.screen.push('\n');
         self.failed = self.failed.max(1);
     }
@@ -441,6 +449,13 @@ impl<'a> Io<'a> {
             push_all(&mut self.screen, &[ASK, verb, ";", arg, "\x07"]);
         }
     }
+}
+
+/// `name` as the screen shows it: a `?` for each control character. A file's name may hold any
+/// character but `/` and NUL, and the Terminal would take a name's escape for the shell's own: an
+/// ask, a cleared screen, hidden text, a line gone back over.
+fn visible(name: &str) -> String {
+    name.chars().map(|c| if c.is_control() { '?' } else { c }).collect()
 }
 
 /// Pushes `s` with `^[` for each ESC that no `[` follows at once: a CSI (a color, as the shell's
@@ -477,7 +492,8 @@ impl Shell {
         args: &[String],
         sys: &mut dyn Sys,
     ) -> Result<Option<String>, (String, u8)> {
-        let say = |parts: &[&str], status| Err((parts.concat() + "\n", status));
+        // An option or a path may be a file's name, as a pattern gave it: its controls as `?`.
+        let say = |parts: &[&str], status| Err((visible(&parts.concat()) + "\n", status));
         match args {
             [] => Ok(None),
             [c, line, ..] if c == "-c" => Ok(Some(line.clone())),
@@ -637,10 +653,11 @@ impl Shell {
         const USER: &str = "guest@compusophy:";
         const GREEN: &str = "\x1b[1;32mguest@compusophy\x1b[m:\x1b[1;34m";
         let cols = usize::from(self.cols.max(1));
-        // The directory, the home as `~`.
-        let (tilde, dir) = match self.cwd.strip_prefix(Vfs::HOME) {
+        // The directory, the home as `~`, a name's controls as `?`: it is drawn at every key.
+        let cwd = visible(&self.cwd);
+        let (tilde, dir) = match cwd.strip_prefix(Vfs::HOME) {
             Some(rest) if rest.is_empty() || rest.starts_with('/') => ("~", rest),
-            _ => ("", &self.cwd[..]),
+            _ => ("", &cwd[..]),
         };
         let prompt = [&self.mark[..], USER, tilde, dir, "$ "];
         let out = &mut self.out;
@@ -831,9 +848,10 @@ impl Shell {
         }
     }
 
-    /// Says the error `parts` on a line of its own; the command line's status is `status`.
+    /// Says the error `parts` ([`visible`]: one may be a name) on a line of its own; the command
+    /// line's status is `status`.
     fn fail(&mut self, status: i32, parts: &[&str]) {
-        push_all(&mut self.out, parts);
+        parts.iter().for_each(|p| self.out.push_str(&visible(p)));
         self.out.push('\n');
         self.status = status;
     }
@@ -956,7 +974,7 @@ fn ls(s: &mut Shell, paths: &[&str], f: u32, io: &mut Io<'_>, sys: &mut dyn Sys)
     for (p, mut list) in dirs {
         if named.len() > 1 {
             io.out(if gap { "\n" } else { "" });
-            io.line(&[p, ":"], "");
+            io.line(&[&io.name(p), ":"], "");
             gap = true;
         }
         list.retain(|e| f & DOTS != 0 || !e.name.starts_with('.'));
@@ -971,16 +989,18 @@ fn stat(sys: &mut dyn Sys, a: &str) -> Option<Entry> {
     list.into_iter().find(|e| e.name == name)
 }
 
-/// Writes `list` as `ls` does with flags `f`: on screen the names share a line, directories in
-/// blue; to a file or a pipe (or with -1) each has its own. With -l each has a line: its kind
-/// (`d` a directory, `-` a file), its size in bytes (with -h as 1.5K, 12M), its name. The files
-/// keep no dates, owners or modes, so neither does the line.
+/// Writes `list` as `ls` does with flags `f`: on screen the names share a line (with -1 each has
+/// its own), directories in blue, a name's controls as `?`; to a file or a pipe each has a line,
+/// as it is. With -l each has a line: its kind (`d` a directory, `-` a file), its size in bytes
+/// (with -h as 1.5K, 12M), its name. The files keep no dates, owners or modes, so neither does
+/// the line.
 fn entries(list: &[Entry], f: u32, io: &mut Io<'_>) {
     const BLUE: [&str; 2] = ["\x1b[1;34m", "\x1b[m"];
     let color = io.file.is_none();
     let name = |e: &Entry| {
         let [open, close] = if e.is_dir && color { BLUE } else { ["", ""] };
-        [open, &e.name, close].concat()
+        let name = if color { visible(&e.name) } else { e.name.clone() };
+        [open, &name, close].concat()
     };
     if f & LONG != 0 {
         let sizes: Vec<String> = list.iter().map(|e| size(e.size, f & HUMAN != 0)).collect();
