@@ -597,6 +597,27 @@ fn a_frame_in_which_the_atlas_was_cleared_is_drawn_again_whole() {
 }
 
 #[test]
+fn a_reset_erases_every_key_the_device_keeps_the_mesh_pins_among_them() {
+    // The reset (asked here by the Terminal's window, one of the OS's own): every key goes, then
+    // the page reloads to the welcome; the desktop is gone at once, so nothing is kept after it.
+    let mut desk = desktop(true);
+    let fx = screen(&mut desk, vec![uiwire::Request::Reset]);
+    let at = |want: &Fx| fx.iter().position(|f| f == want);
+    let (erase, reload) = (at(&Fx::Erase(ALL.into())), at(&Fx::Reload));
+    assert!(erase.is_some() && erase < reload && desk.shell.is_none(), "{fx:?}");
+    // Each profile's mesh pins (as the relay names them: under the profile's own keys) are
+    // among them. A profile whose pins are gone no longer knows its key, so its links'
+    // certificate, kept where no erase reaches, is made anew: the device is not who it was.
+    let pins = [&logon::own("compusophy.mesh"), ".pins"].concat();
+    let other = logon::profiles::key(3, "mesh.pins");
+    let mut ctl = Ctl::default();
+    [&pins, &other].into_iter().for_each(|k| ctl.storage_set(k, "key sha-256 AB"));
+    ctl.storage_erase(ALL);
+    assert_eq!((ctl.storage_get(&pins), ctl.storage_get(&other)), (None, None));
+    assert!(logon::profiles::PER_PROFILE.contains(&"mesh.pins"), "and with a profile erased");
+}
+
+#[test]
 fn a_monitor_holds_a_desktop_whose_programs_run_in_a_pid_range_of_its_own() {
     use ui::{App as _, AppEvent as E, Request as R};
     let ai = ai::Ai::default();

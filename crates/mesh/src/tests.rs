@@ -31,6 +31,30 @@ fn say(out: &mut Vec<u8>, op: u8, a: u32, data: &[u8]) {
     Frame { op, a, data: data.into(), ..Frame::default() }.put(out);
 }
 
+/// A relay for profile `me` whose pool runs and reads frames (it was asked to test the device),
+/// the kernel and files it runs in, and the pool's pid.
+fn running() -> (Relay, Kernel, Vfs, u32) {
+    let (mut k, mut fs, mut r) = (Kernel::new(), Vfs::new(), Relay::default());
+    k.set_isolated(true);
+    fs.mkdir_all("/bin").unwrap();
+    kernel::install(&mut fs, "pool", "pool").unwrap();
+    r.load("me");
+    r.ask(9, &Request::Test, 0.0);
+    r.pump(&mut Ctl::default(), &mut k, &fs, None);
+    let pool = k.procs()[0].0;
+    k.message(&mut fs, pool, &[wire::READY, wire::VERSION]);
+    k.message(&mut fs, pool, &Msg::ConsMode { bits: wire::MODE_RAW }.encode());
+    writes(&mut k, &mut fs, pool, &[(d::READY, 0, b"")]);
+    (r, k, fs, pool)
+}
+
+/// The pool writes `frames` (each its op, `a` and bytes) to its console.
+fn writes(k: &mut Kernel, fs: &mut Vfs, pool: u32, frames: &[(u8, u32, &[u8])]) {
+    let mut out = Vec::new();
+    frames.iter().for_each(|(op, a, data)| say(&mut out, *op, *a, data));
+    k.message(fs, pool, &Msg::ConsWrite { data: &out }.encode());
+}
+
 #[test]
 fn the_pool_starts_when_needed_hears_frames_once_ready_and_its_asks_are_done() {
     let (mut k, mut fs, mut ctl, mut r) =
@@ -62,7 +86,8 @@ fn the_pool_starts_when_needed_hears_frames_once_ready_and_its_asks_are_done() {
     let mut ctl = Ctl::default();
     assert_eq!(r.pump(&mut ctl, &mut k, &fs, Some(4)), Some(1500));
     let fx = ctl.effects();
-    assert!(fx.contains(&Effect::Link { id: 1, cert: "me.cert".into(), offer: None }));
+    let cert = "me.cert".into();
+    assert!(fx.contains(&Effect::Link { id: 1, cert, kept: false, offer: None }));
     let posted = |e: &Effect| match e {
         Effect::Stream { id, url, body, .. } => Some((*id, url.clone(), body.clone())),
         _ => None,
@@ -128,4 +153,43 @@ fn a_profile_with_devices_linked_for_good_starts_the_pool_at_once() {
         r.pump(&mut ctl, &mut k, &fs, None);
         assert_eq!(k.procs().len(), usize::from(starts));
     }
+}
+
+#[test]
+fn a_profile_goes_on_with_the_certificate_kept_only_if_its_pins_say_its_key() {
+    // A reset erases what the device keeps in storage, each profile's pins with it, and cannot
+    // reach where the links' certificate is kept: a profile whose pins say no key of its own
+    // (a first visit, the first link after a reset, a profile come by an erased one's number)
+    // has a new one made in its place, and so is no longer the device it was. One that knows
+    // its key goes on with the one kept, so the devices linked to it for good still know it.
+    for (pins, kept) in [
+        ("", false),
+        ("sha-256 CD\ntested 1 2 3 4 0\nloom 1 on", false),
+        ("bond h 00 0\tA\tmonkey sha-256 AB\tsha-256 CD", false),
+        ("key sha-256 AB", true),
+        ("sha-256 CD\nkey sha-256 AB\nbond h 00 0\tA\tc\tsha-256 CD", true),
+    ] {
+        let (mut r, mut k, mut fs, pool) = running();
+        writes(&mut k, &mut fs, pool, &[(d::LINK, 1, b"")]);
+        let mut ctl = Ctl::default();
+        ctl.storage_set("me.pins", pins);
+        r.pump(&mut ctl, &mut k, &fs, None);
+        let link = Effect::Link { id: 1, cert: "me.cert".into(), kept, offer: None };
+        assert!(ctl.effects().contains(&link), "{pins:?}: {:?}", ctl.effects());
+    }
+    // The pool keeps its key as soon as a description says it: the links made after go on with it.
+    let (mut r, mut k, mut fs, pool) = running();
+    let (pins, mut ctl) = (b"key sha-256 AB".as_slice(), Ctl::default());
+    writes(&mut k, &mut fs, pool, &[(d::LINK, 1, b""), (d::PINS, 0, pins), (d::LINK, 2, b"")]);
+    r.pump(&mut ctl, &mut k, &fs, None);
+    let kept = |e: &Effect| match e {
+        Effect::Link { id, kept, .. } => Some((*id, *kept)),
+        _ => None,
+    };
+    assert_eq!(ctl.effects().iter().filter_map(kept).collect::<Vec<_>>(), [(1, false), (2, true)]);
+    // The lines are the pool's to keep, in its own words: the relay only reads how they start.
+    let hub = include_str!("../../../programs/pool/src/hub.rs");
+    let bond = include_str!("../../../programs/pool/src/hub/bond.rs");
+    assert!(hub.contains(&format!("const KEY: &str = {:?};", crate::KEY)));
+    assert!(bond.contains(&format!("pub const BOND: &str = {:?};", crate::BOND)));
 }

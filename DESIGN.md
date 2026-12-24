@@ -692,7 +692,9 @@ homes grow past that. Preferences and the theme are kept there too.
 
 Settings → Privacy ends with the reset, which erases it all: once the
 person types `reset`, every `compusophy.` key goes from `localStorage` and
-`sessionStorage` (each profile's /home, preferences and PIN, the outbox) and
+`sessionStorage` (each profile's /home, preferences and PIN, the outbox, what
+the mesh keeps: with it each profile's key there, so the certificate behind it,
+the one thing kept in IndexedDB, is deleted and made anew at the next link) and
 the page reloads to the welcome as a first visit. Only the person can: the host drops a reset from a
 window the Assistant put input into (whose Terminal's programs may not ask
 the AI either: `Cx::driven`), and the uiwire request is the OS's own
@@ -731,7 +733,10 @@ with the RAM lent, learning continuously). This is the foundation, as built.
 - **The link** (`platform::link`): a WebRTC data channel, encrypted (DTLS), direct where the
   network allows (one public STUN server; no relay). Its certificate is made once per profile and
   kept in IndexedDB, so a tab's fingerprint survives reloads; the other side pins it (`known`
-  in the Pool page). WebRTC exists only on a page's main thread, so this is boot code.
+  in the Pool page). It is a profile's to go on with only while the profile's pins say its key
+  (`mesh::KEY`): they go with a reset or with the profile, which cannot reach IndexedDB, and the
+  next link then deletes the one kept and makes another, so the device is no longer who it was.
+  WebRTC exists only on a page's main thread, so this is boot code.
 - **The relay** (`crates/mesh`): the boot's whole share, kept small. It does what only the page
   can (links, posts, workers, storage, the clock) and passes everything to the pool program as
   `uiwire::relay` frames on its console.

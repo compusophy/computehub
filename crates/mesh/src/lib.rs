@@ -19,8 +19,11 @@ use vfs::Vfs;
 pub const OWNER: u32 = u32::MAX - 7;
 /// Stream ids from here up are the pool's posts.
 pub const FIRST: u32 = 0x6d65_0000;
-/// How a device linked for good starts its line in the kept pins (the pool's `hub`).
+/// How a device linked for good starts its line in the kept pins (the pool's `hub`), and how
+/// the line that keeps the profile's own key does: there from the first time a description of
+/// its links says the key.
 pub const BOND: &str = "bond ";
+pub const KEY: &str = "key ";
 
 /// The relay: the pool's pid and whether it reads frames yet, frames waiting for it, its output
 /// short of a frame, posts and fetches in flight (their stream ids), the workers, the process watching,
@@ -212,7 +215,13 @@ impl Relay {
         match f.op {
             to_desk::LINK => {
                 let offer = Some(text).filter(|o| !o.is_empty());
-                ctl.link(f.a, &[&self.prefix, ".cert"].concat(), offer);
+                // The certificate kept for this profile is its own to go on with only if its
+                // pins say its key. Where the certificate is kept an erase does not reach: with
+                // the pins gone (a reset; a profile erased, another come by its number) a new
+                // one is made in its place, and the device is no longer who it was.
+                let pins = ctl.storage_get(&self.pins()).unwrap_or_default();
+                let kept = pins.split('\n').any(|l| l.starts_with(KEY));
+                ctl.link(f.a, &[&self.prefix, ".cert"].concat(), kept, offer);
             }
             to_desk::ACCEPT => ctl.accept(f.a, text),
             to_desk::SEND => ctl.link_send(f.a, f.data),

@@ -10,7 +10,8 @@
 //! (`compusophy.<key>`), which apps and the shell set ([`shell::Effect::Pref`]) and the shell
 //! reads when it is made ([`shell::Prefs`]): each under the signed-in profile's key
 //! ([`logon::own`]; these are the first profile's). Sign out keeps /home and reloads; a reset
-//! (Settings', the person's own) erases every key the device keeps ([`ALL`]) and reloads.
+//! (Settings', the person's own) erases every key the device keeps ([`ALL`]) and reloads: the
+//! mesh's pins among them, without which the device's key in the mesh is made anew ([`mesh::KEY`]).
 //!
 //! Fonts: boot (Inter Regular, in the wasm); deferred (Inter SemiBold and JetBrains Mono, fetched
 //! after the first frame under the top two fetch ids, which the shell never reaches; a failure
@@ -311,6 +312,8 @@ impl Desktop {
         if reset {
             // All the device keeps (every profile's files, settings and PIN, the outbox, the
             // session) goes, to the welcome as a first visit: with no shell, nothing is kept.
+            // The links' certificate is kept where no erase reaches (IndexedDB): each profile's
+            // pins gone, none knows its key, so the next link makes a new one in its place.
             self.shell = None;
             ctl.storage_erase(ALL);
             ctl.reload();
