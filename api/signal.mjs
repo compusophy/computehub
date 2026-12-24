@@ -12,18 +12,23 @@
 //   poll\n<code>           answers the answer, once (204: none yet; 404: no such code)
 //   wait\n<offer>          as host, and the code is also given to whoever seeks next: the
 //                          public place, where two tabs that do not know each other meet
-//                          (each chose to: the loom's "join the public loom")
+//                          (each chose to: the loom's "join the public loom"). An address has
+//                          PER_WHO offers waiting there at most (429 past that)
 //   seek\n<code>\n<code>..  answers a code that waits and is not the asker's own, nor one of
 //                          those it read and left (the lines after its own, SKIPS at most):
-//                          the one given out least lately (204: no such waits). It waits on
-//                          until it is answered: one who reads an offer and leaves it takes it
-//                          from no one. An offer that waits says one key (400 else)
+//                          each address's in turn, and of an address's the one given out least
+//                          lately (204: no such waits), so that one who leaves many offers has
+//                          one turn in a round, as one who leaves one. It waits on until it is
+//                          answered: one who reads an offer and leaves it takes it from no one.
+//                          An offer that waits says one key (400 else)
 //
 // Codes live in this instance's own memory for TTL_MS, then are forgotten, as is an answer once
 // read: nothing is stored anywhere else. Another instance knows none of them, so a tab that misses
 // (404) tries again, which mostly reaches this one. Guards, all best effort: this site's own pages
 // or a friend's (FRIENDS: pages the OS is mounted in), requests per client a minute, a cap on codes kept
-// and on a body's size. A description holds the tab's addresses, which is why it lives briefly.
+// and on a body's size; and in the public place an address has so many offers and its turn, an IPv6
+// address being its first 64 bits there (`whose`: a home or a host has all the rest). A description
+// holds the tab's addresses, which is why it lives briefly.
 
 // (The pool lets an offer of its own stand longer than this, `OFFER` in its hub's public.rs: so
 // a code that still waits here is one whose tab still holds the offer, or has gone.)
@@ -36,12 +41,18 @@ const ALPHABET = '34679ACDEFGHJKMNPQRTUVWXY';
 const CODE_LEN = 5;
 const MAILBOX = /^[0-9A-F]{24}$/;
 const MAX_WAITING = 500;
+const PER_WHO = 8;
 const SKIPS = 16;
 const MAX_KEY = 256;
 const codes = new Map();
 const hits = new Map();
 // The codes that wait in the public place, oldest first.
 let waiting = [];
+// Each address that has left an offer there: when its offers last had their turn (`n`, a count of
+// turns: at first, after those who waited before it), kept for as long as it goes on leaving them
+// (`t`, its last offer or turn).
+const turns = new Map();
+let turn = 0;
 
 // Whether `key` may make one more request this minute (counting it if so).
 function allow(key, now) {
@@ -57,6 +68,21 @@ function allow(key, now) {
 
 function forget(now) {
   for (const [c, e] of codes) if (now - e.t > TTL_MS) codes.delete(c);
+  // (Twice a code's time: a tab leaves its next offer a little after this forgets the last.)
+  for (const [w, e] of turns) if (now - e.t > 2 * TTL_MS) turns.delete(w);
+}
+
+// Whose an offer in the public place is, as far as its address says: an IPv4 address (alone, or
+// at the end of an IPv6 one that maps it), or an IPv6 address's first 64 bits, written one way.
+function whose(address) {
+  const v4 = address.match(/(\d+\.\d+\.\d+\.\d+)$/);
+  if (v4) return v4[1];
+  if (!address.includes(':')) return address;
+  const [head, tail] = address.split('::');
+  const [h, t] = [head ? head.split(':') : [], tail ? tail.split(':') : []];
+  const gap = tail === undefined ? [] : Array(Math.max(0, 8 - h.length - t.length)).fill('0');
+  const groups = [...h, ...gap, ...t].slice(0, 4);
+  return groups.map((g) => g.toLowerCase().replace(/^0+(?=.)/, '')).join(':');
 }
 
 function newCode() {
@@ -142,8 +168,9 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return send(res, 405, 'POST only');
   if (!caller(req, res)) return send(res, 403, 'this site and its friends only');
   const now = Date.now();
-  const who = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'unknown';
-  if (!allow(who, now)) return send(res, 429, 'rate limited');
+  const from = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'unknown';
+  if (!allow(from, now)) return send(res, 429, 'rate limited');
+  const who = whose(from);
   const text = await readBody(req, MAX_BODY);
   if (text === null) return send(res, 413, 'too long');
   forget(now);
@@ -157,20 +184,34 @@ export default async function handler(req, res) {
     case 'wait': {
       if (!description(rest)) return send(res, 400, 'not a description');
       if (op === 'wait' && !oneKey(rest)) return send(res, 400, 'not one key');
+      // (The public place is every address's: one has so many offers waiting there, no more.)
+      const mine = (w) => codes.get(w)?.who === who && !codes.get(w).answer;
+      if (op === 'wait' && waiting.filter(mine).length >= PER_WHO) {
+        return send(res, 429, 'enough waiting');
+      }
       if (codes.size >= MAX_CODES) return send(res, 503, 'busy');
       const c = newCode();
       if (!c) return send(res, 503, 'busy');
-      codes.set(c, { t: now, offer: rest, answer: null });
-      if (op === 'wait') waiting = [...waiting, c].slice(-MAX_WAITING);
+      codes.set(c, { t: now, offer: rest, answer: null, who });
+      if (op === 'wait') {
+        waiting = [...waiting, c].slice(-MAX_WAITING);
+        turns.set(who, { n: turns.get(who)?.n ?? ++turn, t: now });
+      }
       return send(res, 200, c);
     }
     case 'seek': {
-      // The code that still waits unanswered, is not the asker's own nor one it read and left,
-      // and was given out least lately: it goes to the back, and waits on for whoever asks next.
+      // A code that still waits unanswered and is not the asker's own nor one it read and left:
+      // of the address whose offers had their turn least lately, the one given out least lately.
+      // It goes to the back, and waits on for whoever asks next.
       const skip = new Set([code, ...more].slice(0, SKIPS + 1).map((c) => c.trim().toUpperCase()));
       waiting = waiting.filter((c) => codes.has(c) && !codes.get(c).answer);
-      const found = waiting.find((c) => !skip.has(c));
+      const at = (c) => turns.get(codes.get(c).who)?.n ?? 0;
+      let found;
+      for (const c of waiting) {
+        if (!skip.has(c) && (found === undefined || at(c) < at(found))) found = c;
+      }
       if (!found) return send(res, 204);
+      turns.set(codes.get(found).who, { n: ++turn, t: now });
       waiting = [...waiting.filter((c) => c !== found), found];
       return send(res, 200, found);
     }

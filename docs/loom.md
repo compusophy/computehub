@@ -506,11 +506,12 @@ Not built yet: cards four times smaller (8 bits a weight); what it writes held t
 
 A person may switch on "Join the public loom" in the window. Their tab then meets the tabs of
 other people who chose the same, through the signalling function: it asks whether a tab waits
-(`seek`); if one does it answers that tab's offer as a paired tab would, else it leaves its own
-(`wait`) and asks for the answer, seeking again each time so two that arrive together still
-meet (and if each answered the other, both drop the same one of the two links). Three such
-links at most; it is off again when the page reloads, unless the device is let loose
-(it keeps going with every window closed): that one joins again by itself.
+(`seek`); if one does it answers that tab's offer as a paired tab would; and, one waiting or
+none, it leaves its own (`wait`) and asks for the answer, seeking again each time so two that
+arrive together still meet (and if each answered the other, both drop the same one of the two
+links). Three such links at most, open or opening; it is off again when the page reloads,
+unless the device is let loose (it keeps going with every window closed): that one joins again
+by itself.
 
 A public link is to a stranger and is nothing like a paired one (`programs/pool/src/hub/
 public.rs`):
@@ -644,6 +645,26 @@ bits). Two things were found on the way:
   asking for as long as it waited, by every device (test offers left by hand did it:
   a connection made and closed every 15 s). The page makes no answer to such: it is
   tried once, and left.
+- A device left an offer of its own only when it found none to answer (2026-12-24, a hunt
+  for bugs; not seen on the live site). Whoever kept the place in offers and never read
+  the answers had every device answer one, wait half a minute for a link that never
+  came, and find the next: none ever offered, so no two met for as long as he kept at
+  it, at one offer a device each half minute. A device now leaves its own offer as it
+  answers one, so whoever looks can find it; and the meeting place gives each address its
+  turn (`seek`: of the address whose offers were given out least lately, the one given
+  out least lately), where it gave each offer its turn, and keeps eight offers waiting
+  for one address, no more (an IPv6 address is its first 64 bits). One who leaves many
+  offers then has one turn in a round, as one who leaves one. Left: one with many
+  addresses has many turns. And what a device already linked to another's device finds
+  of it while that link is still opening it passes over and reads again, where it left
+  it for as long as it waited: with every device offering, that would have kept a pair
+  that links one way only apart for three minutes (the test of such a pair said so).
+- Three links at most, and four were seen in the tests of this (six devices at once): a
+  device with two strangers, its own offer waiting and another's being answered took the
+  answer to the one as the link of the other opened. Links opening count now: it takes no
+  answer, and answers no offer, that would begin a fourth, in whichever order the
+  function's words come back; and with three open or opening it asks nothing, so an
+  answer it could not take stays unread (no try, to whoever gave it).
 
 Two reviews before the rules shipped, by a reader with no part in the writing. Neither
 found a way to make a device offer or answer with its switch off, to pass anything but

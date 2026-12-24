@@ -14,7 +14,17 @@ const AGENTS: [&str; 4] = [
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/18.0 Safari/605.1.15",
     "Mozilla/5.0 (Linux; Android 15) Chrome/141.0 Mobile",
 ];
-const KEYS: [&str; 4] = ["sha-256 AA:AA", "sha-256 BB:BB", "sha-256 CC:CC", "sha-256 DD:DD"];
+/// Each hub's key (the first four are named in the tests; a fifth hub and on only need one).
+const KEYS: [&str; 8] = [
+    "sha-256 AA:AA",
+    "sha-256 BB:BB",
+    "sha-256 CC:CC",
+    "sha-256 DD:DD",
+    "sha-256 EE:EE",
+    "sha-256 FF:FF",
+    "sha-256 A1:A1",
+    "sha-256 B2:B2",
+];
 
 /// Hubs (two, or more where a test says so) and what lies between them: the server's codes
 /// and mailboxes as api/signal keeps
@@ -24,7 +34,10 @@ const KEYS: [&str; 4] = ["sha-256 AA:AA", "sha-256 BB:BB", "sha-256 CC:CC", "sha
 /// codes were given; how many answers the function will still refuse (as another
 /// instance of it does, that knows no such code); and when each code of the public place
 /// was given, which the function forgets three minutes on; the codes whose answers were
-/// read; and how many asks of an answered code will be told it knows none (another instance).
+/// read; how many asks of an answered code will be told it knows none (another instance);
+/// and how many ms the function's word on an offer's answer (`poll`) takes to come back,
+/// where its other words come at once (a page's posts are not answered in the order made),
+/// with those on their way: when each is due, whose it is, its post, status and body.
 struct Net {
     hubs: Vec<Hub>,
     codes: Vec<(String, String, Option<String>)>,
@@ -41,6 +54,8 @@ struct Net {
     waited: Vec<(String, u32)>,
     read: Vec<String>,
     blind: u32,
+    slow: u32,
+    late: Vec<(u32, usize, u32, u32, String)>,
 }
 
 /// Hub `h`'s description for its link `l`: its key, and where it came from.
@@ -66,7 +81,7 @@ impl Net {
     fn of(kept: &[&str]) -> Net {
         let start = |(h, kept): (usize, &&str)| {
             let mut hub = Hub::default();
-            let info = ["8 0 0 0\n", AGENTS[h], "\n", kept].concat();
+            let info = ["8 0 0 0\n", AGENTS[h % AGENTS.len()], "\n", kept].concat();
             hub.frame(Frame { op: p::INFO, data: info.into_bytes(), ..Frame::default() });
             hub
         };
@@ -75,7 +90,7 @@ impl Net {
         let kept = kept.iter().map(|k| String::from(*k)).collect();
         let (codes, waiting, sent, open) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let (posted, waited, read) = (Vec::new(), Vec::new(), Vec::new());
-        let (now, made, refuse, blind) = (0, 0, 0, 0);
+        let (now, made, refuse, blind, slow, late) = (0, 0, 0, 0, 0, Vec::new());
         Net {
             hubs,
             codes,
@@ -92,6 +107,8 @@ impl Net {
             waited,
             read,
             blind,
+            slow,
+            late,
         }
     }
 
@@ -208,7 +225,10 @@ impl Net {
                 d::POST => {
                     let body = text.split_once('\n').map_or("", |b| b.1).to_string();
                     let (status, answer) = self.signal(&body);
-                    self.tell(h, p::HTTP, f.a, status, answer.into_bytes());
+                    match self.slow > 0 && body.starts_with("poll\n") {
+                        true => self.late.push((self.now + self.slow, h, f.a, status, answer)),
+                        false => self.tell(h, p::HTTP, f.a, status, answer.into_bytes()),
+                    }
                 }
                 d::PINS => self.kept[h] = text,
                 d::TAPE => self.taped[h] = text,
@@ -221,6 +241,12 @@ impl Net {
     fn run(&mut self, ms: u32) {
         for _ in 0..ms / 50 {
             self.now += 50;
+            let now = self.now;
+            let (due, late) = std::mem::take(&mut self.late).into_iter().partition(|l| l.0 <= now);
+            self.late = late;
+            for (_, h, post, status, body) in due {
+                self.tell(h, p::HTTP, post, status, body.into_bytes());
+            }
             for h in 0..self.hubs.len() {
                 self.tell(h, p::TICK, 0, 0, Vec::new());
                 self.hubs[h].pump();
@@ -647,18 +673,22 @@ fn an_offer_no_browser_takes_is_tried_once_and_one_the_function_forgot_is_made_a
     net.run(45_000);
     assert_eq!(count(&net, "wait\n"), 2, "{:?}", net.posted);
     // And an instance that knows nothing of an answer says nothing of whether it was read:
-    // the device answers that device's next offer too, and marks it only once told so.
-    let by = |net: &Net, h: usize| {
-        let its = |b: &&String| b.starts_with("answer\n") && b.contains(KEYS[h]);
-        net.posted.iter().filter(its).count()
-    };
-    let mut net = Net::new(["loom 1 on public\n", "loom 1 on\n"]);
-    (net.deaf, net.blind) = (vec![true, false], 1);
-    net.run(6000);
-    net.tell(1, p::ASK, 7, 9, "loom public on".into());
-    net.run(180_000);
-    assert!(net.linked(), "{:?}", net.posted);
-    assert_eq!((by(&net, 1), by(&net, 0)), (2, 1), "{:?}", net.posted);
+    // the device answers that key's next offer too, and marks it only once told so. (Three
+    // offers under the other device's key, one a minute, each answer read by whoever left
+    // them and nothing made of it: the first two are answered, the third is left.)
+    let mut net = Net::new(["loom 1 on\n", "loom 1 on public\n"]);
+    net.blind = 1;
+    let mut read = Vec::new();
+    for n in 0..3 {
+        let code = ["F", &n.to_string()].concat();
+        let offer = ["v=0\r\na=fingerprint:", KEYS[0], "\r\na=mid:9.", &n.to_string(), "\r\n"];
+        net.codes.push((code.clone(), offer.concat(), None));
+        net.waiting.push(code.clone());
+        net.run(20_000);
+        read.push(net.signal(&["poll\n", &code].concat()).0);
+        net.run(40_000);
+    }
+    assert_eq!((read, count(&net, "answer\nF")), (vec![200, 200, 204], 2), "{:?}", net.posted);
 }
 
 #[test]
@@ -847,4 +877,103 @@ fn what_a_person_chooses_of_the_loom_is_kept_at_once_and_off_stays_off() {
     ask(&mut net, 0, "loom public on");
     ask(&mut net, 0, "loom free off");
     assert_eq!(line(&net), None, "{}", net.kept[0]);
+}
+
+#[test]
+fn offers_no_one_reads_the_answers_to_keep_no_two_devices_apart() {
+    // A stranger leaves offers in the public place and never asks for their answers, two new
+    // ones every ten seconds, each under a key no device has: whoever asks is handed one. A
+    // device that finds one answers it and waits half a minute for a link that never comes;
+    // then it finds the next. It left an offer of its own only when it found none to answer,
+    // so here none ever did, and no two devices met for as long as the stranger went on. It
+    // now leaves its own as it answers one: whoever looks can find it.
+    let mut net = Net::new(["loom 1 on public\n"; 2]);
+    for n in 0..60 {
+        let key = ["v=0\r\na=fingerprint:sha-256 F0:", &n.to_string(), "\r\na=mid:9.9\r\n"];
+        let code = ["P", &n.to_string()].concat();
+        net.codes.push((code.clone(), key.concat(), None));
+        net.waiting.push(code.clone());
+        net.waited.push((code, net.now));
+        if n % 2 == 1 {
+            net.run(10_000);
+        }
+    }
+    let count = |op: &str| net.posted.iter().filter(|b| b.starts_with(op)).count();
+    assert!(count("answer\nP") >= 2, "each found an offer of the stranger's: {:?}", net.posted);
+    assert!(count("wait\n") >= 2, "neither left an offer of its own: {:?}", net.posted);
+    assert!(net.linked(), "{:?}", net.posted);
+}
+
+#[test]
+fn a_device_never_holds_more_than_three_strangers_and_the_place_still_fills() {
+    // Six devices, and seven, that join at the same moment. A device with two strangers, its
+    // own offer waiting and another's being answered took the answer to the one as the link of
+    // the other opened: four strangers, where its share for strangers is split three ways and
+    // three is what it says it keeps. Links opening count as links now: an answer is not taken,
+    // nor an offer answered, that would make a fourth; whichever word of the function's comes
+    // back first (its word on an offer's answer at once, a little late, later still).
+    use super::public::MOST;
+    for (n, slow) in [(6, 0), (7, 0), (6, 50), (7, 50), (6, 100), (7, 100)] {
+        let mut net = Net::of(&vec!["loom 1 on public\n"; n]);
+        net.slow = slow;
+        for _ in 0..120_000 / 50 {
+            net.run(50);
+            let held = |hub: &Hub| hub.pool.peers.iter().filter(|p| p.public).count();
+            let most = net.hubs.iter().map(held).max();
+            assert!(most <= Some(MOST), "of {n} ({slow}), one has {most:?} at {}", net.now);
+        }
+        // And as many links as the devices can hold between them, three each.
+        assert_eq!(net.open.len(), n * MOST / 2, "{n} ({slow}): {:?}", net.open);
+    }
+}
+
+#[test]
+fn a_fourth_link_is_begun_by_no_word_of_the_functions_in_whatever_order_they_come() {
+    use super::public::MOST;
+    // One device, the strangers played by hand: what it accepts or answers opens when told,
+    // and each stranger linked says something every second (a silent link is dropped).
+    let offer = |key: &str| ["v=0\r\na=fingerprint:sha-256 ", key, "\r\na=mid:9.9\r\n"].concat();
+    let strangers = |net: &Net| net.hubs[0].pool.peers.iter().filter(|p| p.public).count();
+    let posted = |net: &Net, what: &str| net.posted.iter().any(|b| b.starts_with(what));
+    let go = |net: &mut Net, s: u32| {
+        for t in 0..s {
+            let links: Vec<u32> = net.hubs[0].pool.peers.iter().map(|p| p.link).collect();
+            for link in links {
+                net.tell(0, p::DATA, link, 0, Msg::Ping { t }.encode());
+            }
+            net.run(1000);
+        }
+    };
+    for slow in [0, 50, 100] {
+        let mut net = Net::of(&["loom 1 on public\n"]);
+        net.deaf = vec![true];
+        // Two strangers' offers, each answered, and its link opened: two strangers, and the
+        // device's own offer still waiting.
+        for (code, key) in [("S1", "01"), ("S2", "02")] {
+            net.codes.push((code.into(), offer(key), None));
+            net.waiting.push(code.into());
+            go(&mut net, 20);
+            assert!(posted(&net, &["answer\n", code].concat()), "{:?}", net.posted);
+            let link = net.hubs[0].public.links.iter().max().copied().unwrap();
+            net.tell(0, p::LINKED, link, 0, Vec::new());
+        }
+        let own = net.waiting.iter().find(|w| w.starts_with('K')).cloned().expect("its offer");
+        assert_eq!(strangers(&net), 2);
+        // A third stranger answers its offer as a fourth leaves one. The device asks for the
+        // answer and asks who waits at once, and the two words come back in this order, or
+        // the other way round, or with the fourth's offer between them: taking the answer
+        // and answering the offer would each begin a third link, and both a fourth.
+        assert_eq!(net.signal(&["answer\n", &own, "\n", &offer("03")].concat()).0, 200);
+        net.codes.push(("S4".into(), offer("04"), None));
+        net.waiting.push("S4".into());
+        net.slow = slow;
+        go(&mut net, 20);
+        // Whatever it began opens: three strangers, and no fourth.
+        for link in net.hubs[0].public.links.clone() {
+            net.tell(0, p::LINKED, link, 0, Vec::new());
+        }
+        assert_eq!(strangers(&net), MOST, "the answer's word {slow} ms late: {:?}", net.posted);
+        // The answer taken first, the fourth's offer is not so much as asked for.
+        assert!(slow > 0 || !posted(&net, "join\nS4"), "{:?}", net.posted);
+    }
 }

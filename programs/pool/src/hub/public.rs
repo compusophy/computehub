@@ -2,9 +2,12 @@
 //! the signalling function with no code typed, and link.
 //!
 //! A tab asks whether another waits (`seek`); if one does it answers that tab's offer as a
-//! paired tab would (`join`, `answer`), else it leaves an offer of its own (`wait`) and asks for
-//! the answer (`poll`), asking again whether another waits each time, so two that arrive at
-//! once still meet. It keeps at most [`MOST`] such links, asks ever less often up to
+//! paired tab would (`join`, `answer`); and, one waiting or none, it leaves an offer of its own
+//! (`wait`) and asks for the answer (`poll`), asking again whether another waits each time. So
+//! two that arrive at once still meet, and a tab whose every answer comes to nothing (offers
+//! whose tabs have gone, or a stranger's that no one reads the answers to) can still be found.
+//! It keeps at most [`MOST`] such links, open or opening: it takes no answer to its offer, and
+//! answers no offer, that would begin one more. It asks ever less often up to
 //! [`SLOWEST`] ms, and lets an offer stand [`OFFER`] ms, until the function has forgotten it
 //! (it keeps one three minutes): no code is then given out whose offer its tab has closed,
 //! only one whose tab has gone.
@@ -20,17 +23,18 @@
 //! for a paired device. A stranger who sends more than [`FLOOD`] messages a second is dropped,
 //! and so is an offer that turns out to be this tab's own, or that of a device it is linked to
 //! already: two tabs alone in the public place keep one link, and make no other while it
-//! lasts. An offer this tab answered, the answer read, and no link came of is not answered
-//! again, whoever's it is by its key: this tab offers instead, and the other answers (between
-//! some browsers and networks a link forms in one direction only). An answer no one read was
-//! no try: the offer's tab had gone, or had no more room. A key is what an offer says, and
-//! anyone can say another's: so that is forgotten when an offer of this tab's own stands
-//! its whole time unanswered, and after [`VAIN`] ms at most. An offer read and left is not
-//! asked for again while it waits (the function is told which, [`LEFT`] at most), and this
-//! tab then waits with its own, as when no one waits. No trail crosses, so a stranger can
-//! neither start nor keep going a node here; the links close when the loom is no longer wanted
-//! here, or its person turns the public place off. And the loom offers such a link only its
-//! methods, which hold no text ([`crate::loom`]).
+//! lasts (an offer of a device a link to which is still opening is passed over, and read
+//! again: that link may come to nothing). An offer this tab answered, the answer read, and no
+//! link came of is not answered again, whoever's it is by its key: this tab offers instead,
+//! and the other answers (between some browsers and networks a link forms in one direction
+//! only). An answer no one read was no try: the offer's tab had gone, or had no more room. A
+//! key is what an offer says, and anyone can say another's: so that is forgotten when an
+//! offer of this tab's own stands its whole time unanswered, and after [`VAIN`] ms at most.
+//! An offer read and left is not asked for again while it waits (the function is told which,
+//! [`LEFT`] at most), and this tab then waits with its own, as when no one waits. No trail
+//! crosses, so a stranger can neither start nor keep going a node here; the links close when
+//! the loom is no longer wanted here, or its person turns the public place off. And the loom
+//! offers such a link only its methods, which hold no text ([`crate::loom`]).
 
 use std::collections::BTreeSet;
 
@@ -157,6 +161,15 @@ impl Hub {
         self.pool.peers.iter().filter(|p| p.public).count()
     }
 
+    /// The public links that are open or opening: this tab's offer once it took an answer to
+    /// it, and another's offer once this tab makes its link to answer it. An offer that only
+    /// waits is no link yet. [`MOST`] is the most of these, so no more than [`MOST`] ever open.
+    fn taken(&self) -> usize {
+        let wait = self.public.wait.as_ref().is_some_and(|w| w.until.is_some());
+        let join = self.public.join.as_ref().is_some_and(|j| j.link != 0);
+        self.strangers() + usize::from(wait) + usize::from(join)
+    }
+
     /// A new link for the public place: its number, public from now on.
     fn public_link(&mut self) -> u32 {
         self.last_link += 1;
@@ -275,16 +288,22 @@ impl Hub {
         match op {
             Op::Seek => {
                 self.public.seeking = false;
-                let room = self.strangers() < MOST && self.joins();
+                let room = self.taken() < MOST && self.joins();
                 let free = room && self.public.join.is_none();
                 let found = code(body).filter(|_| ok && free);
                 let left = found.as_ref().is_some_and(|c| self.public.left.contains(c));
                 match found {
-                    // Another tab waits: its offer is asked for.
+                    // Another tab waits: its offer is asked for. And this tab waits too, with
+                    // its own, if it does not yet: an offer answered may come to nothing (its
+                    // tab gone, or a stranger's that no one reads the answers to), and a tab
+                    // that only ever answered could be found by no one.
                     Some(c) if !left => {
                         self.post(Op::Enter(c.clone()), &["join\n", &c].concat());
                         let (until, signed, told) = (now + OPEN, false, false);
                         self.public.join = Some(Join { link: 0, code: c, until, signed, told });
+                        if self.public.wait.is_none() {
+                            self.public_offer();
+                        }
                     }
                     // No one waits (204, and nothing else: a function that fails is asked
                     // again later, no link made meanwhile), or one whose offer this tab read
@@ -323,16 +342,30 @@ impl Hub {
                     self.public.join = None;
                     // Read and left: not asked for again while it waits there, and this tab
                     // waits with its own offer, for a device it left to answer, or another.
+                    // (One left only for a link to its device that is still opening is read
+                    // again: that link may come to nothing, and this offer be the way then.)
                     if ok {
+                        let open = |e: &(u32, String, bool)| {
+                            e.1 == key && self.pool.peers.iter().any(|q| q.link == e.0)
+                        };
+                        let opening = held && !self.public.ends.iter().any(open);
                         let l = &mut self.public.left;
-                        l.push(c);
+                        if !sound || own || vain || !opening {
+                            l.push(c);
+                        }
                         let over = l.len().saturating_sub(LEFT);
                         l.drain(..over);
-                        let room = self.strangers() < MOST && self.joins();
+                        let room = self.taken() < MOST && self.joins();
                         if room && self.public.wait.is_none() {
                             self.public_offer();
                         }
                     }
+                    return;
+                }
+                // No more room since it was asked for (an answer to this tab's own offer was
+                // taken meanwhile): not answered now, and read again when there is.
+                if self.taken() >= MOST {
+                    self.public.join = None;
                     return;
                 }
                 let link = self.public_link();
@@ -364,8 +397,12 @@ impl Hub {
             }
             Op::Hear(link) => {
                 let waits = |w: &&mut Wait| w.link == link && w.until.is_none();
+                let room = self.taken() < MOST;
                 if let Some(w) = self.public.wait.as_mut().filter(waits) {
-                    if ok && body.starts_with("v=0") {
+                    if ok && body.starts_with("v=0") && !room {
+                        // Answered once this tab had begun a link that fills it: not taken.
+                        self.public_close(link);
+                    } else if ok && body.starts_with("v=0") {
                         w.until = Some(now + OPEN);
                         self.public.ends.push((link, super::fingerprint(body), true));
                         self.send(to_desk::ACCEPT, link, body.as_bytes());
@@ -414,9 +451,11 @@ impl Hub {
             }
             self.public_close(link);
         }
-        // A seek whose reply never came is given up after a while.
+        // A seek whose reply never came is given up after a while. (With every link it may
+        // have open or opening, the function is asked nothing: an answer to its offer is not
+        // read while it could not be taken.)
         let sought = self.public.seeking && now < self.public.next + SLOWEST;
-        if self.strangers() >= MOST || now < self.public.next || sought {
+        if self.taken() >= MOST || now < self.public.next || sought {
             return;
         }
         let p = &mut self.public;
