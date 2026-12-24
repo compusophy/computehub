@@ -420,29 +420,44 @@ impl Desktop {
     }
 
     /// Draws into the draw list (the desktop, then the welcome: over it while it leaves); the
-    /// clear color. The welcome goes once its flight is over.
+    /// clear color. The welcome goes once its flight is over. The two are one frame of the glyph
+    /// atlas: the welcome's glyphs come after the desktop has drawn, so if one of them clears
+    /// the atlas, both are drawn again (the desktop's glyphs point at what was cleared).
     fn paint(&mut self, dpr: f32, ctl: &Ctl) -> Rgba {
         let (now, reduced, mut base) =
             (ctl.monotonic_ms(), ctl.reduced_motion(), ui::theme("").base);
-        self.list.clear();
-        if let Some(shell) = &mut self.shell {
-            shell.set_now(now);
-            shell.set_dpr(dpr);
-            shell.set_reduced_motion(reduced);
-            shell.draw(&mut self.list);
-            base = shell.clear_color();
+        if let Some(text) = text_of(&mut self.shell, &mut self.parts) {
+            text.begin_frame();
         }
-        // Over a desktop the welcome is a layer: its flight, or the card files went unkept.
-        let (over, logon) = (self.shell.is_some(), &mut self.logon);
-        self.wish = match (logon, text_of(&mut self.shell, &mut self.parts)) {
-            (Some(l), Some(text)) if over => l.layer(&mut self.list, text, &self.record, now),
-            (Some(l), Some(text)) => {
-                text.set_dpr(dpr);
-                base = l.theme().base;
-                l.draw(&mut self.list, text, &self.record, (now, reduced))
+        for _ in 0..2 {
+            self.list.clear();
+            if let Some(shell) = &mut self.shell {
+                shell.set_now(now);
+                shell.set_dpr(dpr);
+                shell.set_reduced_motion(reduced);
+                shell.draw(&mut self.list);
+                base = shell.clear_color();
             }
-            _ => None,
-        };
+            let cleared = text_of(&mut self.shell, &mut self.parts).map(TextSystem::pass);
+            // Over a desktop the welcome is a layer: its flight, or the card files went unkept.
+            let (over, logon) = (self.shell.is_some(), &mut self.logon);
+            self.wish = match (logon, text_of(&mut self.shell, &mut self.parts)) {
+                (Some(l), Some(text)) if over => l.layer(&mut self.list, text, &self.record, now),
+                (Some(l), Some(text)) => {
+                    text.set_dpr(dpr);
+                    base = l.theme().base;
+                    l.draw(&mut self.list, text, &self.record, (now, reduced))
+                }
+                _ => None,
+            };
+            let text = text_of(&mut self.shell, &mut self.parts);
+            if text.map(|t| t.atlas_generation()) == cleared {
+                break;
+            }
+        }
+        if let Some(text) = text_of(&mut self.shell, &mut self.parts) {
+            text.end_frame();
+        }
         if self.logon.as_ref().is_some_and(|l| l.gone(now)) {
             self.logon = None;
         }

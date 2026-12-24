@@ -6,8 +6,10 @@
 //! - Lookup: the style's face, the other built-in family, the fallbacks,
 //!   else `.notdef`. No kerning; a tab is four spaces, controls are empty.
 //! - Glyphs are rasterized at `size * dpr`, cached, and placed on device
-//!   pixels (the atlas samples 1:1). A full atlas is cleared and
-//!   [`TextSystem::take_atlas_reset`] asks for the frame again.
+//!   pixels (the atlas samples 1:1). A full atlas is cleared, and whoever draws a frame draws
+//!   it again: what it drew before points at what was cleared ([`TextSystem::pass`]). In a
+//!   frame ([`TextSystem::begin_frame`]) that happens once at most; a glyph the atlas then
+//!   has no room for is left out, never drawn from another glyph's pixels.
 //! - Vector shapes ([`TextSystem::draw_vector`]: icons) share the cache and atlas.
 //! - On a recording list ([`DrawList::recording`]) text is noted, not drawn, and shapes are
 //!   skipped: recording never touches the atlas.
@@ -78,7 +80,14 @@ pub struct TextSystem {
     atlas: Atlas,
     bitmap: Bitmap,
     dpr: f32,
-    reset: bool,
+    /// The frames begun and not ended (they nest), and how often the atlas had been cleared
+    /// when the outermost began.
+    frames: u32,
+    began: u64,
+    /// Cleared in this frame, the atlas takes no glyph until a pass begins; the glyph last made
+    /// found no room, so it is not cached.
+    barred: bool,
+    missed: bool,
 }
 
 fn usable(size: f32) -> bool {
@@ -109,7 +118,8 @@ impl TextSystem {
     pub fn new(sans: Vec<u8>) -> Result<TextSystem, String> {
         let faces = vec![Some(parse("sans", sans)?), None, None];
         let (cache, atlas) = (Vec::new(), Atlas::new(ATLAS_SIZE, ATLAS_SIZE));
-        Ok(TextSystem { faces, cache, atlas, bitmap: Bitmap::default(), dpr: 1.0, reset: false })
+        let (bitmap, frames, began, barred, missed) = (Bitmap::default(), 0, 0, false, false);
+        Ok(TextSystem { faces, cache, atlas, bitmap, dpr: 1.0, frames, began, barred, missed })
     }
 
     /// Fills slot `id`, dropping its cached glyphs; an error names the slot.
@@ -157,9 +167,38 @@ impl TextSystem {
         (v * self.dpr).round() / self.dpr
     }
 
-    /// Whether the atlas was cleared since the last call: redraw the frame then.
-    pub fn take_atlas_reset(&mut self) -> bool {
-        std::mem::take(&mut self.reset)
+    /// Begins a frame. Frames nest: a desktop drawn inside another is part of its frame. In the
+    /// outermost the atlas is cleared once at most, so a pass drawn after the clear keeps every
+    /// glyph it places; one the atlas then has no room for is left out, and tried again in the
+    /// next frame.
+    pub fn begin_frame(&mut self) {
+        if self.frames == 0 {
+            self.began = self.atlas.generation();
+        }
+        self.frames += 1;
+    }
+
+    /// Ends the frame last begun.
+    pub fn end_frame(&mut self) {
+        self.frames = self.frames.saturating_sub(1);
+        self.barred &= self.frames > 0;
+    }
+
+    /// Begins a pass over what a frame shows: how often the atlas was cleared so far. If
+    /// [`TextSystem::atlas_generation`] says more once the pass is drawn, the glyphs it drew
+    /// before point at what was cleared, and it is to be drawn again. The count is no flag its
+    /// reader takes: a pass inside another (a desktop in a window draws in a loop of its own)
+    /// leaves the outer one to see the clear too. In a frame the atlas, once cleared, stays
+    /// empty until a pass begins, so that pass places its glyphs in the order it draws them,
+    /// the same every frame.
+    pub fn pass(&mut self) -> u64 {
+        self.barred = false;
+        self.atlas.generation()
+    }
+
+    /// How often the atlas was cleared: uv rects from before the last time are stale.
+    pub fn atlas_generation(&self) -> u64 {
+        self.atlas.generation()
     }
 
     /// The width of `text` in logical pixels, as [`TextSystem::draw_text`] advances.
@@ -486,13 +525,20 @@ impl TextSystem {
         if let Some(e) = self.cache.get(at(&self.cache)).filter(|e| e.0 == key) {
             return e.1;
         }
-        // Making may clear the cache, so find the spot afterwards.
+        if self.barred {
+            return None;
+        }
+        // Making may clear the cache, so find the spot afterwards. A glyph that found no room
+        // is not kept as one that draws nothing: asked for again, it may find some.
         let slot = make(self);
-        self.cache.insert(at(&self.cache), (key, slot));
+        if !std::mem::take(&mut self.missed) {
+            self.cache.insert(at(&self.cache), (key, slot));
+        }
         slot
     }
 
-    /// Copies the bitmap into the atlas, clearing a full one.
+    /// Copies the bitmap into the atlas, clearing a full one: in a frame once, and then the
+    /// glyph waits with all after it for the frame's next pass ([`TextSystem::pass`]).
     fn pack(&mut self) -> Option<Slot> {
         let Bitmap { w, h, left, top, .. } = self.bitmap;
         if w == 0 || h == 0 {
@@ -502,9 +548,16 @@ impl TextSystem {
             Some(at) => at,
             // It would fit an empty atlas: start over.
             None if w + 2 <= ATLAS_SIZE && h + 2 <= ATLAS_SIZE => {
-                self.atlas.clear();
-                self.cache.clear();
-                self.reset = true;
+                let framed = self.frames > 0;
+                if !framed || self.began == self.atlas.generation() {
+                    self.atlas.clear();
+                    self.cache.clear();
+                    self.barred = framed;
+                }
+                if framed {
+                    self.missed = true;
+                    return None;
+                }
                 self.atlas.alloc(w, h)?
             }
             None => return None,

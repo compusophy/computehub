@@ -540,6 +540,62 @@ fn a_terminal_behind_its_shell_hears_every_byte_it_wrote() {
     assert_eq!(held, [1, 0]);
 }
 
+/// The glyphs in `list`, and how often the atlas of `desk` was cleared so far.
+fn glyphs(desk: &mut Desktop, list: &DrawList) -> (Vec<gfx::Instance>, u64) {
+    let glyphs = list.instances().iter().filter(|i| i.kind == 4.0).copied().collect();
+    let text = text_of(&mut desk.shell, &mut desk.parts).expect("a text system");
+    (glyphs, text.atlas_mut().generation())
+}
+
+/// Leaves the atlas of `desk` no room: the next glyph that is not on it clears it.
+fn fill(desk: &mut Desktop) {
+    let atlas = text_of(&mut desk.shell, &mut desk.parts).expect("a text system").atlas_mut();
+    for side in [256, 64, 16, 4, 1] {
+        while atlas.alloc(side, side).is_some() {}
+    }
+}
+
+#[test]
+fn a_frame_in_which_the_atlas_was_cleared_is_drawn_again_whole() {
+    // A Monitor over a Terminal, their windows open (the clock past their rise): the desktop
+    // the Monitor holds draws with the desktop's own text system, in a loop of its own.
+    let mut desk = desktop(true);
+    screen(&mut desk, vec![uiwire::Request::Open { name: "monitor".into() }]);
+    assert!(shell(&desk).open_apps().contains(&"monitor"));
+    let drawn = |desk: &mut Desktop, now: f64| {
+        let (shell, mut list) = (desk.shell.as_mut().expect("made"), DrawList::new());
+        shell.set_now(now);
+        shell.draw(&mut list);
+        glyphs(desk, &list)
+    };
+    let (rising, (shown, cleared)) = (drawn(&mut desk, 0.0), drawn(&mut desk, 60_000.0));
+    // The atlas full, the bold face comes: the first title in it, the Terminal's under the
+    // Monitor, clears the atlas, after the home screen's glyphs were drawn from it.
+    fill(&mut desk);
+    let text = text_of(&mut desk.shell, &mut desk.parts).expect("a text system");
+    text.set_font(FontId::SansBold, SEMI.to_vec()).unwrap();
+    let (frame, again) = (drawn(&mut desk, 60_000.0), drawn(&mut desk, 60_000.0));
+    assert_eq!((frame.1, again.1), (cleared + 1, cleared + 1), "cleared once, in the first");
+    // Every glyph of the frame it was cleared in sits where the next frame, which makes none,
+    // finds it: none points at what was cleared.
+    assert!(shown.len() > rising.0.len() + 100 && frame.0.len() == shown.len());
+    assert!(frame.0 == again.0, "a glyph of the frame points at what was cleared");
+    // The same when what clears it is drawn after the desktop: the card that files went
+    // unkept, over it.
+    let mut desk = desktop(false);
+    let painted = |desk: &mut Desktop| {
+        desk.paint(1.0, &Ctl::default());
+        let list = std::mem::take(&mut desk.list);
+        glyphs(desk, &list)
+    };
+    let (shown, cleared) = painted(&mut desk);
+    fill(&mut desk);
+    desk.logon = Some(Logon::unkept((1280.0, 800.0), ""));
+    let (frame, again) = (painted(&mut desk), painted(&mut desk));
+    assert_eq!((frame.1, again.1), (cleared + 1, cleared + 1), "cleared once, by the card");
+    assert!(shown.len() > 20 && frame.0.len() > shown.len() && frame.0 == again.0);
+}
+
 #[test]
 fn a_monitor_holds_a_desktop_whose_programs_run_in_a_pid_range_of_its_own() {
     use ui::{App as _, AppEvent as E, Request as R};

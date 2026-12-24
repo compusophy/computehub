@@ -3,8 +3,8 @@
 //! the [`App`] trait every window hosts. Pure Rust, no browser.
 //!
 //! A frame: the shell calls [`App::draw`] with a [`Ui`] over the window's content rect, collecting
-//! [`Hit`] regions and instances (and builds it again if [`TextSystem::take_atlas_reset`] says the
-//! atlas was cleared midway). Input comes back as [`AppEvent`]s routed by last frame's hits
+//! [`Hit`] regions and instances (and builds it again if the atlas was cleared midway: a pass,
+//! [`TextSystem::pass`]). Input comes back as [`AppEvent`]s routed by last frame's hits
 //! ([`hit_test`]); [`App::event`] returns whether to redraw, and an app asks for anything outside
 //! itself through its [`Cx`]. [`Code`] is the code editor widget; [`icon`] draws vector icons.
 //!

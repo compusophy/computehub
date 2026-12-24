@@ -393,9 +393,18 @@ impl Shell {
         }
     }
 
-    /// Draws the desktop into `list` (again if the glyph atlas was reset, or
-    /// an app told its new size asks to redraw); whether an animation runs.
+    /// Draws the desktop into `list` (again if the glyph atlas was cleared under it, or an app
+    /// told its new size asks to redraw); whether an animation runs. All of it is one frame of
+    /// the atlas ([`TextSystem::begin_frame`]), or part of the frame it is drawn in: a desktop
+    /// held in a window, or one the welcome is drawn over.
     pub fn draw(&mut self, list: &mut DrawList) -> bool {
+        self.host.text.begin_frame();
+        let animating = self.draw_frame(list);
+        self.host.text.end_frame();
+        animating
+    }
+
+    fn draw_frame(&mut self, list: &mut DrawList) -> bool {
         let mut out = Response::default();
         self.instant = false;
         self.hold(&mut out);
@@ -407,6 +416,9 @@ impl Shell {
         let theme = self.host.theme.at(now);
         for _ in 0..2 {
             for _ in 0..2 {
+                // Cleared under this pass (by a glyph of its own, or of a desktop a window
+                // holds, drawn in a loop of its own), the atlas has left what it drew stale.
+                let cleared = self.host.text.pass();
                 list.clear();
                 let screen = RectF::new(0.0, 0.0, self.size.0, self.size.1);
                 theme.draw_backdrop(list, screen, self.grain_seed() as f32);
@@ -420,7 +432,7 @@ impl Shell {
                 self.draw_folder(list, &theme);
                 self.draw_menu(list, &theme);
                 self.draw_tooltip(list, &theme, now);
-                if !self.host.text.take_atlas_reset() {
+                if self.host.text.atlas_generation() == cleared {
                     break;
                 }
             }
