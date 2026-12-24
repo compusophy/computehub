@@ -970,6 +970,38 @@ fn what_testing_measured_is_kept_with_the_pins_and_comes_back() {
 }
 
 #[test]
+fn a_linked_devices_job_waits_for_a_test_under_way_and_takes_no_core_from_it() {
+    let mut t = tab("A", 1);
+    t.pool.linked(1, false, 0);
+    t.pool.clock = 7;
+    t.pool.test(0);
+    t.pool.test.as_mut().unwrap().memory = false;
+    t.pool.spawned(Some(201));
+    says(&mut t, 201, "ready", 1);
+    says(&mut t, 201, "0 4 h ok 10", 2);
+    // A linked device opens Fractal while this one's core is being timed. No worker of the
+    // job's starts beside the test's (they did, and took its chunks: the figures came out low,
+    // were told to every link and kept as measured), and nothing is asked of that device;
+    // not then, and not when the pool next looks (the hub has it look after every act).
+    t.pool.out.clear();
+    t.pool.heard(1, Msg::Job { job: 1, name: "fractal".into() }, 3);
+    t.pool.assign(4);
+    assert!(t.pool.out.is_empty() && t.pool.workers.is_empty(), "{:?}", t.pool.out);
+    // The test goes to its end, its figures the device's alone.
+    says(&mut t, 201, "0 16 h ok 100", 120);
+    says(&mut t, 201, "0 16 h ok 100", 240);
+    let test = t.pool.test.as_ref().unwrap();
+    assert!(test.over && test.note.starts_with("Tested the CPU"), "{}", test.note);
+    assert_eq!((t.pool.me.measured.cpu1, t.pool.me.measured.cpun), (160, 160));
+    // Then the workers are the job's: one starts, and asks for chunks.
+    let mut to_b = Vec::new();
+    t.pool.assign(241);
+    acts(&mut t, &mut to_b);
+    assert_eq!((t.pool.program.as_str(), t.pool.workers.len()), ("fractal", 1));
+    assert!(to_b.contains(&Msg::Want { job: 1, n: 1 }), "{to_b:?}");
+}
+
+#[test]
 fn with_the_memory_half_off_a_test_measures_the_cpu_and_takes_no_memory() {
     let mut t = tab("A", 1);
     t.pool.clock = 7;

@@ -315,6 +315,11 @@ impl Pool {
         self.job.as_ref().filter(|j| j.ended.is_none() || !j.checks.is_empty())
     }
 
+    /// Whether a test of this device is under way: it measures the device alone.
+    fn testing(&self) -> bool {
+        self.test.as_ref().is_some_and(|t| !t.over)
+    }
+
     /// The window `window` starts a job of `/bin/<name>` on `inputs`, ending the last (and a test
     /// under way). The workers are this job's from now: a job of another program that this tab
     /// helped is helped no more (the workers run one program at a time).
@@ -374,9 +379,9 @@ impl Pool {
 
     /// Whether a job runs here or is helped, or a test runs: the colony gives way.
     pub(crate) fn busy(&self) -> bool {
-        self.job.as_ref().is_some_and(|j| j.ended.is_none() || !j.checks.is_empty())
+        self.own().is_some()
             || self.help.as_ref().is_some_and(|h| h.ended.is_none())
-            || self.test.as_ref().is_some_and(|t| !t.over)
+            || self.testing()
     }
 
     /// How many workers work now: on a chunk, or a colony's members, which always do.
@@ -579,10 +584,11 @@ impl Pool {
     /// Gives each idle, ready worker a chunk: this tab's queue, its checks, another tab's
     /// chunks, then (the queue empty) the one out longest elsewhere.
     pub fn assign(&mut self, now: u64) {
-        // This tab's own job done with the workers, they turn to the job it helps, if that one
-        // waited for them (it is another program's).
+        // This tab's own job done with the workers (or the test of this device over), they
+        // turn to the job it helps, if that one waited for them.
         let waits = self.help.as_ref().filter(|h| h.ended.is_none() && h.name != self.program);
-        if let Some(name) = waits.filter(|_| self.own().is_none()).map(|h| h.name.clone()) {
+        let free = self.own().is_none() && !self.testing();
+        if let Some(name) = waits.filter(|_| free).map(|h| h.name.clone()) {
             self.want_workers(&name);
         }
         if self.members() {
@@ -771,9 +777,10 @@ impl Pool {
                 };
                 self.help = Some(h);
                 // This tab's own job keeps its workers while it needs them: stopped for a job
-                // of another program, their chunks were out for good. That job waits its turn
-                // (`assign`).
-                if self.own().is_none_or(|j| j.name == program) {
+                // of another program, their chunks were out for good. And a test under way has
+                // the cores to itself: workers beside it would be timed with it. That job
+                // waits its turn (`assign`).
+                if !self.testing() && self.own().is_none_or(|j| j.name == program) {
                     self.want_workers(&program);
                 }
                 self.ask(now);
