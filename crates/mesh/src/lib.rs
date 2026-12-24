@@ -26,9 +26,9 @@ pub const BOND: &str = "bond ";
 pub const KEY: &str = "key ";
 
 /// The relay: the pool's pid and whether it reads frames yet, frames waiting for it, its output
-/// short of a frame, posts and fetches in flight (their stream ids), the workers, the process watching,
-/// when the pool wants waking, where this profile keeps the mesh, and whether its links were looked
-/// for since it loaded.
+/// short of a frame, posts and fetches in flight (their stream ids), its links, the workers, the
+/// process watching, when the pool wants waking, where this profile keeps the mesh, and whether
+/// its links were looked for since it loaded.
 #[derive(Default)]
 pub struct Relay {
     pid: Option<u32>,
@@ -36,6 +36,13 @@ pub struct Relay {
     queue: Vec<u8>,
     buf: Vec<u8>,
     posts: Vec<u32>,
+    /// The pool's links, each as the pool numbers it and as the page knows it, and the last
+    /// number given to the page. A pool numbers its links from 1, and so does the next one
+    /// after it ended; the page is given numbers of the relay's own, none twice, so whatever a
+    /// closed link still says or does there is no other link's, and the news of a link the
+    /// pool does not hold is told to no one.
+    links: Vec<(u32, u32)>,
+    last_link: u32,
     workers: Vec<u32>,
     watcher: u32,
     wake: Option<f64>,
@@ -83,13 +90,26 @@ impl Relay {
         self.tell(to_pool::ASK, pid, kind, data.into_bytes(), now);
     }
 
-    /// The page's news for the mesh: links, the posts' and fetches' answers, the storage quota.
+    /// The page's news for the mesh: links (told under the pool's number for each; of one the
+    /// pool does not hold, nothing), the posts' and fetches' answers, the storage quota.
     pub fn heard(&mut self, ev: Heard, now: f64) {
+        let mut link = 0;
+        if let Heard::Signal { id, .. }
+        | Heard::Linked { id }
+        | Heard::LinkData { id, .. }
+        | Heard::Unlinked { id } = &ev
+        {
+            let Some(i) = self.links.iter().position(|l| l.1 == *id) else { return };
+            link = self.links[i].0;
+            if matches!(ev, Heard::Unlinked { .. }) {
+                self.links.remove(i);
+            }
+        }
         let (op, a, b, data) = match ev {
-            Heard::Signal { id, sdp } => (to_pool::SIGNAL, id, 0, sdp.into_bytes()),
-            Heard::Linked { id } => (to_pool::LINKED, id, 0, vec![]),
-            Heard::LinkData { id, data } => (to_pool::DATA, id, 0, data),
-            Heard::Unlinked { id } => (to_pool::UNLINKED, id, 0, vec![]),
+            Heard::Signal { sdp, .. } => (to_pool::SIGNAL, link, 0, sdp.into_bytes()),
+            Heard::Linked { .. } => (to_pool::LINKED, link, 0, vec![]),
+            Heard::LinkData { data, .. } => (to_pool::DATA, link, 0, data),
+            Heard::Unlinked { .. } => (to_pool::UNLINKED, link, 0, vec![]),
             Heard::Estimated { quota_mb } => (to_pool::QUOTA, quota_mb, 0, vec![]),
             Heard::Chunk { id, data } => (to_pool::PART, id - FIRST, 0, data),
             Heard::StreamEnd { id, status, .. } => {
@@ -182,8 +202,12 @@ impl Relay {
             self.act(f, ctl, k, vfs, now);
         }
         if k.reap(pid).is_some() {
-            // The pool ended: its workers too; the next ask starts it again.
+            // The pool ended: its workers too, and what it asked of the page, its links (the
+            // device at the far end of one would else go on talking to no one, and start the
+            // pool again) and its posts; the next ask starts it again.
             self.workers.drain(..).for_each(|w| k.kill(w, wire::KILLED));
+            self.links.drain(..).for_each(|l| ctl.unlink(l.1));
+            self.posts.drain(..).for_each(|id| ctl.abort(id));
             (self.pid, self.buf, self.wake) = (None, Vec::new(), None);
         } else if self.ready && !self.queue.is_empty() {
             k.input(pid, &core::mem::take(&mut self.queue));
@@ -199,6 +223,18 @@ impl Relay {
     /// that storage with no room for it still keeps the linked devices.
     fn tape(&self) -> String {
         [&self.prefix, ".tape"].concat()
+    }
+
+    /// The page's number for the pool's link `a`, if the pool holds it.
+    fn link(&self, a: u32) -> Option<u32> {
+        self.links.iter().find(|l| l.0 == a).map(|l| l.1)
+    }
+
+    /// Closes the pool's link `a`, if it holds it: the pool hears no more of it.
+    fn unlink(&mut self, a: u32, ctl: &mut Ctl) {
+        if let Some(i) = self.links.iter().position(|l| l.0 == a) {
+            ctl.unlink(self.links.remove(i).1);
+        }
     }
 
     /// Starts `/bin/<name>` (with `arg`, if any) on a console of its own.
@@ -221,11 +257,15 @@ impl Relay {
                 // one is made in its place, and the device is no longer who it was.
                 let pins = ctl.storage_get(&self.pins()).unwrap_or_default();
                 let kept = pins.split('\n').any(|l| l.starts_with(KEY));
-                ctl.link(f.a, &[&self.prefix, ".cert"].concat(), kept, offer);
+                // (A number the pool gives again: the link it was goes first.)
+                self.unlink(f.a, ctl);
+                self.last_link += 1;
+                self.links.push((f.a, self.last_link));
+                ctl.link(self.last_link, &[&self.prefix, ".cert"].concat(), kept, offer);
             }
-            to_desk::ACCEPT => ctl.accept(f.a, text),
-            to_desk::SEND => ctl.link_send(f.a, f.data),
-            to_desk::UNLINK => ctl.unlink(f.a),
+            to_desk::ACCEPT => _ = self.link(f.a).map(|id| ctl.accept(id, text)),
+            to_desk::SEND => _ = self.link(f.a).map(|id| ctl.link_send(id, f.data)),
+            to_desk::UNLINK => self.unlink(f.a, ctl),
             to_desk::POST | to_desk::FETCH => {
                 let id = FIRST + (f.a & 0xffff);
                 match (f.op, text.split_once('\n')) {

@@ -739,7 +739,10 @@ with the RAM lent, learning continuously). This is the foundation, as built.
   WebRTC exists only on a page's main thread, so this is boot code.
 - **The relay** (`crates/mesh`): the boot's whole share, kept small. It does what only the page
   can (links, posts, workers, storage, the clock) and passes everything to the pool program as
-  `uiwire::relay` frames on its console.
+  `uiwire::relay` frames on its console. What a pool asked of the page ends with it (its workers,
+  its links, its posts), and the page knows a link by a number of the relay's own, given once: a
+  pool that starts again numbers its links from 1 as the last did, and hears nothing of that
+  one's.
 - **The pool** (`programs/pool`, `/bin/pool`), fetched when a tab first pairs or starts a job: the
   messages tabs send each other (`msg`), the shared chunk queue, work stealing and receipts
   (`pool`), pairing (`hub`). A job is a `/bin` program (every tab has the same `/bin`: a link
