@@ -8,7 +8,8 @@
 // again later, rather than filing a second issue. What is left: two instances filing the same
 // new sig in the same moment can each file one. The desktop holds no secrets, so reports carry
 // none. Every report is also logged; with no token it gets 503, and the desktop keeps it and
-// retries later.
+// retries later. A body over 32 KB gets 413, and one that is no report (bad JSON, no object,
+// neither a title nor a body) 400: nothing is filed, and the desktop drops what will never go.
 
 const REPO = process.env.TELEMETRY_REPO || 'compusophy/computehub-telemetry';
 const KINDS = ['feedback', 'error', 'panic'];
@@ -141,17 +142,26 @@ export default async function handler(req, res) {
   if (!allow(ip, PER_IP, now) || !allow('*', PER_INSTANCE, now)) {
     return reply(res, 429, { error: 'too many reports' });
   }
+  // Refused, never filed as what could be read of it: a body past the limit comes back null,
+  // which JSON.parse reads as the word (`null`, no error), and a report is an object.
+  const text = await readBody(req, MAX_BODY);
+  if (text === null) return reply(res, 413, { error: `the report is over ${MAX_BODY >> 10} KB` });
   let r;
   try {
-    r = JSON.parse(await readBody(req, MAX_BODY));
+    r = JSON.parse(text);
   } catch {
-    return reply(res, 400, { error: 'bad or oversized json' });
+    return reply(res, 400, { error: 'bad json' });
   }
-  const kind = KINDS.includes(r && r.kind) ? r.kind : 'feedback';
+  if (r === null || typeof r !== 'object' || Array.isArray(r)) {
+    return reply(res, 400, { error: 'a report is a JSON object' });
+  }
+  const kind = KINDS.includes(r.kind) ? r.kind : 'feedback';
   const clean = (s, n) => String(s ?? '').trim().slice(0, n);
-  const title = clean(r && r.title, 120) || kind;
-  const sig = clean(r && r.sig, 32).replace(/[^\w-]/g, '');
-  const body = clean(r && r.body, MAX_BODY);
+  const said = clean(r.title, 120);
+  const title = said || kind;
+  const sig = clean(r.sig, 32).replace(/[^\w-]/g, '');
+  const body = clean(r.body, MAX_BODY);
+  if (!said && !body) return reply(res, 400, { error: 'nothing to report' });
   console.log(JSON.stringify({ report: { kind, title, sig, body } }));
   if (!process.env.GH_TELEMETRY_TOKEN) return reply(res, 503, { error: 'inbox not configured' });
   // The same report again, while it is filed or after: the first one's answer.

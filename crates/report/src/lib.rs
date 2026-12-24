@@ -153,11 +153,18 @@ pub fn title(text: &str) -> String {
 }
 
 /// A report's body: `text`, then a context block: the build, and with `ctx` the device, theme,
-/// windows and the last [`SHOWN`] notes. At most [`BODY_MAX`] bytes, cut in `text`.
+/// windows and the last [`SHOWN`] notes. At most [`BODY_MAX`] bytes, cut in `text`: where JSON
+/// would write more than half of them for it ([`json_len`]), so the report stays under what
+/// the inbox reads (32 KB, past which it refuses and the report is dropped) whatever the text
+/// holds.
 pub fn body(text: &str, ctx: Option<&Context>) -> String {
-    let mut text = text.trim();
-    if text.len() > BODY_MAX / 2 {
-        let cut = (0..=BODY_MAX / 2).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0);
+    let (mut text, mut room) = (text.trim(), BODY_MAX / 2);
+    let full = |&(_, c): &(usize, char)| {
+        let over = json_len(c) > room;
+        room -= if over { 0 } else { json_len(c) };
+        over
+    };
+    if let Some((cut, _)) = text.char_indices().find(full) {
         text = text.get(..cut).unwrap_or_default();
     }
     let mut out = [text, "\n\n```text\nbuild    ", BUILD].concat();
@@ -206,6 +213,15 @@ pub fn report(kind: &str, title: &str, body: &str, sig: &str) -> String {
         json(&mut out, v);
     }
     out + "}"
+}
+
+/// The bytes [`json`] writes for `c`.
+fn json_len(c: char) -> usize {
+    match c {
+        '"' | '\\' | '\n' => 2,
+        c if (c as u32) < 0x20 => 6,
+        c => c.len_utf8(),
+    }
 }
 
 /// Appends `s` as a JSON string.
