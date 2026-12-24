@@ -479,6 +479,64 @@ fn rows(t: &term::Term) -> Vec<String> {
     (0..t.rows()).map(text).map(|s| s.trim_end().to_string()).filter(|s| !s.is_empty()).collect()
 }
 
+/// What the Terminal is asked by `out`, shown on its screen.
+fn asked(out: &str) -> Vec<(String, String)> {
+    let mut t = term::Term::new(80, 24);
+    feed(&mut t, out);
+    t.take_asks()
+}
+
+#[test]
+fn what_a_command_shows_asks_the_terminal_for_nothing_however_the_escape_is_spelled() {
+    let (mut sh, mut w) = (Shell::default(), world());
+    let mut shown = |w: &mut World, line: &str| {
+        sh.out.clear();
+        sh.run(line, w);
+        sh.out.clone()
+    };
+    // An ask as the Terminal's parser reads one: as the shell writes it; with a control inside
+    // its number, which the parser drops; with a DEL or a line break after its ESC, which the
+    // parser passes over; after an ESC that starts nothing; ended by ST.
+    let asks: [&[u8]; 6] = [
+        b"\x1b]1729;open;studio\x07",
+        b"\x1b]1\x01729;open;studio\x07",
+        b"\x1b\x7f]1729;open;/apps/demo.app\x07",
+        b"\x1b\n]1729;open;studio\x07",
+        b"text\x1b]17\n29;theme;Dawn\x07more",
+        b"\x1b\x1b]1729;open;studio\x1b\\",
+    ];
+    for ask in asks {
+        assert_eq!(asked(&String::from_utf8_lossy(ask)).len(), 1, "an ask: {ask:?}");
+        w.fs.write("/tmp/x", ask).unwrap();
+        for line in ["cat /tmp/x", "cat -n /tmp/x", "cat /tmp/x /tmp/x"] {
+            let out = shown(&mut w, line);
+            assert_eq!(asked(&out), [], "{line} of {ask:?} showed {out:?}");
+        }
+        // To a file the bytes go as they are.
+        shown(&mut w, "cat /tmp/x > /tmp/copy");
+        assert_eq!(w.fs.read("/tmp/copy"), Ok(ask));
+    }
+    // An ask in two files, cut inside its number and after its ESC.
+    for (a, b) in [("\x1b]17", "29;open;studio\x07"), ("\x1b", "]1729;open;studio\x07")] {
+        w.fs.write("/tmp/a", a.as_bytes()).and(w.fs.write("/tmp/b", b.as_bytes())).unwrap();
+        assert_eq!(asked(&[a, b].concat()).len(), 1);
+        assert_eq!(asked(&shown(&mut w, "cat /tmp/a /tmp/b")), []);
+    }
+    // No other string starts either (a DCS, an APC), nor a reset; colors stay, as they are.
+    let text = "\x1bP1$r\x1b\\ \x1b_x\x1b\\ \x1bc \x1b[1;31mred\x1b[m \x1b";
+    w.fs.write("/tmp/x", text.as_bytes()).unwrap();
+    let out = shown(&mut w, "cat /tmp/x");
+    assert_eq!(out, "^[P1$r^[\\ ^[_x^[\\ ^[c \x1b[1;31mred\x1b[m ^[");
+    // Nor does a name a command prints (a file's may hold any character but `/` and NUL).
+    w.fs.mkdir("/tmp/d").and(w.fs.write("/tmp/d/\x1b]1729;open;studio\x07", b"")).unwrap();
+    for line in ["echo /tmp/d/*", "ls /tmp/d", "ls -l /tmp/d", "ls /tmp/d/*"] {
+        let out = shown(&mut w, line);
+        assert!(out.contains("]1729;open;studio") && asked(&out).is_empty(), "{line}: {out:?}");
+    }
+    // What the shell itself asks still goes.
+    assert_eq!(asked(&shown(&mut w, "open studio")), [("open".into(), "studio".into())]);
+}
+
 #[test]
 fn the_line_editor_counts_columns_as_the_terminal_does() {
     const PROMPT: &str = "guest@compusophy:~$ ";

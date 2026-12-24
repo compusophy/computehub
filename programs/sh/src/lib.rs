@@ -6,8 +6,9 @@
 //! output the job's input), reading a file with `<`, writing one with `>` (`>>` appends). A line's
 //! commands run in turn (`;`, `&&`, `||`), and a word with a bare `*` or `?` is the names it
 //! matches. What only the desktop does (open an app, switch the theme) the shell asks of its
-//! Terminal in an escape, `OSC 1729 ; verb ; arg BEL`. Files and jobs are reached through a
-//! [`Sys`]: the program's WASI calls, or a VFS in tests.
+//! Terminal in an escape, `OSC 1729 ; verb ; arg BEL`; what a command shows holds no escape but
+//! a CSI, so no file's text asks. Files and jobs are reached through a [`Sys`]: the program's
+//! WASI calls, or a VFS in tests.
 
 #![forbid(unsafe_code)]
 
@@ -27,10 +28,9 @@ const GREETING: &str = "\x1b[1mcompusophyOS terminal\x1b[m \u{2014} type 'help'.
 /// What `uname` prints: the system's name (`-s`, alone the default), its node's (`-n`), its
 /// release (`-r`) and its machine (`-m`); `-a` all.
 const UNAME: [&str; 4] = ["compusophyOS", "compusophy", "0.2", "wasm32"];
-/// The escape that asks the Terminal for something, and what a file shown on screen has in its
-/// place: `cat` never asks.
+/// The escape that asks the Terminal for something. Only [`Io::ask`] writes one: what a command
+/// shows has no escape in it but a CSI ([`defuse`]).
 const ASK: &str = "\x1b]1729;";
-const DEFUSED: &str = "^[]1729;";
 
 /// Why a file operation failed, as the VFS words it.
 pub type Why = &'static str;
@@ -403,9 +403,13 @@ impl<'a> Io<'a> {
         Io { cmd, screen, file, failed: 0, lines: 0, mid: false }
     }
 
-    /// Writes to stdout.
+    /// Writes to stdout: to a file or a pipe as it is, to the screen with no escape but a CSI
+    /// ([`defuse`]), so nothing shown (a file's text, a name) asks the Terminal for anything.
     fn out(&mut self, s: &str) {
-        self.file.as_mut().unwrap_or(&mut self.screen).push_str(s);
+        match &mut self.file {
+            Some(file) => file.push_str(s),
+            None => defuse(s, &mut self.screen),
+        }
     }
 
     /// Writes `parts` separated by `sep`, then a line break, to stdout.
@@ -437,6 +441,21 @@ impl<'a> Io<'a> {
             push_all(&mut self.screen, &[ASK, verb, ";", arg, "\x07"]);
         }
     }
+}
+
+/// Pushes `s` with `^[` for each ESC that no `[` follows at once: a CSI (a color, as the shell's
+/// own are) stays, and nothing else an ESC starts does, least of all an OSC, which is how the
+/// Terminal is asked. By the ESC, not by the ask's bytes: the Terminal's parser drops controls
+/// inside an OSC and passes over those between an ESC and its next byte, so an ask has spellings
+/// without end, and may come in parts.
+fn defuse(s: &str, out: &mut String) {
+    let mut rest = s;
+    while let Some((before, after)) = rest.split_once('\x1b') {
+        out.push_str(before);
+        out.push_str(if after.starts_with('[') { "\x1b" } else { "^[" });
+        rest = after;
+    }
+    out.push_str(rest);
 }
 
 /// Pushes `ESC [ n c`; nothing for 0, which would mean 1.
@@ -873,8 +892,6 @@ impl Shell {
                     }
                     text = lines;
                 }
-                // On screen, a file never asks the Terminal for anything.
-                let text = if io.file.is_none() { text.replace(ASK, DEFUSED) } else { text };
                 io.out(&text);
             }
             Op::Touch => sys.write(a, b"", true)?,
