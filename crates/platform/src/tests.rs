@@ -258,6 +258,8 @@ fn paste_shortcuts_are_never_prevented() {
 fn small_helpers() {
     let dprs = [2.0, 1.25, 0.0, -1.0, f64::NAN, f64::INFINITY].map(sane_dpr);
     assert_eq!(dprs, [2.0, 1.25, 1.0, 1.0, 1.0, 1.0]);
+    // Past what glyphs are made at (500% zoom on a 2x screen says 10), the nearest it takes.
+    assert_eq!([10.0, 8.0, 0.25, 0.1, 1e30].map(sane_dpr), [8.0, 8.0, 0.25, 0.25, 8.0]);
     let hits = "?debug=debug ?x=1&debug=1=debug ?a=debug=debug debug=debug xy=y";
     let misses = "=debug ?dbg=1=debug debu=debug =d Debug=debug";
     for (table, want) in [(hits, true), (misses, false)] {

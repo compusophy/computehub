@@ -627,9 +627,12 @@ pub(crate) fn js_text(e: &JsValue) -> String {
     }
 }
 
-/// `devicePixelRatio`, or 1 when it is not a positive finite number.
+/// `devicePixelRatio`, or 1 when it is not a positive finite number, within 0.25 to 8: the
+/// range glyphs are made at (`text`'s `set_dpr`). The backing store and the shader's ratio take
+/// this one, so a glyph's texels land one a device pixel of that store whatever the browser
+/// says; past 8 (500% zoom on a 2x screen says 10) the browser scales the canvas up.
 fn sane_dpr(dpr: f64) -> f32 {
-    if dpr.is_finite() && dpr > 0.0 { dpr as f32 } else { 1.0 }
+    if dpr.is_finite() && dpr > 0.0 { (dpr as f32).clamp(0.25, 8.0) } else { 1.0 }
 }
 
 /// Whether `hay` contains `needle`: a byte scan, far smaller than `str::contains`.
