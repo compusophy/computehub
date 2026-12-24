@@ -61,6 +61,9 @@ impl Shell {
                     self.host.apply(Cmd::Focus(win));
                     out.redraw = true;
                 }
+                // As a press on any window does (`Shell::press`, which this one never
+                // reaches), it takes the keys back from the overlay, which stays.
+                self.overlay.focus = false;
                 let mask = held.map_or(0, |p| p.1) | 1 << button.min(7);
                 self.raw_press = Some((win, mask));
                 self.raw_pointer(win, (0, x, y, button), out);

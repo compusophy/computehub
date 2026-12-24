@@ -1125,3 +1125,31 @@ fn a_game_takes_its_input_whole() {
     let want = [at(1, 10.0, 0), at(0, 10.0, 2), at(1, -50.0, 0), at(2, -50.0, 2), wheel, key, left];
     assert_eq!(raw, want);
 }
+
+/// A key as a game hears it, down or up, no modifier held.
+fn raw_key(code: &str, key: &str, down: bool) -> ui::Raw {
+    ui::Raw::Key { code: code.into(), key: key.into(), down, repeat: false, mods: 0 }
+}
+
+#[test]
+fn a_press_on_a_game_takes_the_keys_back_from_the_overlay() {
+    let (mut s, log) = desk();
+    s.host.open("game", None, &mut Response::default());
+    s.rest(1000.0);
+    let game = s.host.focused_app().expect("the game");
+    let c = content_rect(rectf(s.rect(game.0).unwrap()));
+    // The Assistant's tile: the overlay has the keys, the game still the focused window.
+    s.click(AI);
+    assert_eq!((s.key_target(), s.host.focused_app()), (Some(host::OVERLAY), Some(game)));
+    assert!(!s.takes_raw());
+    // A press on the game's content takes them back, as one on any window does, the overlay
+    // staying: what is typed next is the game's, never the Assistant's prompt.
+    log.take();
+    s.click((c.x + 10.0, c.y + 20.0));
+    assert!(s.overlay.open && s.key_target() == Some(game) && s.takes_raw());
+    let w = raw_key("KeyW", "w", true);
+    s.input(Input::Raw(w.clone()));
+    let got = log.take();
+    assert!(got.contains(&("game", E::Raw(w))), "{got:?}");
+    assert!(got.iter().all(|e| e.0 != "assistant"), "{got:?}");
+}
