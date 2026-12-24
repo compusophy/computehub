@@ -241,6 +241,28 @@ fn the_window_says_it_watches_and_shows_the_packing_and_who_found_it() {
 }
 
 #[test]
+fn a_circle_too_small_to_see_that_just_moved_still_makes_a_frame() {
+    // A packing every device takes: a radius may be one unit, far under a thousandth of the
+    // side, which is one unit of the picture.
+    let mut tiny = rows();
+    tiny.circles[0] = [SIDE / 2, SIDE / 8 * 7, SIDE / 2000];
+    assert_eq!(tiny.check(), Ok(()));
+    let (mut v, low) = (View::default(), less(&rows(), 1 << 40));
+    assert!(v.event(&snap(1000, Some(&low))) && v.event(&snap(2000, Some(&tiny))));
+    // New to the picture, so filled: a disc of no size, which draws nothing, not of size -1,
+    // which is no frame (the window's program ended on it).
+    let (nodes, _) = shown(&mut v);
+    let Node::Canvas { draws, .. } = &nodes[3] else { panic!("{:?}", nodes[3]) };
+    assert_eq!((draws[2].shape, draws[2].at), (Shape::Circle, [500, 875, 0, 0, 0]));
+    // And one unit of the picture wide draws nothing either, as before.
+    tiny.circles[0][2] = SIDE / 1000;
+    assert!(v.event(&snap(3000, Some(&tiny))));
+    let (nodes, _) = shown(&mut v);
+    let Node::Canvas { draws, .. } = &nodes[3] else { panic!("{:?}", nodes[3]) };
+    assert_eq!((draws[2].shape, draws[2].at), (Shape::Circle, [500, 875, 0, 0, 0]));
+}
+
+#[test]
 fn the_window_shows_the_size_picked_or_the_next_to_do_and_sets_what_this_device_gives() {
     let mut m = Member::new(&LADDER[..1], 3);
     while !m.memory.done(0) {
