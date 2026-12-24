@@ -364,12 +364,20 @@ impl Reports {
     }
 
     /// A preference an app set: the reports switch is stored and followed (off, the automatic
-    /// reports still held are dropped); each is noted, the dock's favorites and the home
-    /// screen's order by their [`app`].
+    /// reports still held are dropped); each is noted, the dock's favorites, the home screen's
+    /// order and the folders' apps by their [`app`] (an app that is a file is kept by its path).
     pub fn pref(&mut self, ctl: &mut Ctl, key: &str, value: &str) {
         let mut said = value.to_string();
         if key == "dock" || key == "home.order" {
             said = split(value, b',').into_iter().map(app).collect::<Vec<_>>().join(",");
+        }
+        // The folders: a line an app, the folder's number, a space, the app.
+        if key == "folders" {
+            let line = |l: &str| match l.split_at_checked(2) {
+                Some((folder, name)) => [folder, app(name)].concat(),
+                None => app(l).to_string(),
+            };
+            said = split(value, b'\n').into_iter().map(line).collect::<Vec<_>>().join("\n");
         }
         note(&["pref ", key, " ", &said].concat());
         if key == ui::REPORTS {

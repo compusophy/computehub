@@ -52,6 +52,11 @@ fn a_report_is_json_with_a_context_block_and_nothing_else() {
     assert_eq!(names.map(app), ["studio", "files", "app", "app", "app", "about"]);
     Reports::default().pref(&mut Ctl::default(), "dock", "studio,/d/x.app,files");
     assert_eq!(notes(1), "pref dock studio,app,files\n");
+    // So are the folders' apps, a line each: an app that is a file, moved into a folder, is
+    // kept there by its path.
+    let folders = "0 about\n2 /d/taxes-2026.app\n1 wyrm\n";
+    Reports::default().pref(&mut Ctl::default(), "folders", folders);
+    assert_eq!(notes(1), "pref folders 0 about 2 app 1 wyrm \n");
     // JSON: quotes, backslashes, newlines and control chars escaped; the rest as is.
     let json = report("feedback", "Bug: \"it\" \\ broke", "a\nb\u{1}\u{2014}", "");
     let raw = r#"{"kind":"feedback","title":"Bug: \"it\" \\ broke","body":"a\nb\u0001—","sig":""}"#;
