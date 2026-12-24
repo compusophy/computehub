@@ -345,8 +345,12 @@ fn smoked(src: &str, saved: &str, seeds: u8) -> Option<(applang::Fault, bool)> {
             break;
         }
     }
+    // With nothing saved it would be seed 1's run again.
+    if saved.trim().is_empty() {
+        return None;
+    }
     let s = applang::smoke_from(applang::compile(src).ok()?, 1, saved).fault;
-    s.filter(|_| !saved.trim().is_empty()).map(|f| (f, true))
+    s.map(|f| (f, true))
 }
 
 /// The 1-based line and column (in chars) of byte `at` of `src`.

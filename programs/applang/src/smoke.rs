@@ -8,13 +8,17 @@
 //! each event and taking each from what shows by then (a key that ends a game may hide the
 //! buttons: that tick's click presses one still shown, if any). Then, if it saves state, it is
 //! closed and opened again with what it saved, as a person comes back to it: it renders, each
-//! button it shows is clicked once and [`AGAIN`] ticks pass. It stops at the first fault, or
-//! after [`BUDGET`] steps in all, and says what it saw. Canvases that showed, none of whose
-//! shapes ever reached inside one, are a fault at the end (`OFF_CANVAS`): a picture drawn in the
-//! window's pixels, not the canvas's units. A text whose point is on its canvas and that is
-//! wider than it is a fault of the render that drew it (`TEXT_TOO_WIDE`): the desktop keeps such
-//! a text inside its canvas, but for one that cannot fit (one whose point is off the canvas it
-//! leaves where it is).
+//! button it shows is clicked once and [`AGAIN`] ticks pass. It stops at the first fault. After
+//! [`BUDGET`] steps in all it makes no more events, wherever it is (the first screen's buttons,
+//! a tick's events, the clicks and ticks after opening it again), so it spends one event and
+//! its render more at most; it still opens the app again, and says what it saw. Canvases that
+//! showed, none of whose shapes ever reached inside one, are a fault at the end (`OFF_CANVAS`):
+//! a picture drawn in the window's pixels, not the canvas's units. A text whose point is on its
+//! canvas and that is wider than it is a fault of the render that drew it (`TEXT_TOO_WIDE`): the
+//! desktop keeps such a text inside its canvas, but for one that cannot fit (one whose point is
+//! off the canvas it leaves where it is).
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use applang_syntax::ast::Widget;
 
@@ -81,6 +85,9 @@ pub fn smoke_from(program: Program, seed: u64, saved: &str) -> Smoke {
     }
     let mut changed = false;
     for n in 1..=TICKS {
+        if t.over() {
+            break;
+        }
         let ms = t.ms(n % SLOW == 0);
         let before = t.last.clone();
         if !t.step(Event::Tick { ms }, format!("tick {n}"), true) {
@@ -89,9 +96,6 @@ pub fn smoke_from(program: Program, seed: u64, saved: &str) -> Smoke {
         changed |= t.last != before;
         if t.events(n, &keys).is_none() {
             return t.out;
-        }
-        if t.out.spent > BUDGET {
-            break;
         }
     }
     let saved = t.app().saved();
@@ -146,29 +150,44 @@ impl Tester {
         ms.unwrap_or(100)
     }
 
+    /// Whether the steps are spent: no more events are made.
+    fn over(&self) -> bool {
+        self.out.spent > BUDGET
+    }
+
     /// Clicks each button of `first` once, each as it shows by then, by its text (an earlier
-    /// click may have moved or hidden it), saying `after` it; whether the test goes on.
+    /// click may have moved or hidden it), saying `after` it, until the steps are spent; whether
+    /// the test goes on. What shows is looked through again only after a click: one whose
+    /// button is gone costs no scan of the screen.
     fn click_each(&mut self, first: &[Node], after: &str) -> bool {
+        let mut now = by_text(&self.last);
         for (_, text) in buttons(first) {
-            let now = buttons(&self.last);
-            let Some(&(id, _)) = now.iter().find(|b| b.1 == text) else { continue };
+            if self.over() {
+                break;
+            }
+            let Some(&id) = now.get(&text) else { continue };
             if !self.step(Event::Click { id }, [&quoted("clicking ", &text), after].concat(), false)
             {
                 return false;
             }
+            now = by_text(&self.last);
         }
         true
     }
 
     /// Tick `n`'s events, each taken from what shows after the one before (so none is for
     /// something gone, `E0213`): every 5th tick the next of `keys`, every 7th a tap, every 11th
-    /// a click, every 13th a text typed in each input still shown; `None` once one faults.
+    /// a click, every 13th a text typed in each input still shown; none once the steps are
+    /// spent. `None` once one faults.
     fn events(&mut self, n: u32, keys: &[String]) -> Option<()> {
+        if self.over() {
+            return Some(());
+        }
         if n % 5 == 0 && !keys.is_empty() {
             let name = &keys[(n as usize / 5) % keys.len()];
             self.go(Event::Key { name: name.clone() }, quoted("key ", name))?;
         }
-        if n % 7 == 0 {
+        if n % 7 == 0 && !self.over() {
             let boards = boards(&self.last);
             if let Some(&(id, len, w)) = boards.get(self.pick(boards.len())) {
                 let cell = self.pick(len as usize) as u32;
@@ -179,7 +198,7 @@ impl Tester {
                 self.go(Event::Tap { id, cell }, what)?;
             }
         }
-        if n % 11 == 0 {
+        if n % 11 == 0 && !self.over() {
             let all = buttons(&self.last);
             if let Some((id, text)) = all.get(self.pick(all.len())) {
                 self.go(Event::Click { id: *id }, quoted("clicking ", text))?;
@@ -187,10 +206,17 @@ impl Tester {
         }
         if n % 13 == 0 {
             let text = ["12", "hello", ""][(n as usize / 13) % 3];
+            // The inputs that show, looked through again only after one was typed in.
+            let shown = |t: &Tester| inputs(&t.last).into_iter().collect::<BTreeSet<_>>();
+            let mut now = shown(self);
             for state in inputs(&self.last) {
-                if inputs(&self.last).contains(&state) {
+                if self.over() {
+                    break;
+                }
+                if now.contains(&state) {
                     let what = [&quoted("typing ", text), " in ", &state].concat();
                     self.go(Event::Input { state, text: text.into() }, what)?;
+                    now = shown(self);
                 }
             }
         }
@@ -203,7 +229,8 @@ impl Tester {
     }
 
     /// Closes the app and opens it again with `saved`, its saved states (anything they could
-    /// not bring back is a warning); whether the test goes on.
+    /// not bring back is a warning): its first render then, whatever was spent, and its clicks
+    /// and ticks while steps are left; whether the test goes on.
     fn reopen(&mut self, saved: &str) -> bool {
         let notes = self.app().reopen(saved);
         self.out.warnings.extend(notes);
@@ -213,6 +240,9 @@ impl Tester {
             return false;
         }
         (1..=AGAIN).all(|n| {
+            if self.over() {
+                return true;
+            }
             let ms = self.ms(false);
             self.step(Event::Tick { ms }, format!("tick {n}{again}"), true)
         })
@@ -305,6 +335,15 @@ fn buttons(nodes: &[Node]) -> Vec<(u32, String)> {
             out.push((*id, text.clone()));
         }
     });
+    out
+}
+
+/// The id of the first button of `nodes` that shows each text.
+fn by_text(nodes: &[Node]) -> BTreeMap<String, u32> {
+    let mut out = BTreeMap::new();
+    for (id, text) in buttons(nodes) {
+        out.entry(text).or_insert(id);
+    }
     out
 }
 
