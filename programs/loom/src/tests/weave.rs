@@ -328,6 +328,45 @@ fn writing_starts_warm_only_from_its_own_cards() {
     assert_eq!(write(&mut node.writer_from(&reading), 3), write(&mut node.writer(), 3));
 }
 
+#[test]
+fn a_figure_is_made_only_when_asked() {
+    use crate::member::{Member, answer, hex};
+    let public: String = (0..200).map(|i| format!(" p{}", hex(&named(i)))).collect();
+    let own: String = (1000..1060).map(|i| format!(" t{}", hex(&named(i)))).collect();
+    let word = |out: &str, kind: char| {
+        out.split(' ').skip(6).find(|w| w.starts_with(kind)).map(String::from).unwrap_or_default()
+    };
+    let open = |out: &str| word(out, 'b').split(',').skip(3).collect::<Vec<_>>().join(",");
+    let mut m: Option<Member> = None;
+    let passes = |m: &Option<Member>| m.as_ref().map_or((9, 9), |m| m.passes);
+    // Lines that bring text, train, try ways of looking and keep cards make no figure: what
+    // is said is the figures last made, none yet.
+    let first = answer(&format!("0 5 w{}{public}{own}", hex(b"id1 A")), &mut m);
+    for k in 0..8 {
+        let out = answer(&format!("20 {} j", 6 + k), &mut m);
+        assert_eq!((word(&out, 'r').as_str(), open(&out).as_str()), ("r0,0", "0,0,0"));
+    }
+    assert!(word(&first, 'r') == "r0,0" && passes(&m) == (0, 0));
+    // Asked: both nodes read. Asked again with nothing new to the open node: the node reads
+    // again, never skipped; the open node, whose key is all public, does not.
+    let a = answer("0 20 v", &mut m);
+    assert_eq!(passes(&m), (1, 1));
+    assert!(word(&a, 'r') != "r0,0" && !open(&a).starts_with("0,"), "{a:.300}");
+    let b = answer("0 21 v", &mut m);
+    assert_eq!((passes(&m), open(&b)), ((2, 1), open(&a)));
+    // A way of looking a stranger sent, which the open node keeps: it reads again.
+    let way = sent(FOUND[3]);
+    let c = answer(&format!("0 22 v o{}", hex(&way.bytes())), &mut m);
+    assert!(super::says(&c, 'o').contains(&way.name()), "{c:.300}");
+    assert_eq!(passes(&m), (3, 2));
+    assert_ne!(open(&c), open(&b));
+    // A text to write: the node reads first. A line that asks nothing says what was last read.
+    let d = answer(&format!("0 23 s{}", hex(b"state ")), &mut m);
+    assert!(passes(&m) == (4, 2) && d.contains(" s"));
+    let e = answer("0 24", &mut m);
+    assert_eq!((word(&e, 'r'), open(&e), passes(&m)), (word(&d, 'r'), open(&c), (4, 2)));
+}
+
 /// `cargo test --release -p compusophy-loom -- --ignored --nocapture how_long_a_reading`: what
 /// a reading costs on the page's seed, natively, and its bits as they stand, with the ways of
 /// looking `TRIES` (40) tries keep.

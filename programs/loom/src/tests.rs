@@ -245,7 +245,18 @@ fn the_window_shows_the_node_and_asks_for_what_is_tapped() {
         ..Loom::default()
     };
     let me = uiwire::pool::Device { id: "id0".into(), ..Default::default() };
-    let snap = Snap { at: 5, devices: vec![me], loom: Some(loom), ..Snap::default() };
+    let snap =
+        Snap { at: 5, devices: vec![me.clone()], loom: Some(loom.clone()), ..Snap::default() };
+    // Once the node has said its figure: what its weave reads, beside its cards' plain mix and
+    // counting alone, each rate by its own bytes. Before, the mix's, as below.
+    let figured = Loom { read: 39_000, read_judged: 31_000, ..loom };
+    let figured = Snap { at: 4, devices: vec![me], loom: Some(figured), ..Snap::default() };
+    assert!(v.event(&Event::Pool { data: figured.encode() }));
+    let shown = texts(&v.frame());
+    assert!(shown.starts_with("1.258 bits a byte\n"), "{shown}");
+    let small = "Counting alone reads the same text at 1.592, its cards' plain mix at 1.435: the \
+                 weave saves 21.0%";
+    assert!(shown.contains(small) && shown.contains("reads and writes by a weave"), "{shown}");
     assert!(v.event(&Event::Pool { data: snap.encode() }));
     let shown = texts(&v.frame());
     for said in [
@@ -1314,12 +1325,18 @@ fn what_a_device_shows_strangers_says_nothing_of_its_own_text() {
     let public: String = (0..300).map(|i| format!(" p{}", hex(&named(i)))).collect();
     let private: String = (1000..1200).map(|i| format!(" t{}", hex(&own(i)))).collect();
     let (mut plain, mut holder): (Option<Member>, Option<Member>) = (None, None);
+    // Every line asks for the figures: what the open node reads by its weave is in `b`, the
+    // same on both; what the node reads by, in `r`, is this device's alone.
+    let mut figures = (String::new(), String::new());
     {
         let mut both = |line: &str, more: &str| {
-            let a = answer(line, &mut plain);
-            let b = answer(&[line, more].concat(), &mut holder);
+            let line = [line, " v"].concat();
+            let a = answer(&line, &mut plain);
+            let b = answer(&[&line, more].concat(), &mut holder);
             assert_eq!(shown(&a), shown(&b), "{line:.60}");
             assert!(a.contains(" b"), "{a:.80}");
+            let r = |s: &str| s.split(' ').skip(6).find(|w| w.starts_with('r')).map(String::from);
+            figures = (r(&a).unwrap_or_default(), r(&b).unwrap_or_default());
         };
         both(&format!("0 5 w{} j{public}", hex(b"id1 A")), &private);
         // Strangers' cards: looks that dice found, and ones that see far back, as a card
@@ -1343,7 +1360,11 @@ fn what_a_device_shows_strangers_says_nothing_of_its_own_text() {
             both(&format!("0 {} j", 40 + k), if k % 3 == 0 { &more } else { "" });
         }
     }
-    let (plain, holder) = (plain.expect("a member"), holder.expect("a member"));
+    let (mut plain, mut holder) = (plain.expect("a member"), holder.expect("a member"));
+    // The open node of each reads alike to the last bit, by its weave, and the nodes do not.
+    let (a, b) = (plain.open.reading(), holder.open.reading());
+    assert!(a == b && a.bits.to_bits() == b.bits.to_bits() && a.bits > 0.0);
+    assert!(figures.0.len() > 4 && figures.0 != figures.1, "{figures:?}");
     // The open node of each holds what every device has and not a byte more, and they keep
     // the same cards, some of them made by their own dice.
     assert_eq!(holder.open.learned(), plain.open.learned());
@@ -1369,9 +1390,10 @@ fn the_open_node_hears_strangers_and_its_own_dice_and_nothing_of_this_devices() 
     let public: String = (0..300).map(|i| format!(" p{}", hex(&named(i)))).collect();
     let mut m: Option<Member> = None;
     let first = answer(&format!("0 5 w{}{public}", hex(b"id1 A")), &mut m);
-    // Its open node reads the text every device holds out, by its counts alone so far.
+    // Its open node reads the text every device holds out, by its counts alone so far; no
+    // figure was asked for.
     let b: Vec<u64> = shown(&first)[0][1..].split(',').filter_map(|n| n.parse().ok()).collect();
-    assert!(b.len() == 3 && b[0] == b[2] && b[1] > 1000, "{first:.200}");
+    assert!(b.len() == 6 && b[0] == b[2] && b[1] > 1000 && b[3] == 0, "{first:.200}");
     // A way of looking a stranger's tab sent: both nodes judge it, each by what it holds.
     let way = sent("see word, last & 255 @here");
     let out = answer(&format!("0 6 o{}", hex(&way.bytes())), &mut m);
@@ -1568,8 +1590,22 @@ fn the_window_shows_what_the_open_loom_reads_at() {
         &seen,
         "at 1.500 bits a byte, by 1 way of looking it keeps (counting alone: 2.500)"
     ));
-    let seen = shown(Loom { open_bits: 7500, open_cards: 12, ..open });
+    let seen = shown(Loom { open_bits: 7500, open_cards: 12, ..open.clone() });
     assert!(has(&seen, "by 12 ways of looking it keeps"), "what it kept shows when not joined");
+    // Once it has said its figure: what its weave reads, beside its cards' plain mix.
+    let read = Loom { open_read: 11_000, open_read_judged: 5000, ..open.clone() };
+    let seen = shown(read.clone());
+    let alone = "it reads the text every device holds out at 2.200 bits a byte (counting alone: \
+                 2.500). It tries its own once this tab joins";
+    assert!(has(&seen, alone), "{seen:?}");
+    let seen =
+        shown(Loom { public: true, open_bits: 7500, open_cards: 1, open_read: 7000, ..read });
+    assert!(has(
+        &seen,
+        "at 1.400 bits a byte, by 1 way of looking it keeps (their plain mix: 1.500; counting \
+         alone: 2.500)."
+    ));
+    assert!(has(&seen, "reads by a weave of what it keeps"), "{seen:?}");
 }
 
 #[test]

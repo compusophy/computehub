@@ -1,7 +1,7 @@
-//! The loom's window: how many bits a byte this device's mix spends on the text it judges by,
-//! beside its counts alone; what it learns from and trains; a text it writes when asked, from
-//! a beginning typed here; the cards it keeps and what each grew from; whose cards saved it
-//! how many bits; and how much of this device the loom gets.
+//! The loom's window: how many bits a byte this device's weave spends on the text it judges
+//! by, beside its cards' plain mix and its counts alone; what it learns from and trains; a
+//! text it writes when asked, from a beginning typed here; the cards it keeps and what each
+//! grew from; whose cards saved it how many bits; and how much of this device the loom gets.
 //! While it shows, it says so every [`RENEW`] ms ([`Request::Colony`], `loom watch`): that is
 //! what keeps the loom going. When it opens it reads the text files of the home folder and
 //! gives them to the node to learn from: what only this device knows. Its person may give
@@ -269,20 +269,38 @@ impl View {
         true
     }
 
-    /// What the node reads now, and against its counts alone.
+    /// What the node reads now: by its weave once it has said a figure, beside its cards'
+    /// plain mix (what it keeps them by) and its counts alone; before, by the mix.
     fn standing(l: &pool::Loom) -> Vec<Node> {
         if l.judged == 0 {
             let wait = if l.cores == 0 { "Give it a core to begin" } else { "Reading its text" };
             return vec![text(Style::Title, "The loom".into()), text(Style::Small, wait.into())];
         }
         let per = |bits: u64| bits as f64 / f64::from(l.judged);
-        let saved = 1000 - (l.bits.saturating_mul(1000) / l.counts.max(1)).min(1000);
         let mut small = format!("Counting alone reads the same text at {:.3}", per(l.counts));
-        if saved > 0 {
-            _ = write!(small, ": the cards save {}.{}%", saved / 10, saved % 10);
-        }
+        let (title, saved) = match l.read_judged {
+            0 => {
+                let saved = 1000 - (l.bits.saturating_mul(1000) / l.counts.max(1)).min(1000);
+                if saved > 0 {
+                    _ = write!(small, ": the cards save {}.{}%", saved / 10, saved % 10);
+                }
+                (per(l.bits), saved)
+            }
+            // Each rate by its own bytes: the figure was read when the window's clock last
+            // asked, the rest at the node's last word.
+            read => {
+                let by = |bits: u64, bytes: u32| u128::from(bits) * u128::from(bytes.max(1));
+                let ratio = by(l.read, l.judged) * 1000 / by(l.counts, read).max(1);
+                let saved = 1000 - ratio.min(1000) as u64;
+                _ = write!(small, ", its cards' plain mix at {:.3}", per(l.bits));
+                if saved > 0 {
+                    _ = write!(small, ": the weave saves {}.{}%", saved / 10, saved % 10);
+                }
+                (l.read as f64 / f64::from(read), saved)
+            }
+        };
         vec![
-            text(Style::Title, format!("{:.3} bits a byte", per(l.bits))),
+            text(Style::Title, format!("{title:.3} bits a byte")),
             text(Style::Small, small),
             Node::Meter { id: 0, hue: 6, value: saved as u16 },
         ]
@@ -296,19 +314,35 @@ impl View {
         }
         let per = |bits: u64| bits as f64 / f64::from(l.open_judged);
         let s = if l.open_cards == 1 { "" } else { "s" };
-        let reads = match (l.open_cards, l.public) {
+        let read = l.open_read as f64 / f64::from(l.open_read_judged.max(1));
+        let reads = match (l.open_read_judged > 0, l.open_cards, l.public) {
             // It has tried nothing: it tries its own once this tab joins.
-            (0, false) => format!(
+            (false, 0, false) => format!(
                 "The open loom here keeps no way of looking yet: by counting alone it reads \
                  the text every device holds out at {:.3} bits a byte. It tries its own once \
                  this tab joins the public loom.",
                 per(l.open_counts)
             ),
-            _ => format!(
+            (false, ..) => format!(
                 "The open loom here reads the text every device holds out at {:.3} bits a \
                  byte, by {} way{s} of looking it keeps (counting alone: {:.3}).",
                 per(l.open_bits),
                 l.open_cards,
+                per(l.open_counts)
+            ),
+            // Its figure, by its weave.
+            (true, 0, false) => format!(
+                "The open loom here keeps no way of looking yet: it reads the text every device \
+                 holds out at {read:.3} bits a byte (counting alone: {:.3}). It tries its own \
+                 once this tab joins the public loom.",
+                per(l.open_counts)
+            ),
+            (true, ..) => format!(
+                "The open loom here reads the text every device holds out at {read:.3} bits a \
+                 byte, by {} way{s} of looking it keeps (their plain mix: {:.3}; counting \
+                 alone: {:.3}).",
+                l.open_cards,
+                per(l.open_bits),
                 per(l.open_counts)
             ),
         };
@@ -495,9 +529,11 @@ impl View {
     }
 }
 
-const WRITES: &str = "Each byte is drawn from what the mix expects next, by the same counts and \
-cards it reads with: it writes as well as it reads, and no better. Begun as a program can \
-begin, it is held to the language's grammar a byte at a time, never to its meaning.";
+const WRITES: &str = "Each byte is drawn from what the weave expects next, by the same counts \
+and cards it reads with, the weave going on from where its reading of the held-out text ended: \
+it writes as well as it reads, and no better. It learns from how the text begins, never from \
+what it draws. Begun as a program can begin, it is held to the language's grammar a byte at a \
+time, never to its meaning.";
 
 const SHARES: &str = "This device then gives the devices linked to it the text it learns from \
 (the text files of its home folder, and what they gave it), and takes theirs, where they \
@@ -519,8 +555,9 @@ so, until either switch is turned off, in every tab of this profile that is open
 const OPENLY: &str = "Beside the loom above, which reads by everything this device holds, \
 this device runs a second one that is given only what every device has: the text all start \
 from, the public tape, and the ways of looking strangers send. It keeps a way of looking by \
-the same rule, tries its own by its own dice while this tab joins the public loom, and what \
-it keeps is all another person's device is ever told. Your files never reach it, so nothing \
+the same rule, reads by a weave of what it keeps as the loom above does, tries its own by its \
+own dice while this tab joins the public loom, and what it keeps is all another person's \
+device is ever told. Your files never reach it, so nothing \
 it keeps or makes can say what is in them. Since every device judges it by the same text, \
 its figure can be set beside any other device's. What it finds the loom above tries too.";
 
@@ -544,11 +581,11 @@ const HELD: &str = " \u{b7} every device holds this one out to judge by: it teac
 const NOTE: &str = "A model no one owns. Every device counts the text it holds, trains small \
 networks that predict the next byte, and tries ways of looking at a text (the word being \
 written, the first word of the line, what this text said before), which it writes as small \
-programs and changes by chance; each is a card, and a device's mix weighs its cards by what \
-they have predicted. \
-None is in charge: a device keeps a card, its own or another's, only if its mix then reads its \
-held-out text in fewer bits, credits the maker with the bits saved, and tells its links what \
-it kept. Text files in your home folder are read when this opens: what only this device knows.";
+programs and changes by chance; each is a card. A device reads and writes by a weave of its \
+cards: their chances multiplied, each raised to a weight it learns as it reads. \
+None is in charge: a device keeps a card, its own or another's, only if its cards' plain mix \
+then reads its held-out text in fewer bits, credits the maker with the bits saved, and tells \
+its links what it kept. Text files in your home folder are read when this opens: what only this device knows.";
 
 /// Runs the window until it closes: a frame after each event that changed it.
 pub fn serve<R: std::io::Read, W: std::io::Write>(

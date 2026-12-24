@@ -815,6 +815,10 @@ fn the_meshs_snapshots_and_frames_come_back_whole() {
         open_counts: 12_510,
         open_judged: 5000,
         open_cards: 12,
+        read: 6930,
+        read_judged: 5470,
+        open_read: 7016,
+        open_read_judged: 5471,
         ..Default::default()
     };
     let job = Job {

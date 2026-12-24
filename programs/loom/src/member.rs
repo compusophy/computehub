@@ -7,20 +7,31 @@
 //! any, and what a given text is judged by); `c` a card heard on a link of this person's own
 //! devices; `o` a card a stranger's tab sent; `s` how a text begins, for the node to write on
 //! from; `g` a text given to the public tape ([`crate::gift`]); `x` the name of a gift to
-//! forget; and `j` alone where this tab joins the public loom.
+//! forget; `j` alone where this tab joins the public loom; and `v` alone where the pool asks
+//! for the figures.
 //!
 //! The answer is the steps trained, then what the node's mix and its counts alone spend on
 //! the text it judges by, in bits, that text's bytes, the bytes it learns from and the steps
 //! of the card it is training; then a word for each card it keeps (`k`: name, parent, steps,
 //! parameters, maker, and a method's or a look's text), each card of its own it has not yet
-//! told (`c`, in hex), each maker its ledger credits (`l`: bits, maker); of the open node
-//! ([`Member`]), what its mix spends on the text every device holds out, that text's bytes
-//! and what its counts alone spend (`b`), the name of each card it keeps (`o`) and each card
-//! its dice made that it has not yet told (`d`, in hex); for each gift given, whether it is
-//! kept (`g`: the name of the gift's bytes, then 1, 0, or 2: it would be if the gifts kept
-//! told less of what is held out); and a text it was asked to write (`s`, in hex: how it
-//! began and what the node wrote after, [`WRITE`] bytes at most, ended at a line's end; held
-//! to applang's lexer and parser where it began as a program begins: see [`wrote`]).
+//! told (`c`, in hex), each maker its ledger credits (`l`: bits, maker); the node's figure
+//! (`r`: the bits its weave spends reading the text it judges by, and that text's bytes); of
+//! the open node ([`Member`]), what its mix spends on the text every device holds out, that
+//! text's bytes, what its counts alone spend, and its figure: the bits its weave spends on
+//! that text, the bytes read and the reading's digest (`b`), the name of each card it keeps
+//! (`o`) and each card its dice made that it has not yet told (`d`, in hex); for each gift
+//! given, whether it is kept (`g`: the name of the gift's bytes, then 1, 0, or 2: it would be
+//! if the gifts kept told less of what is held out); and a text it was asked to write (`s`,
+//! in hex: how it began and what the node wrote after, [`WRITE`] bytes at most, ended at a
+//! line's end; held to applang's lexer and parser where it began as a program begins: see
+//! [`written`]).
+//!
+//! A figure is a reading ([`Node::reading`]), made after all else in a line, and only in a
+//! line that asks for one: the node's in every line with `v` or `s`, never skipped, so that
+//! no card kept for this device's own text shows as a longer line after it; the open node's
+//! in a line with `v` where what it holds changed ([`Node::key`]: all of it public). Any
+//! other line says the figures last made (0 before any). The keeping and the six numbers
+//! that lead the answer are the mix's, as they always were.
 //!
 //! A line that brings text, or a gift to keep or forget, is only learned from; any other
 //! trains the node's line, tries a way of looking and, every [`OFFER`] steps, offers the line.
@@ -55,7 +66,9 @@ fn apart(seed: u64) -> u64 {
 }
 
 /// The node, the steps trained since its line was offered, and how many of the cards it kept it
-/// has told; and the open node, with how many of its cards were told.
+/// has told; and the open node, with how many of its cards were told; and the figures last
+/// made: the node's reading's bits (rounded) and bytes, and the open node's with the reading's
+/// digest and the key of what it held.
 ///
 /// The open node is what this device shows strangers. It is given the text every device
 /// has (`p`), the gifts of the public tape and the cards strangers sent (`o`), and never a
@@ -72,6 +85,23 @@ pub struct Member {
     /// Cards the open node was given or made that the node is yet to hear: it hears them in
     /// a line that brings it no text of its own, so that it judges them by all it holds.
     later: Vec<Card>,
+    read: (u64, usize),
+    open_read: (u64, usize, u64),
+    open_key: Option<u64>,
+    /// The readings each node made, for tests.
+    #[cfg(test)]
+    pub(crate) passes: (u64, u64),
+}
+
+impl Member {
+    /// A reading made: the open node's, or the node's.
+    #[cfg(test)]
+    fn passed(&mut self, open: bool) {
+        if open { self.passes.1 += 1 } else { self.passes.0 += 1 }
+    }
+
+    #[cfg(not(test))]
+    fn passed(&mut self, _: bool) {}
 }
 
 pub fn hex(bytes: &[u8]) -> String {
@@ -107,7 +137,10 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
         let mut open = Node::new(name, OPEN, apart(seed), 1);
         // What they keep they change as programs: they reach what no method says (docs/loom.md).
         (node.looks, open.looks) = (true, true);
-        Member { node, open, since: 0, told: 0, shown: 0, later: Vec::new() }
+        #[rustfmt::skip]
+        let member = Member { node, open, since: 0, told: 0, shown: 0, later: Vec::new(),
+            read: (0, 0), open_read: (0, 0, 0), open_key: None, #[cfg(test)] passes: (0, 0) };
+        member
     });
     if let Some(who) = who {
         m.node.who.clone_from(&who);
@@ -200,6 +233,20 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
             m.node.hear(card);
         }
     }
+    // The figures, after all else, where the pool asks (`v`) or a text is to be written.
+    let figures = words.contains(&"v");
+    let begin = said('s').next();
+    let reading = (figures || begin.is_some()).then(|| m.node.reading());
+    if let Some(r) = &reading {
+        m.read = (r.bits.round() as u64, r.bytes);
+        m.passed(false);
+    }
+    let key = figures.then(|| m.open.key()).filter(|k| m.open_key != Some(*k));
+    if let Some(key) = key {
+        let r = m.open.reading();
+        (m.open_read, m.open_key) = ((r.bits.round() as u64, r.bytes, r.digest), Some(key));
+        m.passed(true);
+    }
     let (bits, judged) = m.node.bits();
     let counts = m.node.counts_bits();
     let mut out = format!(
@@ -229,9 +276,12 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
     for (maker, bits) in &m.node.ledger {
         let _ = write!(out, " l{},{}", bits.round() as u64, hex(maker.as_bytes()));
     }
+    let _ = write!(out, " r{},{}", m.read.0, m.read.1);
     let (bits, judged) = m.open.bits();
     let counts = m.open.counts_bits();
-    let _ = write!(out, " b{},{judged},{}", bits.round() as u64, counts.round() as u64);
+    let (read, bytes, digest) = m.open_read;
+    let (bits, counts) = (bits.round() as u64, counts.round() as u64);
+    let _ = write!(out, " b{bits},{judged},{counts},{read},{bytes},{digest}");
     for k in &m.open.kept {
         let _ = write!(out, " o{:016x}", k.name);
     }
@@ -239,8 +289,8 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
         let _ = write!(out, " d{}", hex(&card.bytes()));
     }
     out.push_str(&gifts);
-    if let Some(begin) = said('s').next() {
-        let _ = write!(out, " s{}", hex(&wrote(&mut m.node, &begin, seed)));
+    if let (Some(begin), Some(reading)) = (begin, reading) {
+        let _ = write!(out, " s{}", hex(&written(&mut m.node, &reading, &begin, seed)));
     }
     out
 }
