@@ -228,6 +228,20 @@ fn a_job_starts_whole_or_not_at_all() {
     let started = ask(&mut s, "/tmp/w.wasm");
     assert_eq!(started.last(), Some(&reply(sh, &(sh + 1).to_le_bytes())));
     assert_eq!(s.ready(&[sh + 1])[0].0.tty, None, "no console to give");
+    // Nor what a marker under them names outside them, there or not: a file it wrote itself
+    // would else run any program in the tree, and say by its status which paths exist.
+    #[rustfmt::skip]
+    let markers = [("/tmp/out", "/apps/p.wasm"), ("/tmp/none", "/apps/none"),
+        ("/tmp/up", "/tmp/../apps/p.wasm"), ("/tmp/in", "/tmp/w.wasm")];
+    s.fs.write("/apps/p.wasm", b"\0asm").unwrap();
+    for (path, target) in markers {
+        s.fs.write(path, ["#!wasm ", target, "\n"].concat().as_bytes()).unwrap();
+    }
+    let refused = ["/tmp/out", "/tmp/none", "/tmp/up"].map(|path| ask(&mut s, path));
+    let errnos = [wire::ENOTCAPABLE, wire::ENOTCAPABLE, wire::EINVAL].map(|e| vec![err(sh, e)]);
+    assert_eq!((refused, s.k.procs().len()), (errnos, 3), "none started");
+    assert_eq!(ask(&mut s, "/tmp/in").last(), Some(&reply(sh, &(sh + 2).to_le_bytes())));
+    assert_eq!(s.ready(&[sh + 2])[0].1, Load::Bytes(b"\0asm".into()));
 }
 
 #[test]

@@ -594,7 +594,8 @@ impl Kernel {
     /// SPAWN from process `i` ([`wire::Job`]): its stages start as children of `i` for its
     /// window, under its roots, on its console, their pipes joined; its first pid. Nothing starts
     /// unless all can: EINVAL for a job that does not decode or has no stages, a cwd or path not
-    /// normalized (or ENOTCAPABLE outside the roots), ENOENT for a program not found, ENOEXEC for
+    /// normalized (or ENOTCAPABLE outside the roots), the file a marker names as its program's
+    /// held to the same as the path of the marker, ENOENT for a program not found, ENOEXEC for
     /// a file that is no program, EAGAIN past [`wire::MAX_PROCS`] running, E2BIG for a Start past
     /// [`wire::MAX_START`].
     fn jobs(&mut self, vfs: &Vfs, i: usize, body: &[u8]) -> Result<u32, u16> {
@@ -610,6 +611,10 @@ impl Kernel {
         for (k, (path, argv)) in job.stages.into_iter().enumerate() {
             let program = program(vfs, checked(roots, path)?)
                 .map_err(|missing| if missing { wire::ENOENT } else { wire::ENOEXEC })?;
+            // What a marker names is read at READY: under the roots too, there or not.
+            if let Program::Vfs(target) = &program {
+                checked(roots, target)?;
+            }
             let (pid, last) = (first + k as u32, k + 1 == n);
             let stdin = if k == 0 { job.stdin.clone() } else { wire::Stdin::Pipe };
             let stdout = if last { job.stdout.clone() } else { wire::Stdout::Pipe };
