@@ -320,3 +320,16 @@ fn a_cartridge_needs_a_browser_and_answers_nothing_until_it_runs() {
     crate::cart::end(id);
     assert_eq!(crate::cart::state(id), None);
 }
+
+#[test]
+fn a_link_takes_bytes_alone_and_no_more_than_a_message_holds() {
+    // A text message's data is a string, which has no byteLength: `new Uint8Array("1500000000")`
+    // would be 1.5 GB of zeros, so it is dropped unread. So is anything over a message's bytes.
+    assert!(!crate::link::takes(None));
+    for n in [0.0, 1.0, 4096.0, LINK_MAX as f64] {
+        assert!(crate::link::takes(Some(n)), "{n}");
+    }
+    for n in [LINK_MAX as f64 + 1.0, 1.5e9, f64::INFINITY, f64::NAN, -1.0] {
+        assert!(!crate::link::takes(Some(n)), "{n}");
+    }
+}

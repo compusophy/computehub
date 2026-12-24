@@ -117,13 +117,18 @@ pub enum Event {
     Signal { id: u32, sdp: String },
     /// Link `id`'s channel opened.
     Linked { id: u32 },
-    /// A message came on link `id`.
+    /// A message came on link `id`: bytes, [`LINK_MAX`] at most (a text message, or a larger
+    /// one, is dropped unread).
     LinkData { id: u32, data: Vec<u8> },
     /// Link `id` failed or closed (never after [`Ctl::unlink`]).
     Unlinked { id: u32 },
     /// The page's storage quota ([`Ctl::estimate`]), in MB (0 if unknown).
     Estimated { quota_mb: u32 },
 }
+
+/// The most bytes of one message a link hands on ([`Event::LinkData`]): as many as one message of
+/// the mesh's may hold, so whatever is larger is none of its and never comes into the app's memory.
+pub const LINK_MAX: usize = 64 << 10;
 
 /// What an [`App`] did with an [`Event`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

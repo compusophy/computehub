@@ -15,7 +15,7 @@ use js_sys::{Array, Function, Object, Reflect, Uint8Array};
 use wasm_bindgen::{JsCast, JsValue};
 
 use crate::io::later;
-use crate::{Event, Handler, Shared, bytes, dispatch, handler};
+use crate::{Event, Handler, LINK_MAX, Shared, bytes, dispatch, handler};
 
 /// How long a description waits for its ICE candidates.
 pub const GATHER_MS: i32 = 4000;
@@ -213,10 +213,22 @@ fn wire(s: &Rc<Shared>, id: u32, dc: &JsValue) {
     set(dc, "binaryType", &"arraybuffer".into());
     on(s, dc, "onopen", id, |s, id, _| _ = dispatch(s, Event::Linked { id }));
     on(s, dc, "onmessage", id, |s, id, e| {
-        let data = bytes(&Uint8Array::new(&get(e, "data")));
-        dispatch(s, Event::LinkData { id, data });
+        // Bytes alone, as many as a message holds: a text message comes as a string whatever
+        // `binaryType` says, and `new Uint8Array(..)` takes a string for a length to allocate (a
+        // peer's "1500000000", 1.5 GB). A string has no `byteLength`.
+        let data = get(e, "data");
+        if takes(get(&data, "byteLength").as_f64()) {
+            let data = bytes(&Uint8Array::new(&data));
+            dispatch(s, Event::LinkData { id, data });
+        }
     });
     on(s, dc, "onclose", id, |s, id, _| unlinked(s, id));
+}
+
+/// Whether a message whose data is `byte_length` bytes (none: it is no bytes, but text) is one a
+/// link hands on: [`LINK_MAX`] bytes at most.
+pub(crate) fn takes(byte_length: Option<f64>) -> bool {
+    byte_length.is_some_and(|n| (0.0..=LINK_MAX as f64).contains(&n))
 }
 
 /// Sends the link's description, once: candidates gathered, or the time for them is up.
