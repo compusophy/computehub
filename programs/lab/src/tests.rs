@@ -219,7 +219,7 @@ fn the_lexer_rule_is_applangs_lexer() {
     }
     // Mutated programs: the rule refuses exactly what the lexer refuses, or brackets that do
     // not match.
-    let bytes = b" \n\"\\/*.&|'#09az_(){}[];=-+!<>";
+    let bytes = b" \n\"\\/*.&|'#09az_(){}[];=-+!<>?%,:";
     let mut rng = Rng::new(5);
     for _ in 0..3000 {
         let mut m = COUNTER.as_bytes().to_vec();
