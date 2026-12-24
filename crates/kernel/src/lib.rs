@@ -32,6 +32,9 @@ use wire::Msg;
 pub const NOT_ISOLATED: &str = "programs need a cross-origin isolated page (COOP/COEP headers)";
 /// The most bytes in one DRAW frame, and in the events queued for a process.
 pub const MAX_FRAME: usize = 1 << 20;
+/// The most output a console holds untaken before those that write to it wait
+/// ([`wire::HOLD`]): two rings' worth, what one ring of line feeds is once cooked.
+pub const MAX_OUTPUT: usize = 2 * wire::MAX_PAYLOAD;
 /// The most bytes of a command line [`Kernel::table`] tells: its words while they fit.
 pub const MAX_CMD: usize = 160;
 
@@ -96,7 +99,8 @@ pub enum Effect {
 /// (its op and `max`; a WAIT's job), DRAWs taken; the pid holding its console (0: none) and, if
 /// its own, the console; the process that spawned it (0: a window) and its job's first pid; the
 /// bytes in its stdin pipe and the pid writing them (0: none, so they end in an end of file);
-/// the pid whose stdin pipe its stdout is (0: none).
+/// the pid whose stdin pipe its stdout is (0: none); whether it was told to write its console
+/// no more for now ([`wire::HOLD`]).
 #[derive(Debug, Default)]
 struct Process {
     pid: u32,
@@ -116,6 +120,7 @@ struct Process {
     pipe: Vec<u8>,
     writer: u32,
     pout: u32,
+    held: bool,
 }
 
 /// A console: its size, its mode's bits (`wire::MODE_*`) and the pid that set them, the cooked
@@ -363,14 +368,21 @@ impl Kernel {
     }
 
     /// Queues `event` (one uiwire event) for the /dev/events reads of `pid` if
-    /// it runs; dropped if empty or past [`MAX_FRAME`] bytes queued.
+    /// it runs; dropped if empty or past [`MAX_FRAME`] bytes queued ([`Kernel::event_room`]
+    /// says how long one may be: what must not be lost waits for that room).
     pub fn post_event(&mut self, pid: u32, event: &[u8]) {
         let Some(i) = self.find(pid, true) else { return };
-        let q = &mut self.procs[i].events;
-        if !event.is_empty() && q.iter().map(Vec::len).sum::<usize>() + event.len() <= MAX_FRAME {
-            q.push(event.to_vec());
+        if !event.is_empty() && event.len() <= self.event_room(pid) {
+            self.procs[i].events.push(event.to_vec());
             self.serve(i);
         }
+    }
+
+    /// How long an event `pid` still takes may be: [`MAX_FRAME`] less the bytes queued for it
+    /// and not yet read; any length if it does not run, since its events are dropped.
+    pub fn event_room(&self, pid: u32) -> usize {
+        let queued = |i: usize| self.procs[i].events.iter().map(Vec::len).sum();
+        self.find(pid, true).map_or(usize::MAX, |i| MAX_FRAME.saturating_sub(queued(i)))
     }
 
     /// Its processes' pids run past `base` and before `end` (kernels sharing a page, the page's
@@ -412,7 +424,31 @@ impl Kernel {
 
     /// The console output of `pid` so far, leaving none.
     pub fn take_output(&mut self, pid: u32) -> Vec<u8> {
-        self.find(pid, false).map(|i| core::mem::take(&mut self.procs[i].out)).unwrap_or_default()
+        self.take_output_max(pid, usize::MAX)
+    }
+
+    /// The console output of `pid` so far, oldest first, `max` bytes of it at most: the rest
+    /// waits for the next call. Once no more than [`MAX_OUTPUT`] waits, those that were told to
+    /// write no more to that console ([`wire::HOLD`]) write on.
+    pub fn take_output_max(&mut self, pid: u32, max: usize) -> Vec<u8> {
+        let Some(i) = self.find(pid, false) else { return Vec::new() };
+        let out = &mut self.procs[i].out;
+        let rest = out.split_off(max.min(out.len()));
+        let data = core::mem::replace(out, rest);
+        if self.procs[i].out.len() <= MAX_OUTPUT {
+            self.release(pid);
+        }
+        data
+    }
+
+    /// The processes told to write no more to the console `tty` holds write on.
+    fn release(&mut self, tty: u32) {
+        for p in self.procs.iter_mut().filter(|p| p.tty == tty && p.held) {
+            p.held = false;
+            if p.status.is_none() {
+                self.effects.push(Effect::Word { pid: p.pid, index: wire::HOLD, value: 0 });
+            }
+        }
     }
 
     /// The mode of the console `pid` holds (cooked with echo for none).
@@ -433,10 +469,13 @@ impl Kernel {
         self.find(pid, true).is_some_and(|i| self.procs[i].owner == self.owner)
     }
 
-    /// The exit status of `pid` once it ended, once; then the pid is gone.
+    /// The exit status of `pid` once it ended, once; then the pid is gone, and with it the
+    /// console it held: what waited for that to be taken writes on, to none.
     pub fn reap(&mut self, pid: u32) -> Option<i32> {
         let i = self.find(pid, false).filter(|&i| self.procs[i].status.is_some())?;
-        self.procs.remove(i).status
+        let status = self.procs.remove(i).status;
+        self.release(pid);
+        status
     }
 
     /// Every process not yet reaped, in pid order: pid, argv\[0\], whether it still runs.
@@ -643,7 +682,10 @@ impl Kernel {
 
     /// Console output `data` from process `i`: onto the console `tty` holds (0: its own), each LF
     /// after a CR while that console is cooked (ONLCR, as the mode was when it was written);
-    /// wakes its owner.
+    /// wakes its owner. A console that then holds more than [`MAX_OUTPUT`] untaken tells `i` to
+    /// write no more ([`wire::HOLD`]) until it is taken ([`Kernel::take_output_max`]): whoever
+    /// shows it may be slower than its writers, and none of it is dropped. Output on no console
+    /// has no such bound: no one may be taking it, and its writer would wait for ever.
     fn show(&mut self, tty: u32, i: usize, data: &[u8]) {
         if !data.is_empty() {
             let at = self.find(tty, false).unwrap_or(i);
@@ -655,17 +697,25 @@ impl Kernel {
                 }
                 p.out.push(b);
             }
-            self.touch(self.procs[i].owner);
+            let full = p.console.is_some() && p.out.len() > MAX_OUTPUT;
+            let p = &mut self.procs[i];
+            let (pid, owner) = (p.pid, p.owner);
+            if full && p.status.is_none() && !core::mem::replace(&mut p.held, true) {
+                self.effects.push(Effect::Word { pid, index: wire::HOLD, value: 1 });
+            }
+            self.touch(owner);
         }
     }
 
-    /// Answers what process `i` waits on, if it can be: EVENTS from its oldest event, CONS_READ
-    /// from its console's input (or its end of file; no console, at once), PIPE_READ from its
-    /// pipe (once its writer ended, an end of file; a writer waiting for room goes on), WAIT
-    /// once its job ended. A PIPE_WRITE is answered by its reader's reads.
+    /// Answers what process `i` waits on, if it can be: EVENTS from its oldest event (the read
+    /// makes room for more: its window is woken if a process of its has output untaken or an end
+    /// not yet reaped, which may have waited for that room), CONS_READ from its console's input
+    /// (or its end of file; no console, at once), PIPE_READ from its pipe (once its writer
+    /// ended, an end of file; a writer waiting for room goes on), WAIT once its job ended. A
+    /// PIPE_WRITE is answered by its reader's reads.
     fn serve(&mut self, i: usize) {
         let p = &self.procs[i];
-        let (pid, tty, writer) = (p.pid, p.tty, p.writer);
+        let (pid, tty, writer, owner) = (p.pid, p.tty, p.writer, p.owner);
         let Some((op, max)) = p.waiting else { return };
         let reply = match op {
             wire::EVENTS => {
@@ -674,6 +724,10 @@ impl Kernel {
                 let data = take(head, max);
                 if head.is_empty() {
                     p.events.remove(0);
+                }
+                let waits = |p: &Process| !p.out.is_empty() || p.status.is_some();
+                if self.procs.iter().any(|p| p.owner == owner && waits(p)) {
+                    self.touch(owner);
                 }
                 Ok(data)
             }

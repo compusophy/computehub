@@ -140,6 +140,59 @@ fn ctrl_c_ends_the_job_on_the_console_and_a_mode_it_set() {
 }
 
 #[test]
+fn a_console_holds_its_writers_past_what_may_wait_untaken_and_a_read_wakes_who_takes_it() {
+    let mut s = Sh::new();
+    let sh = s.sh;
+    s.spawn(&job(&[("/bin/a", "a"), ("/bin/a", "a")], Stdin::Console, Stdout::Console, b""));
+    s.ready(&[3, 4]);
+    s.send(sh, Msg::ConsMode { bits: wire::MODE_RAW });
+    let hold = |pid, value| Effect::Word { pid, index: wire::HOLD, value };
+    let ring = vec![b'x'; wire::MAX_PAYLOAD];
+    let wrote = |s: &mut Sh, pid, data: &[u8]| s.send(pid, Msg::ConsWrite { data });
+    // Two rings' worth may wait untaken; the writer that passes it waits, told once, and so
+    // does each that writes after it, the shell holding the console too.
+    assert_eq!([wrote(&mut s, 3, &ring), wrote(&mut s, 3, &ring)], [vec![], vec![]]);
+    assert_eq!(wrote(&mut s, 3, b"y"), [hold(3, 1)]);
+    assert_eq!((wrote(&mut s, 3, b"z"), wrote(&mut s, sh, b"!")), (vec![], vec![hold(sh, 1)]));
+    // Taken oldest first, the rest left; while more than may wait is left, they wait on.
+    assert_eq!((s.k.take_output_max(sh, 2), s.k.take_effects()), (b"xx".to_vec(), vec![]));
+    // Down to what may wait, every writer still running writes on; nothing is lost.
+    wrote(&mut s, 4, b"?");
+    assert_eq!(s.send(4, Msg::Exit { status: 0 }), [Effect::Kill { pid: 4 }]);
+    assert_eq!(s.k.take_output_max(sh, 2).len(), 2);
+    assert_eq!(s.k.take_effects(), [hold(sh, 0), hold(3, 0)]);
+    let rest = s.k.take_output(sh);
+    assert_eq!((rest.len(), &rest[rest.len() - 5..]), (crate::MAX_OUTPUT, &b"xyz!?"[..]));
+    assert!(s.k.take_effects().is_empty() && s.k.take_output_max(sh, 9).is_empty());
+    // A writer held when its console goes with what it held writes on, to no console.
+    let held = [&ring[..], &ring[..], &b"y"[..]].map(|data| wrote(&mut s, 3, data));
+    assert_eq!(held, [vec![], vec![], vec![hold(3, 1)]]);
+    assert_eq!(s.send(sh, Msg::Exit { status: 0 }), [Effect::Kill { pid: sh }]);
+    assert_eq!((s.k.reap(sh), s.k.take_effects()), (Some(0), vec![hold(3, 0)]));
+    // On no console no one may be taking what a process writes: it never waits.
+    assert!((0..3).all(|_| wrote(&mut s, 3, &ring).is_empty()));
+    assert_eq!(s.k.take_output(3).len(), 3 * wire::MAX_PAYLOAD);
+    // An event read makes room: the window is woken if a process of its has output untaken or
+    // an end not yet reaped, which may have waited for that room.
+    let mut s = Sh::new();
+    s.spawn(&job(&[("/bin/a", "a"), ("/bin/a", "a")], Stdin::Console, Stdout::Console, b""));
+    s.ready(&[3, 4]);
+    let read = |s: &mut Sh| {
+        s.k.message(&mut s.fs, 3, &[wire::EVENTS, 1, 0, 0, 0]);
+        (s.k.take_effects(), s.k.take_woken())
+    };
+    (1..=5).for_each(|n| s.k.post_event(3, &[n, n]));
+    // What a read gets, a byte of event `n`, and whom it wakes.
+    let got = |n: u8, woken: &[u32]| (vec![reply(3, &[n])], woken.to_vec());
+    assert_eq!((wrote(&mut s, sh, b"out"), s.k.take_woken()), (vec![], vec![5]));
+    assert_eq!(read(&mut s), got(1, &[5]), "a part read makes room too");
+    assert_eq!((s.k.take_output(sh), read(&mut s)), (b"out".to_vec(), got(1, &[])));
+    s.send(4, Msg::Exit { status: 0 });
+    assert_eq!((s.k.take_woken(), read(&mut s)), (vec![5], got(2, &[5])));
+    assert_eq!((s.k.reap(4), read(&mut s)), (Some(0), got(2, &[])));
+}
+
+#[test]
 fn a_job_starts_whole_or_not_at_all() {
     let mut s = Sh::new();
     s.fs.write("/tmp/text", b"#!/bin/sh").unwrap();

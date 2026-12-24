@@ -190,13 +190,17 @@ fn frames_become_draws_and_events_wait_for_their_reader() {
     assert!(s.send(&events(64)).is_empty());
     s.k.post_event(pid, &[4, 1, 0, 2, 0]);
     assert_eq!(s.k.take_effects(), [reply(&[4, 1, 0, 2, 0])]);
-    // At most 1 MiB is queued: the third half is dropped.
+    // At most 1 MiB is queued: the third half is dropped. The room left says what would be.
+    assert_eq!((s.k.event_room(pid), s.k.event_room(9)), (MAX_FRAME, usize::MAX));
     (0..3).for_each(|_| s.k.post_event(pid, &vec![2; MAX_FRAME / 2]));
+    assert_eq!(s.k.event_room(pid), 0);
     let all: Vec<_> = (0..16).flat_map(|_| s.send(&events(u32::MAX))).collect();
     assert_eq!((all.len(), &all[15], s.send(&events(1))), (16, &reply(&[2; 65_536]), vec![]));
+    s.k.post_event(pid, &[1, 2, 3]); // The read waiting takes its byte: the rest is queued.
+    assert_eq!((s.k.take_effects(), s.k.event_room(pid)), (vec![reply(&[1])], MAX_FRAME - 2));
     s.k.kill(pid, wire::KILLED);
-    s.k.post_event(pid, &[5]); // An ended process gets no events.
-    assert_eq!(s.k.take_effects(), [Effect::Kill { pid }]);
+    s.k.post_event(pid, &[5]); // An ended process gets no events: none could be too long.
+    assert_eq!((s.k.take_effects(), s.k.event_room(pid)), (vec![Effect::Kill { pid }], usize::MAX));
 }
 
 #[test]

@@ -504,6 +504,43 @@ fn home_and_the_meters_keep_to_the_one_shot_timer() {
 }
 
 #[test]
+fn a_terminal_behind_its_shell_hears_every_byte_it_wrote() {
+    // The Terminal (2) reads its events so far, then waits; its shell (3) writes 2 MiB, a ring
+    // at a time, where a megabyte of events is all the Terminal may have waiting.
+    let (mut desk, mut part, mut events, mut held) = (desktop(true), vec![], vec![], vec![]);
+    let mut step = |pid: u32, msg: Vec<u8>| {
+        let (mut read, fx) = (false, send(&mut desk, Event::Proc { pid, msg }).1);
+        for f in fx {
+            match f {
+                Fx::Reply { pid: 2, data, .. } => {
+                    part.extend_from_slice(&data);
+                    let event = uiwire::Event::decode(&part);
+                    (read, _) = (true, event.is_some().then(|| part.clear()));
+                    events.extend(event);
+                }
+                Fx::Word { pid: 3, index: kernel::wire::HOLD, value } => held.push(value),
+                _ => {}
+            }
+        }
+        read
+    };
+    let events_read = || vec![kernel::wire::EVENTS, 0xff, 0xff, 0xff, 0xff];
+    while step(2, events_read()) {}
+    let rings = 64..96u8;
+    rings.clone().for_each(|n| _ = step(3, Msg::ConsWrite { data: &[n; 65_536] }.encode()));
+    while step(2, events_read()) {}
+    let output = |e: &uiwire::Event| match e {
+        uiwire::Event::Output { data } => data.clone(),
+        _ => Vec::new(),
+    };
+    let heard: Vec<u8> = events.iter().flat_map(output).collect();
+    let wrote: Vec<u8> = rings.flat_map(|n| [n; 65_536]).collect();
+    assert_eq!((heard.len(), heard == wrote), (wrote.len(), true), "all of it, in order");
+    // The shell was told to wait while its console held too much, and to write on after.
+    assert_eq!(held, [1, 0]);
+}
+
+#[test]
 fn a_monitor_holds_a_desktop_whose_programs_run_in_a_pid_range_of_its_own() {
     use ui::{App as _, AppEvent as E, Request as R};
     let ai = ai::Ai::default();

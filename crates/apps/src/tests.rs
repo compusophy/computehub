@@ -1,6 +1,6 @@
 use super::*;
 use ui::kernel::wire::{self, Msg};
-use ui::kernel::{Effect, Kernel, Load};
+use ui::kernel::{Effect, Kernel, Load, Program};
 use ui::{AppEvent, Cx, Request};
 
 /// A console with the VFS and kernel its [`Cx`]s are made from (kept as the host keeps them).
@@ -37,7 +37,7 @@ impl Sim {
     /// What the shell writes, as its worker sends it; what the Terminal then hears.
     fn wrote(&mut self, pid: u32, data: &[u8]) -> Vec<Event> {
         self.kernel.message(&mut self.fs, pid, &Msg::ConsWrite { data }.encode());
-        self.cx(|c, cx| c.heard(cx)).0
+        self.cx(|c, cx| c.heard(cx, None)).0
     }
     /// What the shell's next read of its console gets.
     fn read(&mut self, pid: u32) -> Vec<u8> {
@@ -95,7 +95,7 @@ fn the_terminal_hears_what_the_shell_wrote_and_its_end_and_types_into_it() {
     assert_eq!(s.wrote(pid, b"one\ntwo"), [Event::Output { data: b"one\r\ntwo".to_vec() }]);
     let (mut s, pid) = Sim::shell(true);
     assert_eq!(s.wrote(pid, b"x\ny"), [Event::Output { data: b"x\ny".to_vec() }]);
-    assert!(s.cx(|c, cx| c.heard(cx)).0.is_empty(), "nothing new");
+    assert!(s.cx(|c, cx| c.heard(cx, None)).0.is_empty(), "nothing new");
     // What it types reaches the console; nothing reaches none.
     s.cx(|c, cx| c.input(cx, b"ls\r"));
     assert_eq!(s.read(pid), b"ls\r");
@@ -103,9 +103,90 @@ fn the_terminal_hears_what_the_shell_wrote_and_its_end_and_types_into_it() {
     s.kernel.message(&mut s.fs, pid, &Msg::ConsWrite { data: b"bye" }.encode());
     s.kernel.message(&mut s.fs, pid, &Msg::Exit { status: 3 }.encode());
     let end = [Event::Output { data: b"bye".to_vec() }, Event::Ended { status: 3 }];
-    assert_eq!(s.cx(|c, cx| c.heard(cx)).0, end);
-    assert!(s.cx(|c, cx| c.heard(cx)).0.is_empty() && s.console.pid.is_none());
+    assert_eq!(s.cx(|c, cx| c.heard(cx, None)).0, end);
+    assert!(s.cx(|c, cx| c.heard(cx, None)).0.is_empty() && s.console.pid.is_none());
     s.cx(|c, cx| c.input(cx, b"gone"));
+}
+
+/// The shell writes `rings` rings' worth, each numbered, the Terminal (`term`) told after each
+/// as the window is; what the kernel asked meanwhile. (A real shell waits once told to: the
+/// kernel's test. This one writes on.)
+fn rings(s: &mut Sim, sh: u32, term: u32, rings: u8) -> Vec<Effect> {
+    let mut asked = Vec::new();
+    for n in 0..rings {
+        s.kernel.message(&mut s.fs, sh, &Msg::ConsWrite { data: &[n; 65_536] }.encode());
+        s.cx(|c, cx| c.io(cx, Some(term)));
+        asked.extend(s.kernel.take_effects());
+    }
+    asked
+}
+
+/// The Terminal reads until nothing is left, an event or a part of one a read, the window told
+/// whenever the kernel wakes it: the events, and what the kernel asked but replies.
+fn reads(s: &mut Sim, term: u32) -> (Vec<Event>, Vec<Effect>) {
+    let reply = |e: &Effect| matches!(e, Effect::Reply { .. });
+    let (mut events, mut part, mut asked) = (Vec::new(), Vec::new(), Vec::new());
+    loop {
+        s.kernel.message(&mut s.fs, term, &[wire::EVENTS, 0xff, 0xff, 0xff, 0xff]);
+        let fx = s.kernel.take_effects();
+        let Some(Effect::Reply { data, .. }) = fx.iter().find(|e| reply(e)) else { break };
+        part.extend_from_slice(data);
+        if let Some(event) = Event::decode(&part) {
+            events.push(event);
+            part.clear();
+        }
+        asked.extend(fx.into_iter().filter(|e| !reply(e)));
+        if !s.kernel.take_woken().is_empty() {
+            s.cx(|c, cx| c.io(cx, Some(term)));
+        }
+    }
+    assert!(part.is_empty(), "no event is cut short");
+    (events, asked)
+}
+
+/// A raw shell and, in its window, the Terminal's program past its READY, which reads nothing
+/// yet: the shell's pid and its.
+fn terminal() -> (Sim, u32, u32) {
+    let (mut s, sh) = Sim::shell(true);
+    let (argv, program) = (vec!["terminal".into()], Program::Url("bin/terminal.wasm".into()));
+    let (cwd, stdout, roots) = ("/".into(), wire::Stdout::Console, vec!["/".into()]);
+    let term = s.kernel.spawn(Spawn { argv, program, cwd, tty: None, stdout, roots }).unwrap();
+    s.kernel.message(&mut s.fs, term, &[wire::READY, wire::VERSION]);
+    s.kernel.take_effects();
+    (s, sh, term)
+}
+
+#[test]
+fn a_terminal_slower_than_its_shell_hears_all_it_wrote_in_order_then_its_end() {
+    let wrote: Vec<u8> = (0..32).flat_map(|n| [n; 65_536]).collect();
+    let output = |e: &Event| if let Event::Output { data } = e { data.clone() } else { Vec::new() };
+    let heard = |events: &[Event]| events.iter().flat_map(output).collect::<Vec<u8>>();
+    // 2 MiB, twice what the Terminal may have waiting: past what the console may hold untaken
+    // the shell is told to wait, and once the Terminal has read, to write on. Every byte comes.
+    let (mut s, sh, term) = terminal();
+    let hold = |value| Effect::Word { pid: sh, index: wire::HOLD, value };
+    assert_eq!(rings(&mut s, sh, term, 32), [hold(1)]);
+    // Half the Terminal's room is kept from the output: what its window tells it still fits.
+    let typed = Event::Text { text: "q".repeat(100) };
+    s.kernel.post_event(term, &typed.encode());
+    let (events, asked) = reads(&mut s, term);
+    assert_eq!((heard(&events) == wrote, events.contains(&typed)), (true, true), "all, in order");
+    assert_eq!((asked, s.console.pid), (vec![hold(0)], Some(sh)));
+    // Its end waits for what it wrote, and comes once, last.
+    let (mut s, sh, term) = terminal();
+    rings(&mut s, sh, term, 32);
+    s.kernel.message(&mut s.fs, sh, &Msg::Exit { status: 7 }.encode());
+    s.cx(|c, cx| c.io(cx, Some(term)));
+    assert_eq!(s.console.pid, Some(sh), "not yet: the Terminal has more to hear first");
+    let (events, _) = reads(&mut s, term);
+    let ends = events.iter().filter(|e| matches!(e, Event::Ended { .. })).count();
+    assert_eq!((events.last(), ends), (Some(&Event::Ended { status: 7 }), 1));
+    assert!(heard(&events) == wrote && s.console.pid.is_none());
+    // A Terminal that is gone hears nothing, and holds nothing back: the shell writes on.
+    let (mut s, sh, term) = terminal();
+    s.kernel.kill(term, wire::KILLED);
+    let kill = Effect::Kill { pid: term };
+    assert_eq!((rings(&mut s, sh, term, 32), s.kernel.take_output(sh).len()), (vec![kill], 0));
 }
 
 #[test]
