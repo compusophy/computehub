@@ -7,8 +7,7 @@ use crate::{Done, Outcome};
 
 /// One line per make that ended, of any outcome.
 pub const MAKES: &str = concat!("/home/", "guest", "/.ai/makes.jsonl");
-/// Past this many bytes, [`rotate`] keeps the newest half: of this file, and of the corpus
-/// ([`crate::ai::CORPUS`]).
+/// Past this many bytes, [`rotate`] keeps the newest half: of this file, and of the corpus.
 pub const MAX_MAKES: usize = 256 * 1024;
 
 /// `model`'s list prices in nano-dollars a token, in and out, as `api/ai.mjs` has them (a test

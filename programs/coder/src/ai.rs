@@ -9,8 +9,7 @@ use crate::json::put;
 
 /// The guest's home, where made apps and the corpus go.
 pub const HOME: &str = concat!("/home/", "guest");
-/// The fine-tuning corpus: a JSON line per app that compiled, the newest of them (kept short
-/// as makes.jsonl is, [`crate::receipt::rotate`]).
+/// The fine-tuning corpus: a JSON line per app that compiled, its newest half once it is long.
 pub const CORPUS: &str = concat!("/home/", "guest", "/.ai/corpus.jsonl");
 /// The model until the desktop names one.
 pub const DEFAULT_MODEL: &str = "zai/glm-5.3";
@@ -345,12 +344,9 @@ fn smoked(src: &str, saved: &str, seeds: u8) -> Option<(applang::Fault, bool)> {
             break;
         }
     }
-    // With nothing saved it would be seed 1's run again.
-    if saved.trim().is_empty() {
-        return None;
-    }
-    let s = applang::smoke_from(applang::compile(src).ok()?, 1, saved).fault;
-    s.map(|f| (f, true))
+    // From what is saved, if anything is (else it would be seed 1's run again).
+    let from = || applang::smoke_from(applang::compile(src).ok()?, 1, saved).fault;
+    (!saved.trim().is_empty()).then(from).flatten().map(|f| (f, true))
 }
 
 /// The 1-based line and column (in chars) of byte `at` of `src`.
