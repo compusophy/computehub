@@ -157,8 +157,11 @@ impl Net {
                     None => (204, String::new()),
                 }
             }
+            // (A mailbox's new offer takes the place of all that was kept under it, the word
+            // that its last answer was read too.)
             ("meet", _) if code.len() == 24 => {
                 self.codes.retain(|c| c.0 != code);
+                self.read.retain(|r| r != code);
                 self.codes.push((code.into(), sdp.into(), None));
                 (200, String::new())
             }
@@ -976,4 +979,36 @@ fn a_fourth_link_is_begun_by_no_word_of_the_functions_in_whatever_order_they_com
         // The answer taken first, the fourth's offer is not so much as asked for.
         assert!(slow > 0 || !posted(&net, "join\nS4"), "{:?}", net.posted);
     }
+}
+
+#[test]
+fn a_device_keeps_the_key_heard_on_a_link_only_while_the_link_lasts() {
+    // Paired, then apart and met again five times over (a device that sleeps and wakes): each
+    // meeting's link hears the other's key, and each link gone took its key with it. Kept, a
+    // device let loose for days grew a key a meeting, each read over at every message heard.
+    let mut net = paired();
+    let keys = |net: &Net| net.hubs.iter().map(|h| h.heard_fp.len()).collect::<Vec<_>>();
+    assert_eq!(keys(&net), [1, 1]);
+    for _ in 0..5 {
+        let ends = net.open.remove(0);
+        for (h, link) in ends {
+            net.tell(h, p::UNLINKED, link, 0, Vec::new());
+        }
+        net.run(30_000);
+        assert!(net.linked(), "{:?}", net.posted.iter().rev().take(4).collect::<Vec<_>>());
+        assert_eq!(keys(&net), [1, 1]);
+    }
+    // And the one it holds is the open link's: the device is still known by it.
+    let link = net.hubs[0].pool.peers[0].link;
+    assert_eq!(net.hubs[0].heard_fp, [(link, KEYS[1].to_string())]);
+    // A code shown, answered, and the link never opening: pairing gives up, and that key goes.
+    net.deaf = vec![true, true];
+    net.tell(0, p::ASK, 9, 1, Vec::new());
+    net.run(200);
+    let code = net.hubs[0].pairing.as_ref().map(|p| p.code.clone()).unwrap();
+    net.tell(1, p::ASK, 9, 1, code.into_bytes());
+    net.run(5000);
+    assert!(keys(&net).iter().all(|n| *n == 2), "one more each, while it tries: {:?}", keys(&net));
+    net.run(super::OPEN as u32);
+    assert_eq!((keys(&net), net.hubs[0].pairing.is_none()), (vec![1, 1], true));
 }

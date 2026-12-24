@@ -354,9 +354,11 @@ impl Hub {
         }
     }
 
-    /// Link `link` is gone: its bond is apart (tried again soon), or its try failed.
+    /// Link `link` is gone, and the key heard for it with it (a link's number is never used
+    /// again): its bond is apart (tried again soon), or its try failed.
     pub(super) fn bond_lost(&mut self, link: u32) {
         self.nonces.retain(|n| n.0 != link);
+        self.heard_fp.retain(|h| h.0 != link);
         let Some(i) = self.bond_at(link) else { return };
         let now = self.now;
         if self.bonds[i].step == Step::Open {

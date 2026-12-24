@@ -225,11 +225,13 @@ impl Hub {
         }
     }
 
-    /// Pairing stops: with `why` said, and its link closed unless it opened.
+    /// Pairing stops: with `why` said, and its link closed unless it opened (the key heard
+    /// for it forgotten with it).
     fn stop(&mut self, why: &str) {
         if let Some(p) = self.pairing.take() {
             if !self.pool.peers.iter().any(|q| q.link == p.link) {
                 self.send(to_desk::UNLINK, p.link, &[]);
+                self.heard_fp.retain(|h| h.0 != p.link);
             }
         }
         self.note = why.into();
