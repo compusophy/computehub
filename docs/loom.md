@@ -397,6 +397,467 @@ the best. A loom is itself a card: the node's mix first, as one voice, then that
 model. (53 of the model's tokens, about one in sixty-five, fell outside the 64 chances it
 names at a place and were given half the least of those, which flatters the model a little.)
 
+## The weakest adds to the strongest, byte by byte (2026-12-24)
+
+The table above gave a model's chance for a token to the token's bytes in even shares. That is
+not a chance given before a byte comes (it knows where the token will end), and mixed with a
+node's a byte at a time it is no code: summed over every text of a length in a small made-up
+world, such chances came to 1.023 (`tokenmix`, at the end of the next section), where a code's
+come to one at most. The model alone was read soundly there; what the two read together, the
+5.8% with it, is not a figure to rest on. So the claim was measured again, with a model made
+into a card as a count is one.
+
+**A model as a card.** A model gives chances to tokens, and a text cut after any byte is not
+cut where its tokens end, nor always as the model would cut it. So the bytes so far are cut
+into tokens as they stand (no later byte is looked at), the last three tokens are taken back,
+and the chance of each next byte is summed over every way the bytes taken back can be cut into
+tokens after the ones before: a token may end inside them, at their end, or run on into the
+next byte, with the whole vocabulary summed. What comes out is a row of 256 chances before
+every byte, made from the bytes before alone: a card, and a code. It is exact but for three
+things: the three tokens taken back, a way of cutting dropped when it is a thousand times less
+likely than the cut the bytes came with, and a hundred-thousandth of every row spread evenly
+(in the toy of the next section a card made so reads in 0.3% more bits than the sum over every
+cutting).
+
+It is dear, and it is not Rust. It takes 2.1 passes of the model for every byte of text when
+the model is shown nothing and 1.9 when it is shown text first (first counted as 1.3 to 1.6:
+the maker skips chunks already made and counts its passes anew each run, so a run taken up
+again was divided by bytes it had not read), where the model reading by its own tokens makes
+one pass a token, 0.40 a byte. And the maker is a scratch program in C++ against llama.cpp's
+library, kept outside the repository, which is Rust only. It writes a file of the chance it
+gave each byte that came and a file of its whole rows; `lab`'s `strong` reads those and joins
+them with a node's cards, and `Writer::each` gives each of a node's readers' whole row before
+every byte, for joining by another rule than the mix's.
+
+**The text** is what a tab's node judges by and what it is only tested on, written out a chunk
+a file by `lab`'s `held`: of the page's seed, the 40 chunks it judges by (68,068 bytes) and the
+32 it is tested on (54,295), and with them the first 64 KB it learns from (66,539 bytes), for
+a reader that is shown text first. The node is a tab's: the seed learned, 240 ways of looking
+tried, twelve cards kept.
+
+**The model** is Qwen2.5-Coder 7B on the PC's 3090 (one process, resting after every pass).
+Cold, it is shown nothing before a chunk. Shown, it reads those 66,539 bytes (26,832 of its
+tokens) before every chunk: text every device has, so the model shown it is the strongest
+member at its best, and the one to beat. By its own tokens it reads all 72 chunks at 0.6742
+bits a byte shown nothing, 0.5393 shown the first 2,000 tokens, 0.4511 shown 8,000, 0.4426
+shown 16,000 and 0.3884 shown all of them. Its card reads a little under its tokens: cold,
+0.6667 against 0.6703 on the 44 chunks first made; shown, 0.3860 against 0.3889 on 68.
+
+**Alone and beside the node** (the lab's runs, which have the card's whole rows). Summed is the
+loom's own rule, the weights equal again at each chunk. Multiplied is each one's chances
+raised to a weight of its own, the two weights learned as the text is read, and the product
+made to sum to one. The best reader is the one of the next section (which reads this test text
+at 0.8771 there, after all 40 judged chunks and not the 36 that have a shown card).
+
+| who reads | 7B cold, judged text (21 chunks, 33,709 bytes) | 7B shown, test text (32 chunks, 54,295 bytes) |
+|---|---|---|
+| the node's mix alone | 1.4666 | 1.3876 |
+| the best reader alone | 0.9361 | 0.8782 |
+| the model alone | 0.6623 | 0.3790 |
+| the model as one more card among the node's, summed | 0.6209 (6.2% fewer) | 0.4396 (16.0% more) |
+| the model and the node's whole mix, two cards summed | 0.5832 (11.9% fewer) | 0.4017 (6.0% more) |
+| the model and the node's mix, multiplied | 0.5471 (17.4% fewer) | 0.3681 (2.9% fewer) |
+| the model and the best reader, multiplied | 0.4747 (28.3% fewer) | 0.3557 (6.2% fewer) |
+
+Summed, the node helps the model shown nothing and costs the model shown the seed. The sum
+hands a twentieth of the weight round after every byte, so the node always keeps a share, and
+beside the shown model that share costs more where the model is nearly sure than the node
+gives back anywhere (the next table). Multiplied, it helps both. Beside the shown model the
+node's mix takes 2.9% off in 27 of the 32 test texts (1.7% to 4.5% over the texts drawn again;
+on the judged text 2.8%, in 34 of the 36 chunks that have a shown card), and the best reader
+6.2% in 28 of 32 (2.4% to 11.4%; judged 6.9%, in 33 of 36). A loom is itself a card, as
+before: the model set among the node's cards as an equal does worse than beside their mix,
+cold and shown.
+
+`strong`, the repository's own tool, had the cold card without its whole rows, and so only
+sums, for 22 judged and 22 test chunks (35,340 and 39,751 bytes). There the node's mix reads
+at 1.4477 and 1.3492 and the 7B at 0.6693 and 0.6644; the 7B with the node's plain counts at
+0.5876 and 0.5765, with every card of the node's beside it as an equal 0.6231 and 0.6156,
+with the node's whole mix as one card 0.5854 and 0.5779: 12.5% and 13.0% fewer bits than the
+model alone, at the loom's own share. Handing round a fiftieth of the weight instead of a
+twentieth, the share that read the judged text best, 0.5828 and 0.5769: 12.9% and 13.2% fewer,
+in every chunk of both (the test text: 11.1% to 15.7% over the chunks drawn again). Beside a
+model shown nothing the node's plain counts do as much as its whole mix.
+
+**By how sure the model was** before the byte came (the most it gave any byte): the shown model
+on the test text, each join as fewer bits than the model alone in that place.
+
+| the most the model gave any byte | under 0.5 | 0.5 to 0.9 | 0.9 to 0.99 | 0.99 to 0.999 | 0.999 and up |
+|---|---|---|---|---|---|
+| share of the bytes | 4.8% | 12.5% | 11.6% | 14.7% | 56.4% |
+| share of the model's bits | 36.0% | 46.4% | 14.1% | 3.0% | 0.5% |
+| with the node's mix, summed | 0.4% | -1.2% | -4.6% | -48.7% | -699.0% |
+| with the node's mix, multiplied | 2.0% | 2.9% | 4.9% | 5.0% | -1.1% |
+| with the best reader, multiplied | 5.2% | 6.3% | 8.3% | 7.1% | 0.0% |
+
+The model spends over four fifths of its bits on the sixth of the bytes where it gives no byte
+nine chances in ten, and there a node can add. The sum gains a little where the model is least
+sure and loses everywhere else. In the surest place, over half the bytes and a two-hundredth
+of the bits, the products at best break even on the test text, and on the judged text they
+lose there (15.1% with the best reader, 10.3% with the node's mix). Beside the cold model
+(judged text) the best reader saves in every place, from 29.4% where the model is least sure to
+4.0% where it is surest, and the sum goes from 19.0% fewer bits to 667.5% more.
+
+**Three models and a node.** For 13 judged and 13 test chunks (18,856 and 23,033 bytes) there
+are cold cards of three models of one family, Qwen2.5: the Coder 7B, the 3B (made on the
+laptop's processor) and the Coder 0.5B. Alone they read at 0.6646, 0.7429 and 0.8825 (judged)
+and 0.6778, 0.7539 and 0.8851 (test), and the node's mix at 1.4525 and 1.3753. The three
+summed as the loom sums cards read at 0.6678 and 0.6777, no better than the 7B alone; at the
+share that suits each text best (a five-hundredth of the weight handed round on the judged
+text, a two-hundredth on the test text) 0.6633 and 0.6733, under 1% better. The 7B with the
+node's mix, a fiftieth handed round as above, reads at 0.5721 and 0.5913 (13.9% and 12.8% fewer
+bits than the 7B alone, in every chunk), and all three with the node's mix at 0.5744 and
+0.5923. Two readers far better than the node (the 0.5B reads the test text in under two thirds
+of the node's bits) add next to nothing to the 7B, being the 7B in small; the node, which
+reads worst of the four, takes an eighth off it. A weak device adds by what only it knows: the
+answer of the first pair of nodes again, with real models.
+
+**What to hold against these figures.**
+
+- The cold column is provisional. It is 21 of the 40 judged chunks (the cold card with its
+  whole rows was still being made when this was written), the steps of its products were
+  chosen on twenty of those very chunks, and the test text is kept for one reading once every
+  chunk has its card. Of the cold figures only `strong`'s sums are of test text.
+- What the best reader adds to the shown model is in a few texts. Two of the 36 judged chunks
+  give 49% of the bits saved there, and two of the 32 test texts 59%; without those two the
+  test text saves 2.8%. The middle text saves 1.8% (judged) and 2.3% (test).
+- Those texts are the near-copies of the next section. One of the judged ones is mostly a
+  chunk the node learned from, and the model was shown 66 KB of the node's 274 KB; the other
+  is a copy of a judged chunk read earlier in the run, which the best reader recalls and the
+  model was never shown (81% saved with that recall, 1.8% without); the two test texts are
+  mostly copies of learned chunks. With no recall of texts read earlier, the best reader takes
+  4.5% off the shown model on the judged text and 24.2% off the cold one.
+- The card maker has no home. It is C++, so it cannot live in the repository; the version
+  that made these cards was kept in a session's scratch folder, away from the cards, and
+  three of the lab's reports did not find it and reasoned from the version before it (the
+  same summing, without the file of whole rows); a fourth found it. That it looks at no later
+  byte rests on reading it, on its rows agreeing to the bit with the chances it wrote for the
+  bytes that came (68 of 68 texts), and on its reading text in about the bits the model's own
+  tokens take (above; the maker's own check, on the 0.5B and the test text: 0.8851 against
+  0.8867). No sign of a leak, and no proof of none.
+- One of each: one node, one family of models, applang only. Four of the 40 judged chunks have
+  no shown card.
+
+So the claim stands at the grain of bytes, and smaller than it looked. Beside a model shown
+what every device holds, a tab's node adds 2.9% as it reads today and 6.2% by a better reader,
+most of that where the node holds or has just read nearly the same text. Beside a model shown
+nothing it adds an eighth summed and more multiplied. And the loom's way of joining does not
+suit a card far stronger than the rest: beside it the sum gains less than a product does, or
+loses where a product gains, and a product wants every card's whole row.
+
+## Readers that read in fewer bits (2026-12-24)
+
+The mix adds its cards' chances, so it is never surer than its surest card. A mix that
+multiplies them was measured two days before, found 3% better, and set aside for wanting every
+card's chance of every byte at every place (above, "A better mix is a small lever").
+`Writer::each` gives those rows now, and the question was asked whole: by any rule a tab could
+run, how well can a node read?
+
+**The lab** is scratch, kept outside the repository: one harness, and a crate of its own for
+each way under trial.
+
+- The node is a tab's, the same on every run: the page's seed learned (154 chunks, 274,232
+  bytes), 240 ways of looking tried, twelve cards kept.
+- Before each byte a way is told each of the node's rows (its counts, then each card), the
+  node's own mix and the text so far, and must say 256 chances that sum to one; then it is
+  told the byte. The harness holds the text: no way sees a byte before it has given its
+  chances.
+- The judged text (40 chunks, 68,068 bytes) may be read as often as wanted, and every choice is
+  made on it. The test text (32 chunks, 54,295 bytes) and fresh text (40 whole applang programs
+  of the October nights, none of them the seed's, 63,125 bytes) are for one last reading by
+  the finished way, as it stands after the judged text and still learning. Each such reading
+  is written down, and a second counts against the finding.
+- Each finding then went to a skeptic with no part in it, who ran it again (twice: the same
+  figures to the last digit), read every line for a leak (a file opened, a byte learned from
+  before its chances were given, chances that do not sum to one), read the judged text with
+  other nodes (other dice, more tries and fewer), and took the new part out, or put something
+  trivial in its place, to see whose the gain was.
+
+Eight findings, and all eight stood; what the skeptics cut down is said below. All of it ran
+on the PC's processor, which other runs shared: the bits repeat to the digit, the times are
+good to about a third.
+
+**The reference** is the plainest product: the node's rows, each raised to a weight of its own
+and multiplied, the weights equal at the start and moved down the slope of the bits spent
+after each byte. It reads the judged, test and fresh text at 1.3636, 1.3382 and 1.3537 where
+the mix reads them at 1.4203, 1.3876 and 1.4102: 4.0%, 3.6% and 4.0% fewer bits, for nothing
+but the rows. (`strong` reads the judged text the same: 1.3636, fewer bits in 37 of its 40
+chunks.)
+
+| reader | what it is, in a line | test | fresh | fewer bits than the mix (test, fresh) |
+|---|---|---|---|---|
+| the node's counts alone | | 2.0005 | 2.0728 | |
+| the loom's mix, as it ships | the node's rows weighed and summed | 1.3876 | 1.4102 | |
+| the reference | the same rows multiplied, each raised to a learned weight | 1.3382 | 1.3537 | 3.6%, 4.0% |
+| `learn` | a floor under each row, a constant for each byte, two rows made of the node's own | 1.2396 | 1.2427 | 10.7%, 11.9% |
+| `sse` | the mix as one more row, then tables of how often a byte said this likely came | 1.2267 | 1.2263 | 11.6%, 13.0% |
+| `neural` | a recurrent network of 128 cells trained on the learned text, as one more row | 1.2234 | 1.2246 | 11.8%, 13.2% |
+| `gate` | a row's weight chosen by what is known before the byte, from 14 small tables | 1.1957 | 1.2036 | 13.8%, 14.7% |
+| `cache` | what this text has said: its own tables, its earlier lines, its words | 1.1622 | 1.1761 | 16.2%, 16.6% |
+| `match` | recall: the longest earlier place the bytes just read stood, and what followed | 1.1031 | 1.0516 | 20.5%, 25.4% |
+| `words` | a scanner of applang: 29 rows of counts by where the text stands in it | 1.0173 | 1.0217 | 26.7%, 27.6% |
+| `orders` | many contexts, a row each: the last 1 to 48 bytes, sights of words and lines | 0.9785 | 0.9399 | 29.5%, 33.4% |
+| all that stood, joined | below | 0.8771 | 0.8374 | 36.8%, 40.6% |
+
+A little more of each, with what it costs: the harness's microseconds a byte (the reference's
+in the same run after it, which was 6.6 to 10.9) and what it holds.
+
+- `learn`: beside the floors, the constants and the two rows (the node's rows summed by recent
+  success, and the most any of them gives), the weights move by a second-order step and are
+  drawn home to their long-run average. 65.5 (10.9); 526 numbers, and nothing that grows. The
+  harness makes the rows' logarithms before its clock starts and `learn` takes its own: like
+  for like it costs about one and a half times the reference, not six.
+- `sse`: three tables, of any byte, of a byte by the kinds of the bytes before and how long
+  ago it last came, and of a byte by the byte before. 24.1 (6.6); 1.6 MB.
+- `neural`: only its last layer learns while it reads. 58.0 (8.7); 0.92 MB of weights, and
+  nine to sixteen minutes of one thread to train them.
+- `gate`: the tables are entered by such things as code, comment or string, the kinds of the
+  last three bytes, how often a card's sight was seen, the last mark, the word before. 12.8
+  (7.4); 1.3 MB.
+- `cache`: tables emptied at each text's start (what followed the last byte, the last three,
+  the word so far, the line so far, the byte above), pointers that walk an earlier line beside
+  the one being written, and the text's own words as candidates where a word may begin. 19.7
+  (8.2); about 4 MB in use.
+- `match`: the match is sought in the learned text, in the texts read before and earlier in
+  this one, the byte that followed it raised by an amount learned as the text is read; a
+  match that fails is followed on, for a text that differs by a byte, and the same is done on
+  the text's shape, every word one sign. 16.4 (7.3); about 16 MB.
+- `words`: the scanner knows code from comment from string, words and tokens, which bracket is
+  open and whose, and the names the text has declared, and as what. 28.3 (9.6); 23 MB of
+  tables as counted, 127 MB as built.
+- `orders`: a table each for the last 1, 2, 4, 6, 12, 24 and 48 bytes and for twelve sights of
+  words and lines, over the learned text, and ten more over the text being read; every byte
+  read is counted in at once. 34.4 (6.7); 38 MB at the start and about 4.5 sights more for
+  every byte read, and ten to twenty seconds of learning its weights before the first byte.
+
+**What the skeptics cut down.** No finding fell; most came out smaller or plainer than they
+went in.
+
+- `learn` is named for how the weights are learned, and that rule is 1.2 to 1.4 points of it:
+  four fifths of its gain is the floors, the constants and the two rows. A product lets any
+  one row forbid a byte (the reference spends 9.75% of its bits on bytes it gave under a
+  chance in a thousand), and a floor under each row answers that. And it leans on the cards:
+  with a node that keeps three it saves under 3% of the reference's bits (judged), where ten
+  and twelve cards give 6.5% to 7.1%.
+- `orders` gains little by keeping orders apart (1.6% to 2.4%). Its gain is in how many kinds
+  of context it has (the word and line tables 9.3%, the tables of this text 4.4%, the long
+  orders 3.2%) and in counting what it reads (5.1%).
+- Half of `words` asks nothing of applang: fed only the last bytes, the same code keeps 10.4 of
+  its 21.8 points (judged text, under the reference).
+- `gate`, started from nothing on the test and fresh text, saves 8.1% and 8.4% under the
+  reference, not 10.7% and 11.1%: the rest is tables carried over from the judged text. With
+  a node that keeps no card it saves 1.6%.
+- `neural` frozen keeps 6.5 of its 8.9 points (judged, under the reference), and with its
+  memory of the text cut, none. With the whole net learning it reads better still (9.2%), at
+  2.7 times the time.
+- `sse`'s tables cost 1.6% where there is nothing to learn, and emptied at each text's end
+  the whole keeps 4.5% of its 7.3% (judged, under the reference). Of `cache`'s 11.6 points,
+  10.2 are this text's memory (the rest is in how it joins), and held to the line being
+  written that memory is worth 1.3. `match` with its recall out is the reference to the
+  digit, and its saving is the lumpiest: one judged text, nearly a copy of one read before
+  it, is read in 91% fewer bits.
+
+Tried on the way and left: weights that settle where the plain step follows (steps over the
+root of the slopes' squares summed read worse than the reference on all three texts, and the
+best fixed weights in hindsight 1.3% worse than the plain step); tables that know nothing
+(3.2% to 3.9% more bits than the reference: a table has to earn its place); and new rows made
+as a look's row is, over the node's plain counts. The 29 rows of `words` made so save 19.9%
+and 20.2% under the reference on the test and fresh text; made over equal chances, saying
+nothing where their sight is new, 24.0% and 24.5%. Such a row can only meet the others in a
+product.
+
+**All that stood, joined** (the best reader of the section above). Six readers multiplied with
+learned weights (`orders`, `words`, `match`, the net's row alone, the reference and `cache`),
+the weights chosen by where the text stands (code, comment or string; in a word or not), then
+two of `sse`'s three tables. The reference's weight goes below zero as it reads (-0.628 after
+the judged text): every other reader already holds the node's rows in a product of its own, and
+the reference takes the copies out. It reads the three texts at 0.9137, 0.8771 and 0.8374:
+35.7%, 36.8% and 40.6% fewer bits than the mix and 33.0%, 34.5% and 38.1% fewer than the
+reference, in every text (40 of 40, 32 of 32, 40 of 40). What a part is worth is what the
+reader costs without it, in the one last reading:
+
+| taken out | test | fresh |
+|---|---|---|
+| nothing | 0.8771 | 0.8374 |
+| `orders` | 0.9068 (3.4% more) | 0.8675 (3.6% more) |
+| `words` | 0.9065 (3.4%) | 0.8647 (3.3%) |
+| the reference | 0.9060 (3.3%) | 0.8642 (3.2%) |
+| `match` | 0.8921 (1.7%) | 0.8561 (2.2%) |
+| `sse`'s two tables | 0.8882 (1.3%) | 0.8499 (1.5%) |
+| `cache` | 0.8864 (1.1%) | 0.8435 (0.7%) |
+| the net | 0.8848 (0.9%) | 0.8459 (1.0%) |
+| weights by where the text stands | 0.8804 (0.4%) | 0.8407 (0.4%) |
+| the net and `cache` both | 0.8952 (2.1%) | 0.8530 (1.9%) |
+
+Gains do not add: alone the readers save 10.7% to 29.5% of the mix's bits on the test text, and
+joined none is worth more than 3.6%. `gate` and `learn`, each a finding that stood, add nothing
+as a seventh row (judged text: 0.9219 against 0.9211, and 0.9316 against 0.9308): what they
+learn, the others' own joins already hold. `sse`'s third table costs bits here (0.9168 against
+0.9137).
+
+**Its cost.** 202 microseconds a byte where the reference takes 9.0, 22 times, on one thread
+of the PC; neither counts the node's own rows and their logarithms, 59 more. A peak of 171.1 MB
+against 61.8 MB for the same harness with the reference alone, 109 MB more: `orders` 38 MB of
+tables at the start and 69 MB after the three texts, `words` 36 MB (rebuilt compactly, with the
+same answers), `match` 16 MB, `cache` 10 MB as coded, the net 0.9 MB of weights. Before the
+first byte `orders` learns its weights over the learned text, each chunk left out in turn, and
+the net wants its training once. Built as wasm it gave the same figures to four decimals at
+about twice the native time. Without the net and `cache` it is lighter by 73 microseconds a
+byte and 13 MB. And the net is 230,656 numbers, past the 80,000 a tab takes in a network card,
+and the open node takes no network: as the loom stands a phone would have to train it itself
+or read without it (0.9254 on the judged text).
+
+**Text no run had read.** By its end the lab had made 18 last readings of the same test and
+fresh text and seen about 180 ways' figures on them. The joined reader's own were read once,
+and it was chosen on the judged text; still, a review read forty fresh programs no run had
+read (76,432 bytes), once. The mix reads them at 1.4045, the reference at 1.3573, the joined
+reader at 0.8642: 38.5% fewer bits than the mix (36.0% to 41.5% over the texts drawn again)
+and 36.3% fewer than the reference, in 40 of 40 texts, and every part still adds there, from
+0.4% (the weights by where the text stands) to 3.8% (`orders`). That is the figure to keep. It
+is two points under the 40.6% above, whose forty texts hold more near-copies.
+
+**Near-copies.** The nights' programs repeat each other. Call a text mostly met before where
+one earlier text (a chunk learned from, or a text read before it in the run) covers half of it
+or more in runs of 32 bytes: 2 of the 40 judged texts are, 2 of the 32 test texts, 5 of the 40
+fresh texts no run had read, and 6 of the 40 first reported, one of those a test chunk with
+one byte more, read earlier in the same run (the harness left out only whole copies of seed
+texts). The joined reader spends 0.066 bits a byte on the two judged ones. Such texts hold
+14.4%, 8.3% and 16.2% of the bits it saves against the reference (judged, test, unread fresh).
+Without them it saves 32.5%, 35.5% and 36.2% against the mix, and on the two thirds of the
+texts that take under a tenth from any one text, 31.1%, 34.4% and 35.9%. With no recall of
+texts read earlier at all (`orders` counting nothing it reads, `match` forgetting each text),
+the judged text reads at 0.9575, 32.6% under the mix. And the test and fresh text are read
+with everything learned on the judged text carried along, as the protocol has it, so part of
+their larger saving is a head start: the careful figure is the judged one, from a cold start,
+35.7%, or 32.5% without its two copies.
+
+**Other text.** All of that is applang. Six of the readers (`learn`, `sse`, `gate`, `cache`,
+`match`, and `words` cut to the six of its rows that ask nothing of the language) were then
+run with no constant changed, and multiplied together (on the English with the reference as
+a seventh), on two other texts, each with a node made the same way: the Rust of this
+repository's `crates/` (1,342,139 bytes learned from), with forty whole files of `programs/`
+as fresh text, and its documents in English (252,265 bytes learned from), two of them held
+back whole as fresh text. `orders`, the net and the joined reader were not carried over.
+
+| text | the mix | the reference | the six joined | fewer bits than the mix |
+|---|---|---|---|---|
+| Rust, test (59 chunks, 202,045 bytes) | 1.4860 | 1.4141 | 1.2099 | 18.6% |
+| Rust, fresh (40 files, 282,363 bytes) | 1.8236 | 1.7061 | 1.3873 | 23.9% |
+| English, test (6 chunks, 23,516 bytes) | 2.2030 | 2.1340 | 1.9777 | 10.2% |
+| English, fresh (8 pieces, 55,940 bytes) | 2.2220 | 2.1626 | 1.8809 | 15.4% |
+
+Every reader read every part of both in fewer bits than the mix; what shrank is the size. On
+applang's judged text the same joins read 24.6% and 27.3% under the mix. Against the reference
+each reader keeps 53% to 69% of its applang saving on Rust (judged and test text) and a fifth
+to a half of it on English (judged). Of the six, `match` is the best single reader on Rust as
+on applang (16.1% under the mix on Rust's test text, 20.5% on applang's); on the English it is
+best on the judged and the fresh text and saves 6.6% on the test text, where `sse` is best
+(6.8%).
+
+English repeats itself far less, byte for byte: taken with the 16 bytes before it, 6.3% of its
+bytes stood so earlier, in the learned text or in their own, where 25.7% of applang's did; and
+its bits are in its words (36.5% of the mix's on a word's first letter, 40.6% on the rest of
+it), where these readers save 1% to 6%. For Rust the report's own reason, that the judged chunks
+are pieces of files whose other pieces were learned, did not survive its check: chunks of
+files never learned save no more than the rest. What was measured there is that recall of
+texts read before is worth 0.7 points where it was worth 4.0 on applang (no near-copies), and
+that `match`'s tables, sized for 274 KB, overflow on 1.34 MB. A scanner made for applang
+carried to Rust better than rows that know no language: `words` whole reads Rust's judged text
+at 1.2194, under the six joined (1.2548). The fresh figures of both flatter: Rust's fresh
+files are read in the order of their paths, several files of one program running, and the
+English is two documents read piece after piece, a quarter of it rows of tables. And the
+English is small, and one writer's.
+
+**What it would do to the loom.** A third review asked what the joined reader would mean
+inside `programs/loom`. It judged that as built it cannot become the loom's mix, and it found
+what its builders had not said: a node that kept cards by it would keep almost none. Read by
+it, text after text, the node's twelve cards are worth 1.1% together (0.9239 with no card,
+0.9242 with one, 0.9243 with two, 0.9229 with four, 0.9231 with seven, 0.9137 with twelve),
+where today they take the counts' 2.1344 to the mix's 1.4203. The first cards the mix keeps
+cost it bits, and the keep rule asks 0.2% of each. So keeping would stop, and with it telling,
+crediting a maker, and the exchange between strangers: the readers already know nearly all a
+way of looking knows. It found more:
+
+- A node reads its judged text from the same start at every pass, so nothing carried from text
+  to text counts. Read so (everything built anew from the learned text every 5,000 bytes), the
+  joined reader gives 1.0072 against the mix's 1.4203, 29.1% fewer bits and not 35.7%; on a
+  tab's own judged text (4 chunks, 5,470 bytes) 1.0756 against 1.4990, 28.2%. And read so the
+  twelve cards are worth 0.5% (1.0119 with none).
+- A card tried would cost 14 or 15 such passes where it is refused and 38 or 39 where it is
+  kept, at 1.43 s a pass natively: 20 to 55 s a try, and minutes on a phone, where a look
+  tried costs about 0.09 s today.
+- A device runs two nodes: 112 MB more for each as wasm, and 72.6 s to build the readers (25.9
+  s natively), again whenever the tape changes.
+- Nothing in the readers holds what the open loom rests on: gifts kept out of what a card is
+  judged by, and one figure whatever order text and cards came in. Not tested.
+- And a sum fails beside a strong reader as it did beside a strong model: `orders` made fit to
+  ship (no node rows, nothing it reads counted) reads such a pass at 1.0789 alone, at 1.1040
+  summed with the node's counts by the loom's rule, and at 1.1349 with the twelve cards added.
+
+**So the mix keeps, and a weave reads.** The plan drawn the same day: cards go on being kept,
+credited and told by the summed mix, unchanged. It is the setting every figure above was
+measured in (each product read cards the sum had kept), it costs no tries, and it leaves alone
+what two reviews of the open loom passed. What a node reads and writes by becomes a reader of
+its own, the weave, given the node's rows and the bytes and nothing else. Its first phase is
+being built on a branch as this is written, and nothing in the loom calls it yet: a crate,
+`programs/weave`, that holds `learn` as the lab measured it, 526 numbers, nothing stored and
+nothing that grows, each figure one reading of the judged window from a fixed start, so that
+a figure stays a function of what a node holds. Expected: about 8% under the mix on a tab's
+window (`learn` from a fresh start on the window's first three chunks: 1.3695 against 1.4922),
+to be measured again in the loom's own shape before it ships. The review's own smallest step
+was another, `orders` alone made fit to ship: 24.0% under the mix on such a pass and 23.0% on a
+tab's judged text (1.1540 against 1.4990), at 38 to 52 MB a node, and a figure the cards no
+longer move (0.24% with them). After the first phase, each by its measured gain over what it
+costs a phone: a start learned on public text, this text's and the tape's long contexts as
+rows, `sse`'s tables, recall, applang's shape as a part a node keeps only where it pays, and
+last, measured first and reviewed for the open loom, keeping by the weave. The joined reader is
+where that leads, not what a tab holds today.
+
+**A model at a pass a token (a toy).** The exact card of the section above costs two passes of
+the model a byte, five times what the model spends reading by its tokens, because a text cut
+after any byte is not cut where tokens end. `tokenmix` asked how much of the joining survives
+at about one pass a token, in a toy with the real thing's structure: a vocabulary of byte
+pairs merged within words (2.41 bytes a token), counts over tokens with a context of seven
+standing for the strong model, and as the node counts of six bytes, or a real node of the loom
+with its twelve cards; 74 applang programs held apart (126,638 bytes).
+
+| how the model is read, and multiplied with the counts node | bits a byte | passes a token |
+|---|---|---|
+| by its tokens, alone, no node | 0.9238 | 1 |
+| its exact card (every way of cutting) | 0.8623 | |
+| the card maker as it stands, three tokens taken back | 0.8632 | 5.97 |
+| a beam over the ways of cutting, every place read once | 0.8624 | 2.41 |
+| a flag before every byte where a token could stop or go on | 0.8762 | 1.00 |
+| the same, the flag's chance moved by what the node expects | 0.8692 | 1.00 |
+| a flag only where the model holds a stop unlikely (under a fifth) | 0.8648 | 1.083 |
+| the model's tokens and the node's bytes multiplied token by token | 0.8749 | 1 |
+
+A flag is the cut told on the side: before a byte where the token so far could stop or go on, a
+flag says which, paid for at the model's chance of it, and the byte is then read from the
+model's row given the flag. Flagging only where a stop is unlikely, and reading the place both
+ways otherwise, keeps 95.9% of what the exact joining gains over the model alone at 1.083
+passes a token (95.8% with the loom's node; 96.1% on the 60 programs that are not near-copies
+of what the toy's model was trained on). A true card, with no flags, can be had at 1.29 passes
+a token by not reading a way of cutting until its share has grown: 0.8252 with the loom's node,
+where the exact card gives 0.8225 and the flags 0.8268.
+
+Every scheme was summed over every text of a length in small made-up worlds. The cards come to
+exactly one. The flagged schemes, summed over every text and every answer each flag could give
+(the skeptic's check; the report's own was too weak to tell), come to 1.000000000 in all 252
+cases, and a leak planted on purpose to 1.02 to 1.05 or under one. Three schemes are false:
+the rows read without paying for the flags (up to 314), a node's chance of a token taken as the
+product of its bytes' chances (1.009), and a token's chance spread evenly over its bytes
+(1.023), which is how the table of "The weakest adds to the strongest" was made.
+
+Not confirmed with a real model. The toy's model is counts, whose chances hang on seven tokens
+where a transformer's hang on all of them. Qwen2.5's own tokenizer has a fifth more places a
+byte where a token could stop or go on (0.865 against 0.710). And a flagged card is no card:
+it gives a byte a chance only to one who also pays for its flags, so the loom's mix, and a loom
+taken as a card, cannot hold it as it is. One measurement with the model itself settles the
+first two. The plan this serves is written and not built: a person's strong device reads, at a
+pass a token, the chunks their other devices judge by and are tested on, and those devices
+join what it says with their node's mix, beside the node and outside its keep rule.
+
 ## What a device knows: counts add, and what that is worth
 
 The crowd above shares ways of looking, and each device fills them with its own text. So four

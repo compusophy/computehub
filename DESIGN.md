@@ -1308,8 +1308,12 @@ holds the idea, every measurement and what failed. In short:
   card far worse alone, and 12% to 14% off a 9B LLM's with a count a phone can make, on applang
   and on this repo's Rust.
 - **A weak device adds by what only it knows.** A small copy of what the strong device already
-  has is refused and costs nothing; other text, or another kind of card, is kept. A mix never
-  spends more than log2 N bits over its best member, so nothing a member brings can hurt.
+  has is refused and costs nothing; other text, or another kind of card, is kept. How they are
+  joined decides the rest: a Bayes mixture never spends more than log2 N bits over its best
+  member, but the loom's mix hands a twentieth of its weight round after every byte so a card
+  can come back, and beside a far better member that costs bits on every byte (summed with a
+  7B shown the node's text it read 6.0% worse than the model alone; multiplied, with weights
+  learned, 2.9% better).
 - **A card is a network or a way of looking.** A way of looking says what to look at before a
   byte (the word being written, the line's first word, the brackets open) and where to have
   seen it; each device fills it with its own text's counts. Found by dice in seconds, they
@@ -1325,11 +1329,26 @@ holds the idea, every measurement and what failed. In short:
   fresh node reads at once better than it did after 300 tries of its own); and a model may
   write them too: a 35B model's looks were kept as often as the dice's
   and no oftener, at a twelfth of the speed.
-- **The weakest adds to the strongest, measured.** That 35B model reads the laptop's held-out
-  text at 0.406 bits a byte, a node with its counts and eight dice-made looks at 1.097; with
-  the node's whole mix as one card beside the model, 0.382: 5.8% off the strongest by a
-  device that reads 2.7 times worse. A loom is itself a card: each of the node's cards set
-  beside the model made it worse.
+- **The weakest adds to the strongest, measured.** Byte by byte, with a 7B model made into a
+  card (each next byte's chance, summed over every way its tokens could be cut): it reads a
+  tab's test text at 0.6644 bits a byte shown nothing (22 of the 32 chunks) and 0.3790 shown
+  64 KB of the seed, the node's mix at 1.3492 and 1.3876. Summed, as the loom joins cards,
+  the node takes 13.0% off the first and costs the second 6.0%; multiplied it takes 17.4%
+  (judged text, provisional) and 2.9%, and by the better reader below 6.2%, most of that in
+  a few texts the node nearly holds. Smaller models of the 7B's family add under 1%: a weak
+  device adds by what only it knows. A loom is itself a card: set among the node's cards the
+  model does worse than beside their mix. (The 5.8% first measured, a 35B's token chances
+  spread over their bytes, was no code.)
+- **Readers that read in fewer bits.** A lab outside the repository (one harness, text kept
+  for one last reading, a skeptic for each finding) found that a node's rows multiplied read
+  in 4% fewer bits than summed, and eight ways past that, up to many contexts each kept as
+  a row (29.5% on test text); the best joined read applang no run had read at 0.8642 bits a
+  byte where the mix reads 1.4045, 38.5% fewer, at 22 times the plain product's time and
+  109 MB more. But beside that reader the node's twelve cards are worth 1.1%: a node that
+  kept cards by it would keep almost none. So the mix keeps and a weave reads: cards are
+  kept, credited and told as now, and a node reads and writes by a reader given its rows
+  and the bytes alone (`programs/weave`, being built on a branch, the smallest reader
+  first: about 8% expected on a tab's judged text).
 - **The rules** (`programs/loom`), each node's own: keep a card only if your mix then reads
   held-out text in fewer bits, and credit its maker with them; tell what you kept; work by
   training a card further and offering the child to yourself by the same rule. Cards name the
