@@ -468,6 +468,70 @@ fn the_line_editor_takes_a_terminals_keys() {
     assert!(sh.quit);
 }
 
+/// Feeds the Terminal's screen `out` as `main` writes it on its raw console: a CR before each LF.
+fn feed(t: &mut term::Term, out: &str) {
+    t.feed(out.replace('\n', "\r\n").as_bytes());
+}
+
+/// The rows of `t` that hold text, as text.
+fn rows(t: &term::Term) -> Vec<String> {
+    let text = |r| t.row(r).iter().filter(|c| c.width > 0).map(|c| c.ch).collect::<String>();
+    (0..t.rows()).map(text).map(|s| s.trim_end().to_string()).filter(|s| !s.is_empty()).collect()
+}
+
+#[test]
+fn the_line_editor_counts_columns_as_the_terminal_does() {
+    const PROMPT: &str = "guest@compusophy:~$ ";
+    let chars = ['\u{2705}', '\u{1f680}', '\u{1f3fd}', '\u{20e3}', 'a', '\u{4e16}'];
+    assert_eq!(chars.map(char_width), [2, 2, 0, 0, 1, 2]);
+    // The caret after a rocket: the prompt's 20 columns and its 2.
+    let mut sh = Shell::default();
+    (sh.line, sh.pos) = (vec!['\u{1f680}'], 1);
+    sh.render();
+    assert!(sh.out.ends_with("\r\x1b[22C"), "{:?}", sh.out);
+    // On the Terminal's screen: typed, then Left three times, the cursor is where the screen
+    // itself ends when it prints the prompt and the line up to the caret. Emoji that are wide
+    // by default, a skin tone, a keycap, signs outside the emoji blocks, full-width forms.
+    let lines = [
+        "echo \u{2705} \u{274c} done",
+        "echo \u{1f680}\u{1f697} \u{1fa77} go",
+        "echo \u{1f44d}\u{1f3fd} ok",
+        "echo 1\u{fe0f}\u{20e3} \u{231a} \u{26a1} \u{2b50}",
+        "echo \u{4e16}\u{754c} \u{ff46}\u{ff55}\u{ff4c}\u{ff4c}",
+    ];
+    let printed = |text: &str| {
+        let mut t = term::Term::new(80, 24);
+        t.feed([PROMPT, text].concat().as_bytes());
+        t
+    };
+    for line in lines {
+        let (mut sh, mut w, mut t) = (Shell::default(), world(), term::Term::new(80, 24));
+        sh.render();
+        sh.feed([line, "\x1b[D\x1b[D\x1b[D"].concat().as_bytes(), false, &mut w);
+        feed(&mut t, &sh.out);
+        let upto: String = line.chars().take(line.chars().count() - 3).collect();
+        assert_eq!(t.cursor(), printed(&upto).cursor(), "{line}");
+        assert_eq!(rows(&t), rows(&printed(line)));
+    }
+    // 31 rockets: 30 fill the first row (20 + 60 columns) and one starts the next. Each key
+    // after that draws both rows again, and leaves no copy of the first behind.
+    let (mut sh, mut w, mut t) = (Shell::default(), world(), term::Term::new(80, 24));
+    sh.render();
+    for key in std::iter::repeat_n("\u{1f680}", 31).chain(["x", "\x1b[D", "y"]) {
+        feed(&mut t, &std::mem::take(&mut sh.out));
+        sh.feed(key.as_bytes(), false, &mut w);
+    }
+    feed(&mut t, &sh.out);
+    assert_eq!(rows(&t), [[PROMPT, &"\u{1f680}".repeat(30)].concat(), "\u{1f680}yx".into()]);
+    assert_eq!(t.cursor(), (1, 3));
+    // A wide character that would cross the edge starts the next row, as on the screen.
+    let (mut sh, mut w, mut t) = (Shell::default(), world(), term::Term::new(80, 24));
+    sh.feed([&"a".repeat(59), "\u{1f680}b"].concat().as_bytes(), false, &mut w);
+    feed(&mut t, &sh.out);
+    assert_eq!(rows(&t), [[PROMPT, &"a".repeat(59)].concat(), "\u{1f680}b".into()]);
+    assert_eq!(t.cursor(), (1, 3));
+}
+
 #[test]
 fn a_key_the_end_of_a_read_cuts_waits_for_its_rest() {
     /// As `main` reads its console: 4096 bytes at a time, and more may wait behind a read that

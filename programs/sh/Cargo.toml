@@ -15,8 +15,10 @@ name = "sh"
 name = "sh"
 path = "src/main.rs"
 
+# term: the widths the Terminal's screen gives each character, which the line editor counts by.
 [dependencies]
 compusophy-vfs.workspace = true
+compusophy-term.workspace = true
 
 # The kernel reads the jobs the shell writes: its decoder checks the encoding.
 [dev-dependencies]

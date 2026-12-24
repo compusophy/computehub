@@ -226,16 +226,11 @@ fn width(s: &str) -> usize {
     w
 }
 
-/// The columns `c` takes, as the shell guesses the terminal does: none for controls and
-/// combining marks, two for East Asian wide characters and emoji, else one.
+/// The columns `c` takes on the Terminal's screen, by the screen's own table: none for controls
+/// and marks, two for East Asian wide characters and the emoji wide by default, else one. A
+/// table of the shell's own differed, and where it did the caret and the wrap went astray.
 fn char_width(c: char) -> usize {
-    match u32::from(c) {
-        0..0x20 | 0x7F..0xA0 | 0x300..0x370 | 0x200B..0x2010 | 0xFE00..0xFE10 => 0,
-        0x1100..0x1160 | 0x2E80..0xA4D0 | 0xAC00..0xD7A4 | 0xF900..0xFB00 | 0xFE30..0xFE50 => 2,
-        0xFF00..0xFF61 | 0xFFE0..0xFFE7 | 0x1F300..0x1F650 | 0x1F900..0x1FA00 => 2,
-        0x20000..0x3FFFE => 2,
-        _ => 1,
-    }
+    term::char_width(c).into()
 }
 
 /// What a command does to each (absolute) path it names.
