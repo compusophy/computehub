@@ -243,6 +243,9 @@ pub struct Host {
     forced: Vec<(WinId, Option<Snap>, Rect)>,
     /// What a keyboard squeezed, to put back when it goes.
     kept: Option<Kept>,
+    /// The window that last asked for the pointer's lock ([`ui::Request::Lock`]): the lock, once
+    /// the page gives it, is its own, whatever has the keys by then.
+    pub lock: Option<WinId>,
     /// The overlay's acts and status, and what the shell shows of it.
     pub agent: agent::Agent,
 }
@@ -255,7 +258,7 @@ impl Host {
         let (ai, forced) = (AiStatus::default(), Vec::new());
         Host { generation: vfs.generation(), kernel: Kernel::new(), wm, text, vfs, registry, wins,
             now_ms, theme, themes, fonts, focus, icons, ai, grain: true, forced,
-            agent: Default::default(), kept: None }
+            agent: Default::default(), kept: None, lock: None }
     }
 
     pub fn wm(&self) -> &Wm {
@@ -474,7 +477,12 @@ impl Host {
                 // A desktop in a window: its kernel's processes are the page's too (asked in
                 // turn with this kernel's, and never lost with a Response thrown away).
                 Request::Kernel(k) => self.kernel.relay(k),
-                Request::Lock(on) => out.effects.push(Effect::Lock(on)),
+                Request::Lock(on) => {
+                    if on {
+                        self.lock = Some(win);
+                    }
+                    out.effects.push(Effect::Lock(on));
+                }
                 Request::Size(w, h) => {
                     let (r, size) = (rect.unwrap_or_default(), window_size((w.into(), h.into())));
                     let rect = size.map(|(w, h)| Rect::new(r.x, r.y, w, h));

@@ -122,6 +122,8 @@ pub struct Shell {
     raw_hover: Option<WinId>,
     /// The keys such an app holds down: its window, each key's `code` and `key`.
     raw_keys: Vec<(WinId, String, String)>,
+    /// The one told that the pointer is locked to it, until it is told the pointer was let go.
+    raw_lock: Option<WinId>,
     /// A finger's press into content, delivered when it lifts as a tap.
     down: Option<(WinId, AppEvent)>,
     grab: Option<host::grab::Grab>,
@@ -171,7 +173,7 @@ impl Shell {
         let grid = home::grid::Grid::new(prefs.home.as_deref(), prefs.folders.as_deref());
         let mut shell = Shell { host, pending: Vec::new(), size, pointer: None, hover: None,
             armed: None, hush: None, app_hover: None, app_press: None, raw_press: None, raw_hover: None,
-            raw_keys: Vec::new(), down: None, grab: None,
+            raw_keys: Vec::new(), raw_lock: None, down: None, grab: None,
             last_title: None,
             ime: None, focus: None, cursor: Cursor::Default, clock: None, dock, tiles: Vec::new(),
             marks: Vec::new(), grid, reduced: false, menu: None, touch: None, fling: None,

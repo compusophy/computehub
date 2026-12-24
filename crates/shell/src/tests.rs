@@ -61,6 +61,7 @@ impl App for Probe {
                 ("theme", name) => cx.set_theme(name),
                 ("open", name) => cx.open(name),
                 ("grain", value) => cx.pref("grain", value),
+                ("lock", on) => cx.lock_pointer(on == "on"),
                 // Stepping aside, hiding (its task done) or not.
                 ("yield" | "lend", w) => {
                     let (win, hide) = (w.parse().unwrap(), cmd.starts_with('y'));
@@ -1196,4 +1197,69 @@ fn a_game_hears_the_keys_it_held_go_up_when_the_keys_leave_it() {
     let _ = (s.host.apply(wm::Cmd::Focus(game)), s.at(4000.0), hold(&mut s, a));
     let _ = (log.take(), s.k(Char('q'), "a"), s.rest(1000.0));
     assert!(!s.names().contains(&"game") && ups(&log).is_empty() && s.raw_keys.is_empty());
+}
+
+#[test]
+fn the_pointers_lock_is_the_game_that_asked_for_it_whatever_has_the_keys() {
+    let (mut s, log) = desk();
+    s.host.open("game", None, &mut Response::default());
+    s.rest(1000.0);
+    let game = s.host.focused_app().expect("the game");
+    // What the games heard of the lock and of a locked pointer's motion since the last look.
+    let heard = |log: &Log| -> Vec<ui::Raw> {
+        let lock = |e: (&'static str, E)| match e.1 {
+            E::Raw(r @ (ui::Raw::Locked(_) | ui::Raw::Motion { .. })) if e.0 == "game" => Some(r),
+            _ => None,
+        };
+        log.take().into_iter().filter_map(lock).collect()
+    };
+    // A game asks for the lock (or to let it go): what the page is then asked.
+    let ask = |s: &mut Shell, win: WinId, on: &str| {
+        let mut out = Response::default();
+        s.host.deliver(win, E::Text(["lock ", on].concat()), &mut out);
+        out.effects
+    };
+    const LOCKED: ui::Raw = ui::Raw::Locked(true);
+    const FREE: ui::Raw = ui::Raw::Locked(false);
+    const MOVED: ui::Raw = ui::Raw::Motion { dx: 3.0, dy: -2.0 };
+    // It asks, and is told when the pointer is locked.
+    assert_eq!(ask(&mut s, game, "on"), [Effect::Lock(true)]);
+    s.input(Input::Raw(LOCKED));
+    assert_eq!(heard(&log), [LOCKED]);
+    // Alt+` gives Welcome the keys (a game then lets the pointer go). The page's word that it was
+    // let go is still the game's: it never comes to believe it holds a lock that is gone, which
+    // kept it from ever asking for the lock again.
+    s.k(Char('`'), "a");
+    assert_eq!(s.key_target(), Some(WinId(1)));
+    assert!(s.input(Input::Raw(FREE)).effects.is_empty());
+    assert_eq!(heard(&log), [FREE]);
+    // Let go, a locked pointer's word is again for what has the keys: here, no one.
+    let _ = (s.input(Input::Raw(MOVED)), s.input(Input::Raw(FREE)));
+    assert!(heard(&log).is_empty());
+    // A lock given only once the keys have left is the game's too, which asked for it.
+    assert_eq!(ask(&mut s, game, "on"), [Effect::Lock(true)]);
+    s.input(Input::Raw(LOCKED));
+    assert_eq!(heard(&log), [LOCKED]);
+    // The Assistant's overlay with the keys, the pointer still locked: its motion is the game's,
+    // and so is the word that Escape let the pointer go.
+    let _ = (s.k(Char('`'), "a"), s.k(Space, "a"));
+    assert_eq!((s.key_target(), s.host.focused_app()), (Some(host::OVERLAY), Some(game)));
+    let _ = (s.input(Input::Raw(MOVED)), s.input(Input::Raw(FREE)));
+    assert_eq!(heard(&log), [MOVED, FREE]);
+    // A second game asks while the first holds the lock: the first hears it go, once, and the
+    // lock and its end are the second's alone.
+    let _ = (s.k(Space, "a"), ask(&mut s, game, "on"), s.input(Input::Raw(LOCKED)));
+    s.host.open("game", None, &mut Response::default());
+    s.rest(1000.0);
+    let second = s.host.focused_app().filter(|&w| w != game).expect("a second game");
+    let _ = (log.take(), ask(&mut s, second, "on"), s.input(Input::Raw(LOCKED)));
+    assert_eq!(heard(&log), [FREE, LOCKED]);
+    s.input(Input::Raw(FREE));
+    assert_eq!(heard(&log), [FREE]);
+    // Locked for a game that has closed since it asked, the pointer is let go at once: no one
+    // would know it is locked.
+    let _ = (ask(&mut s, second, "on"), s.k(Char('q'), "a"), s.k(Char('q'), "a"), s.rest(1000.0));
+    assert_eq!((s.names(), s.key_target()), (vec!["welcome"], Some(WinId(1))));
+    assert_eq!(s.input(Input::Raw(LOCKED)).effects, [Effect::Lock(false)]);
+    assert!(heard(&log).is_empty());
 }
