@@ -333,8 +333,11 @@ impl Shell {
         }
         match input {
             Input::Key { key, mods } => self.key(key, mods, &mut out),
+            // (An open menu takes every key, and so what the keys type: the page lets a typing
+            // key through to its text field while an app that takes text has the keys.)
             Input::Text(s) => {
-                if let Some(win) = self.key_target().filter(|_| !s.is_empty()) {
+                let typed = !s.is_empty() && self.menu.is_none();
+                if let Some(win) = self.key_target().filter(|_| typed) {
                     self.host.deliver(win, AppEvent::Text(s), &mut out);
                     out.consumed = true;
                 }

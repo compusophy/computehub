@@ -1263,3 +1263,21 @@ fn the_pointers_lock_is_the_game_that_asked_for_it_whatever_has_the_keys() {
     assert_eq!(s.input(Input::Raw(LOCKED)).effects, [Effect::Lock(false)]);
     assert!(heard(&log).is_empty());
 }
+
+#[test]
+fn what_is_typed_under_an_open_menu_reaches_no_app() {
+    // A terminal has the keys and takes text; the bare desktop's menu opens over it.
+    let (mut s, log) = desk();
+    let _ = (s.k(Enter, "a"), s.rest(1000.0), s.right((1200.0, 700.0)));
+    assert!(s.menu.is_some() && s.key_target() == Some(WinId(2)));
+    // The menu takes every key. What the keys type comes after them as text (the page lets a
+    // typing key through to its text field while one has the keys): that text is the menu's
+    // to swallow too, not the terminal's under it.
+    log.take();
+    let _ = [Char('l'), Char('s')].map(|key| s.k(key, ""));
+    let _ = ["l", "s"].map(|typed| s.input(Input::Text(typed.into())));
+    assert_eq!(log.take(), [], "typed into the terminal under the menu");
+    // The menu closed, text is the terminal's again.
+    let _ = (s.k(Escape, ""), s.input(Input::Text("ls".into())));
+    assert_eq!(log.take(), [("terminal", E::Text("ls".into()))]);
+}
