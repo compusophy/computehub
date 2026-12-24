@@ -528,6 +528,11 @@ impl Pool {
             j.mismatched += u32::from(j.hashes[index as usize] != h);
             return;
         }
+        if *st == State::Waiting {
+            // Back in the queue (its worker or link went) and answered all the same: it waits
+            // no more, or it would be given out again and its next answer counted as another.
+            j.queue.retain(|&q| q != index);
+        }
         (*st, j.done) = (State::Done, j.done + 1);
         j.hashes[index as usize] = h.into();
         match j.per.iter_mut().find(|p| p.0 == link) {

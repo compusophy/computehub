@@ -269,6 +269,45 @@ fn a_gone_link_or_worker_gives_its_chunks_back_and_a_new_link_hears_the_job() {
 }
 
 #[test]
+fn a_chunk_answered_while_it_waits_again_is_given_out_to_no_one_and_counted_once() {
+    let (mut a, mut to_b) = (tab("A", 2), Vec::new());
+    a.pool.linked(1, false, 0);
+    a.pool.start(7, "fractal", lines(5), 0);
+    acts(&mut a, &mut to_b);
+    let job = a.pool.job.as_ref().unwrap().id;
+    // Its two workers hold chunks 0 and 1; the linked tab leases 2, 3 and 4.
+    a.pool.heard(1, Msg::Want { job, n: 3 }, 1);
+    acts(&mut a, &mut to_b);
+    let (first, second) = (a.fed[0].clone(), a.fed[1].clone());
+    // The second worker answers chunk 1, takes chunk 2 back from the linked tab and ends: chunk
+    // 2 waits again, at the queue's front. The linked tab answers it all the same.
+    a.pool.output(second.0, answer(&second.1, false).as_bytes(), 2);
+    acts(&mut a, &mut to_b);
+    assert_eq!(a.fed.last(), Some(&(second.0, "2 c2".to_string())));
+    a.pool.ended(second.0, 3);
+    assert_eq!(a.pool.snap(3, "", "").job.map(|j| (j.done, j.queued, j.requeued)), Some((1, 1, 1)));
+    a.pool.heard(1, Msg::Done { job, index: 2, out: "10 hc2 rc2".into() }, 4);
+    assert_eq!(a.pool.snap(4, "", "").job.map(|j| (j.done, j.queued)), Some((2, 0)));
+    // Answered, it waits no more. The linked tab, asking for more, is given none of it ...
+    a.pool.out.clear();
+    a.pool.heard(1, Msg::Want { job, n: 1 }, 5);
+    assert_eq!(a.pool.out, [Act::Send(1, Msg::Give { job, chunks: vec![] })]);
+    // ... and this tab's worker, idle again, takes back the chunk out longest elsewhere.
+    a.pool.output(first.0, answer(&first.1, false).as_bytes(), 6);
+    acts(&mut a, &mut to_b);
+    assert_eq!(a.fed.last(), Some(&(first.0, "3 c3".to_string())));
+    // A second answer to it is a check and no more: the job ends when every chunk is answered,
+    // not one early with chunk 4 never heard of again.
+    a.pool.heard(1, Msg::Done { job, index: 2, out: "10 hc2 rc2".into() }, 7);
+    let j = a.pool.job.as_ref().unwrap();
+    assert_eq!((j.done, j.checked, j.mismatched, j.ended), (3, 1, 0, None));
+    work(&mut a, 8);
+    a.pool.heard(1, Msg::Done { job, index: 4, out: "10 hc4 rc4".into() }, 9);
+    let j = a.pool.job.as_ref().unwrap();
+    assert_eq!((j.done, j.ended), (5, Some(9)));
+}
+
+#[test]
 fn measuring_a_link_times_a_run_each_way_and_pings_time_the_round_trip() {
     let (mut a, mut b) = (tab("A", 1), tab("B", 1));
     a.pool.linked(1, false, 0);
