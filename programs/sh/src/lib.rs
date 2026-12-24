@@ -18,11 +18,13 @@ use std::mem;
 pub use vfs::Entry;
 use vfs::Vfs;
 
-/// The apps `open` knows by name (`pool`: Pool's window, never the mesh's program `/bin/pool`).
+/// The apps `open` knows by name (`pool`: Pool's window, never the mesh's program `/bin/pool`):
+/// every name the desktop opens a window by, those a program run in a terminal says to open
+/// (`fractal`, `clock`) among them.
 #[rustfmt::skip]
-pub const APPS: [&str; 18] = ["studio", "assistant", "terminal", "files", "editor",
-    "activity", "pool", "circles", "loom", "settings", "feedback", "about", "welcome", "monitor",
-    "computer", "wyrm", "wandfall", "battlestation"];
+pub const APPS: [&str; 22] = ["studio", "assistant", "terminal", "files", "editor",
+    "activity", "pool", "circles", "loom", "fractal", "settings", "feedback", "about", "welcome",
+    "monitor", "computer", "wyrm", "wandfall", "battlestation", "clock", "grandfather", "shop"];
 /// The desktop's themes, in its order.
 const THEMES: [&str; 4] = ["Dusk", "Dawn", "Mono Dark", "Mono Light"];
 const GREETING: &str = "\x1b[1mcompusophyOS terminal\x1b[m \u{2014} type 'help'.\n";

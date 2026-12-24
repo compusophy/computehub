@@ -209,7 +209,7 @@ $ edit notes.txt
 $ edit counter.app
 [open studio:~/counter.app]
 $ apps
-studio  assistant  terminal  files  editor  activity  pool  circles  loom  settings  feedback  about  welcome  monitor  computer  wyrm  wandfall  battlestation
+studio  assistant  terminal  files  editor  activity  pool  circles  loom  fractal  settings  feedback  about  welcome  monitor  computer  wyrm  wandfall  battlestation  clock  grandfather  shop
 /apps/demo.app
 ~/counter.app
 $ uname -a
@@ -262,6 +262,21 @@ fn a_job_whose_input_is_not_there_leaves_its_output_file_as_it_was() {
     // With its input there the file is made, emptied, before the program runs.
     sh.run("hi < notes.txt > out", &mut w);
     assert_eq!((w.fs.read(&out), w.jobs.len()), (Ok(&b""[..]), 1));
+}
+
+#[test]
+fn open_knows_the_apps_their_programs_say_to_open() {
+    // Run in a terminal, `clock` (as `grandfather` and `shop`) and `fractal` say how to open
+    // their window: `open clock (or grandfather, shop)`, `open fractal`; the desktop opens each
+    // by that name, as it does the rest.
+    for app in ["clock", "grandfather", "shop", "fractal", "circles", "loom", "terminal"] {
+        let (mut sh, mut w) = (Shell::default(), world());
+        sh.run(&["open ", app].concat(), &mut w);
+        assert_eq!((&sh.out[..], sh.status), (&["\x1b]1729;open;", app, "\x07"].concat()[..], 0));
+        sh.out.clear();
+        sh.run("apps", &mut w);
+        assert!(sh.out.split_whitespace().any(|a| a == app), "apps lists {app}");
+    }
 }
 
 #[test]
