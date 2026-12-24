@@ -605,8 +605,8 @@ fn the_loom_writes_by_the_mix_it_reads_by() {
         (looks, n.kept.iter().filter(|k| k.card.method().is_some()).count())
     };
     assert!(kinds(&node).0 + kinds(&node).1 >= 2, "ways of looking kept: {:?}", kinds(&node));
-    // A text it has not seen: the bits a writer spends, given it a byte at a time, are the
-    // bits the node's mix spends reading it.
+    // A text it has not seen: the bits a writer's mix spends, given it a byte at a time, are
+    // the bits the node's mix spends reading it; and the bits its weave spends, the weave's.
     let unseen = named(977);
     let window = crate::tape::tokens(unseen.as_bytes());
     let windows = std::slice::from_ref(&window);
@@ -616,13 +616,20 @@ fn the_loom_writes_by_the_mix_it_reads_by() {
     cards.extend(read.iter().map(Vec::as_slice));
     let reading = mix::bits(&cards);
     let mut w = node.writer();
-    let writing: f64 = unseen.bytes().map(|b| w.push(b)).sum();
-    assert!((writing - reading).abs() < 1e-3 * reading, "{writing} written, {reading} read");
+    let (mut mixed, mut woven) = (0.0, 0.0);
+    for b in unseen.bytes() {
+        mixed -= f64::from(w.mixed()[usize::from(b)]).log2();
+        woven += w.push(b);
+    }
+    assert!((mixed - reading).abs() < 1e-3 * reading, "{mixed} written, {reading} read");
     assert_eq!(w.text(), unseen.as_bytes());
-    // Every next token has a chance, and they are all the chance there is.
+    // Every next byte has a chance, the end of the text none, and they are all there is.
     let spread = w.spread();
-    assert!(spread.len() == crate::VOCAB && spread.iter().all(|p| *p > 0.0));
-    assert!((spread.iter().sum::<f32>() - 1.0).abs() < 0.01, "{}", spread.iter().sum::<f32>());
+    assert!(spread.len() == crate::VOCAB && spread[..256].iter().all(|p| *p > 0.0));
+    assert!(spread[256] == 0.0 && (spread.iter().sum::<f32>() - 1.0).abs() < 1e-4);
+    let mixed = w.mixed();
+    assert!((mixed.iter().sum::<f32>() - 1.0).abs() < 0.01, "{}", mixed.iter().sum::<f32>());
+    assert_eq!(woven.to_bits(), node.reads_of(windows)[0].0.to_bits());
     // Begun as its texts begin, it goes on as they go: the likeliest byte each time writes
     // lines of the kind it learned, in the words it learned.
     let mut w = node.writer();
@@ -802,9 +809,10 @@ fn what_a_node_writes_is_held_to_the_language_where_it_begins_as_a_program() {
     (0..300).for_each(|i| node.learn(named(i).as_bytes()));
     (0..30).for_each(|_| _ = node.propose());
     // From nothing, and from the first words of a program: what it writes parses whole, by
-    // the language's own parser, whatever the dice.
+    // the language's own parser, whatever the dice. (Text that is no text is no program.)
     let whole = |text: &[u8]| {
-        let (mut lex, text) = (Lex::default(), std::str::from_utf8(text).expect("plain text"));
+        let Ok(text) = std::str::from_utf8(text) else { return false };
+        let mut lex = Lex::default();
         lex.feed(text.as_bytes()) && parses(text, &lex, true)
     };
     let begins = [(1, ""), (2, ""), (3, "state "), (4, "label "), (5, "state k = 2;\nbutton ")];

@@ -246,6 +246,88 @@ fn a_reading_is_made_of_what_the_node_holds_now() {
     same(&mut node, &own, &[], "new text");
 }
 
+#[test]
+fn reading_and_writing_change_nothing_kept() {
+    // Two nodes with one seed try the same ways of looking; one also reads and writes after
+    // each try. They end alike, to the last bit of what the mix reads.
+    let node = || {
+        let mut n = Node::new("n", Limits { keep: 6, ..LIMITS }, 5, 1);
+        n.looks = true;
+        (0..200).for_each(|i| n.learn(&named(i)));
+        n
+    };
+    // (Twenty-six tries go by no dice: the known methods, then the looks dice found.)
+    let (mut quiet, mut busy) = (node(), node());
+    for k in 0..50 {
+        assert_eq!(quiet.propose(), busy.propose(), "try {k}");
+        busy.reading();
+        crate::member::wrote(&mut busy, b"state ", k);
+    }
+    let names = |n: &Node| n.kept.iter().map(|k| k.name).collect::<Vec<_>>();
+    assert!(quiet.kept.len() >= 2, "{} kept", quiet.kept.len());
+    assert_eq!(names(&quiet), names(&busy));
+    assert_eq!((&quiet.told, &quiet.ledger), (&busy.told, &busy.ledger));
+    assert_eq!(quiet.bits().0.to_bits(), busy.bits().0.to_bits());
+    assert_eq!(quiet.reading(), busy.reading());
+}
+
+#[test]
+fn the_weave_writes_by_what_it_reads_and_learns_only_what_it_is_given() {
+    let mut node = named_node();
+    // A text it has not seen, given a byte at a time to a writer from the fixed start: the
+    // bits its weave spends are the bits the node's weave spends reading it.
+    let unseen = named(1999);
+    let window = vec![crate::tape::tokens(&unseen)];
+    let read = node.reads_of(&window)[0].0;
+    let mut w = node.writer();
+    let given: f64 = unseen.iter().map(|b| w.push(*b)).sum();
+    assert_eq!(given.to_bits(), read.to_bits());
+    // Every next byte has a chance, the end of the text none, and they are all there is.
+    let spread = w.spread();
+    assert!(spread[..256].iter().all(|p| *p > 0.0) && spread[256] == 0.0);
+    assert!((spread.iter().sum::<f32>() - 1.0).abs() < 1e-4, "{}", spread.iter().sum::<f32>());
+    // What it draws teaches its weave nothing.
+    let learned = w.weave().learned();
+    let mut rng = tiny::Rng::new(4);
+    (0..200).for_each(|_| _ = w.draw(0.75, &mut rng));
+    assert_eq!(w.weave().learned(), learned);
+    assert!(w.text().len() == unseen.len() + 200);
+    // One seed writes one text, two seeds two.
+    let text = |node: &mut Node, seed: u64| crate::member::wrote(node, b"state ", seed);
+    let (a, b) = (text(&mut node, 1), text(&mut node, 2));
+    assert_eq!(text(&mut node, 1), a);
+    assert_ne!(a, b);
+}
+
+#[test]
+fn writing_starts_warm_only_from_its_own_cards() {
+    let mut node = named_node();
+    let reading = node.reading();
+    let write = |w: &mut crate::Writer, seed: u64| {
+        b"state ".iter().for_each(|b| _ = w.push(*b));
+        let mut rng = tiny::Rng::new(seed);
+        (0..120).for_each(|_| _ = w.draw(0.75, &mut rng));
+        w.text().to_vec()
+    };
+    // From the reading of the cards it keeps, it writes otherwise than from nothing.
+    let warm = write(&mut node.writer_from(&reading), 3);
+    let cold = write(&mut node.writer(), 3);
+    assert_ne!(warm, cold);
+    // A card kept since, one let go, or one in another's place (as many cards, other rows):
+    // the reading is of other cards, and it writes from nothing.
+    node.hold(sent(FOUND[9]));
+    assert_eq!(write(&mut node.writer_from(&reading), 3), write(&mut node.writer(), 3));
+    node.kept.pop();
+    assert_eq!(write(&mut node.writer_from(&reading), 3), warm);
+    let gone = node.kept.remove(0);
+    assert_eq!(write(&mut node.writer_from(&reading), 3), write(&mut node.writer(), 3));
+    node.hold(sent(FOUND[9]));
+    assert!(
+        node.kept.len() == reading.names.len() && node.kept.iter().all(|k| k.name != gone.name)
+    );
+    assert_eq!(write(&mut node.writer_from(&reading), 3), write(&mut node.writer(), 3));
+}
+
 /// `cargo test --release -p compusophy-loom -- --ignored --nocapture how_long_a_reading`: what
 /// a reading costs on the page's seed, natively, and its bits as they stand, with the ways of
 /// looking `TRIES` (40) tries keep.

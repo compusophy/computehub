@@ -27,7 +27,7 @@
 
 use std::fmt::Write;
 
-use crate::node::Taken;
+use crate::node::{Reading, Taken};
 use crate::{Card, Gift, Limits, Node};
 
 /// What a node in a tab can hold: a network of the two smaller shapes, twelve cards, judged on a
@@ -245,8 +245,17 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
     out
 }
 
-/// A text begun with `begin` (its first [`BEGIN`] bytes) and written on by `node`'s mix, the
-/// dice set by `seed`: up to [`WRITE`] bytes more.
+/// A text begun with `begin` (its first [`BEGIN`] bytes) and written on by `node`'s weave, the
+/// dice set by `seed`: up to [`WRITE`] bytes more. The node reads its judged text first
+/// ([`Node::reading`]), and writes on from where its weave ended ([`written`]).
+pub fn wrote(node: &mut Node, begin: &[u8], seed: u64) -> Vec<u8> {
+    let reading = node.reading();
+    written(node, &reading, begin, seed)
+}
+
+/// [`wrote`], by a weave that begins where `reading` ended, if it read by the cards `node`
+/// keeps ([`Node::writer_from`]). The beginning teaches it, as any text given; what it draws
+/// does not.
 ///
 /// Where `begin` is how an applang program can begin (nothing is), the writing is held to
 /// the language: only a byte that its lexer takes and after which its parser finds no error in
@@ -254,10 +263,10 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
 /// the text ends at the last line's end where it parses as a whole program, at the first such
 /// past [`WHOLE`] bytes written. Else, and where nothing parsed whole, it ends at the last
 /// line's end.
-pub fn wrote(node: &mut Node, begin: &[u8], seed: u64) -> Vec<u8> {
+pub fn written(node: &mut Node, reading: &Reading, begin: &[u8], seed: u64) -> Vec<u8> {
     use applang_syntax::prefix::{Lex, parses};
     let begin = &begin[..begin.len().min(BEGIN)];
-    let (mut w, mut rng) = (node.writer(), tiny::Rng::new(seed));
+    let (mut w, mut rng) = (node.writer_from(reading), tiny::Rng::new(seed));
     begin.iter().for_each(|b| _ = w.push(*b));
     let mut lex = Lex::default();
     let program = |text: &[u8], lex: &Lex, end: bool| {

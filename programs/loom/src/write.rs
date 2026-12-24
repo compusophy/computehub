@@ -1,8 +1,13 @@
 //! The loom writing. A node reads a text by giving each byte that came a chance; here it gives
 //! every byte that could come next a chance, by the same counts, the same cards and the same
-//! mix, and a text is written by drawing from them, a byte at a time. What it writes is what
+//! weave, and a text is written by drawing from them, a byte at a time. What it writes is what
 //! it has learned to expect: nothing here knows more than the reading does, and the bits a
-//! writer spends on a text it is given are the bits the node's mix spends reading it.
+//! writer spends on a text it is given are the bits the node's weave spends reading it.
+//!
+//! A byte given teaches the weave, as in a reading; a byte drawn teaches it nothing (only its
+//! sum row's share moves, as for any byte): a writer that learned from what it expects would
+//! only expect it more, and write it over and over. The cards' plain mix, which the node keeps
+//! them by, is beside it ([`Writer::mixed`]).
 //!
 //! A writer's rows are the node's counts' and then each card's it keeps, in their names'
 //! order ([`Node::order`]). A judging writer ([`Node::judging`]) reads a text the node judges
@@ -14,7 +19,7 @@ use weave::{Rows, Weave};
 
 use crate::card::{Body, LEAST};
 use crate::counts::Counts;
-use crate::node::Node;
+use crate::node::{Node, Reading};
 use crate::way::{Place, Way};
 use crate::{VOCAB, mix};
 
@@ -38,7 +43,7 @@ struct Looking<'a> {
     tape: &'a Counts,
 }
 
-/// A text being written (or read) by a node's mix, a byte at a time.
+/// A text being written (or read) by a node's weave, a byte at a time.
 pub struct Writer<'a> {
     node: &'a Node,
     /// The text so far, and as a card reads it: after an end token.
@@ -94,11 +99,22 @@ impl Node {
         Writer::new(self, self.pens(true), Weave::new(0), Some(window))
     }
 
-    /// A writer of this node's mix, at the start of a text.
+    /// A writer of this node's weave, at the start of a text, the weave at its fixed start.
     pub fn writer(&mut self) -> Writer<'_> {
         self.settle();
         let rows = 1 + self.kept.len();
         self.live(Weave::new(rows))
+    }
+
+    /// A writer whose weave begins where `reading` ended, if that read by the cards this node
+    /// keeps now; else at its fixed start, as [`Node::writer`]'s.
+    pub fn writer_from(&mut self, reading: &Reading) -> Writer<'_> {
+        self.settle();
+        let weave = match reading.names == self.names() {
+            true => Weave::from(&reading.learned),
+            false => Weave::new(1 + self.kept.len()),
+        };
+        self.live(weave)
     }
 
     /// A writer at the start of a text whose weave goes on from `weave`.
@@ -182,9 +198,20 @@ impl<'a> Writer<'a> {
         &self.rows
     }
 
-    /// The chance the mix gives every next token, where the text stands: the 256 bytes, then
-    /// the end of the text.
+    /// The chance the weave gives every next token, where the text stands: the 256 bytes, then
+    /// the end of the text, which it gives none. What a text is drawn from.
     pub fn spread(&mut self) -> Vec<f32> {
+        self.look();
+        let q = self.weave.chances(Rows::dense(&self.rows));
+        self.woven = true;
+        let mut out = vec![0.0f32; VOCAB];
+        out.iter_mut().zip(q).for_each(|(o, q)| *o = *q as f32);
+        out
+    }
+
+    /// The chance the cards' plain mix gives every next token, where the text stands: the 256
+    /// bytes, then the end of the text. What the node keeps cards by.
+    pub fn mixed(&mut self) -> Vec<f32> {
         self.look();
         let mut out = vec![0.0f32; VOCAB];
         for (w, row) in self.weights.iter().zip(self.rows.chunks_exact(VOCAB)) {
@@ -193,25 +220,39 @@ impl<'a> Writer<'a> {
         out
     }
 
-    /// `byte` is the next byte, written or given: the bits the mix spent on it. Every card's
-    /// weight moves by the chance it gave it, as when the node reads.
+    /// `byte` is the next byte, given: the bits the weave spent on it, which it learns from.
+    /// The mix's weights move by the chance each card gave it, as when the node reads.
     pub fn push(&mut self, byte: u8) -> f64 {
-        let bits = self.mix(byte);
-        self.step(byte);
-        bits
+        self.read(byte).0
     }
 
     /// `byte` is the next byte, given: the bits the weave spent on it, which learns from it,
     /// and the bits the mix spent, whose weights move.
     pub(crate) fn read(&mut self, byte: u8) -> (f64, f64) {
-        self.look();
-        if !self.woven {
-            self.weave.chances(Rows::dense(&self.rows));
-        }
+        self.weave_here();
         let woven = self.weave.came(byte);
         let mixed = self.mix(byte);
         self.step(byte);
         (woven, mixed)
+    }
+
+    /// `byte` is the next byte, drawn: the bits the weave spent on it, which it learns nothing
+    /// from but its sum row's share. The mix's weights move.
+    fn write(&mut self, byte: u8) -> f64 {
+        self.weave_here();
+        let bits = self.weave.wrote(byte);
+        self.mix(byte);
+        self.step(byte);
+        bits
+    }
+
+    /// The weave given this place's rows, once.
+    fn weave_here(&mut self) {
+        self.look();
+        if !self.woven {
+            self.weave.chances(Rows::dense(&self.rows));
+            self.woven = true;
+        }
     }
 
     /// The bits the mix spends on `byte`, here: every card's weight moves by the chance it
@@ -251,8 +292,15 @@ impl<'a> Writer<'a> {
         self.weave
     }
 
-    /// The next byte, drawn and written: the likeliest at `heat` 0, else by chance, each
-    /// byte's chance raised to 1 / `heat` (under 1: surer; over 1: wilder).
+    /// The weave as it stands.
+    #[cfg(test)]
+    pub(crate) fn weave(&self) -> &Weave {
+        &self.weave
+    }
+
+    /// The next byte, drawn from the weave's chances and written: the likeliest at `heat` 0,
+    /// else by chance, each byte's chance raised to 1 / `heat` (under 1: surer; over 1:
+    /// wilder). It teaches the weave nothing.
     pub fn draw(&mut self, heat: f32, rng: &mut Rng) -> u8 {
         self.draw_where(heat, rng, &mut |_, _| true).unwrap_or(0)
     }
@@ -286,7 +334,7 @@ impl<'a> Writer<'a> {
             });
             let byte = if heat <= 0.0 { most } else { pick.unwrap_or(most) } as u8;
             if allowed(&self.text, byte) {
-                self.push(byte);
+                self.write(byte);
                 return Some(byte);
             }
             left[usize::from(byte)] = 0.0;
@@ -295,7 +343,7 @@ impl<'a> Writer<'a> {
         let mut rest: Vec<usize> = (0..256).filter(|b| left[*b] > 0.0).collect();
         rest.sort_by(|a, b| left[*b].total_cmp(&left[*a]));
         let byte = rest.into_iter().find(|b| allowed(&self.text, *b as u8))? as u8;
-        self.push(byte);
+        self.write(byte);
         Some(byte)
     }
 }
