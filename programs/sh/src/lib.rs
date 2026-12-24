@@ -424,8 +424,8 @@ impl<'a> Io<'a> {
         self.out("\n");
     }
 
-    /// A file's `name` (or its path) as stdout takes it: as it is to a file or a pipe, which
-    /// what reads them needs, and [`visible`] on the screen.
+    /// A file's `name` (or its path) as stdout takes it: as it is to a file or a pipe, whose
+    /// reader needs the name itself, and [`visible`] on the screen.
     fn name(&self, name: &str) -> String {
         if self.file.is_some() { name.into() } else { visible(name) }
     }
