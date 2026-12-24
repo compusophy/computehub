@@ -51,9 +51,9 @@ their descriptions pass through the server, briefly, when they link or meet agai
 
 /// The Pool page's state: the last two snapshots, the minute of utilization (per mille of the
 /// workers busy) and chunks a second, the steps a second last taken, each link's bytes a second
-/// heard and sent (by its device: [`who`]), the code typed, the devices' sort column (0 the
-/// name), the IQ suite's run if one was asked for, the server and the question typed, and the
-/// questions asked.
+/// heard and sent (by its device: its key's start and its name), the code typed, the devices'
+/// sort column (0 the name), the IQ suite's run if one was asked for, the server and the
+/// question typed, and the questions asked.
 #[derive(Debug, Default)]
 pub struct PoolPage {
     pub prev: Option<Snap>,
