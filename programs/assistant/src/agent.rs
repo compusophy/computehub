@@ -27,7 +27,10 @@
 //!   Share and Ask, by a press or by Enter in their fields (the code, the address or the
 //!   question shown); and so does a call that sends a report or
 //!   replaces what is kept: `send_feedback` always, `write_file` replacing a file or writing
-//!   outside the home (what would go shown whole). The question goes under what would go,
+//!   outside the home (what would go shown whole). What a field would send shows whole too:
+//!   the screen keeps 8,000 bytes of a field, a report's most, and where it has less than the
+//!   field holds the act is refused (E0916), for a yes to a part is none to the rest. The
+//!   question goes under what would go,
 //!   naming the act and its window; the call runs only on a yes to it, that call alone, and any
 //!   other answer goes back to the model, nothing done. A yes is yes words alone
 //!   ([`chats::yes`]: "yes", "ok, send it", "that's fine"), never a question nor "I'm good", so
@@ -72,7 +75,9 @@ use uiwire::{Act, Event, Frame, Node, Request, Style, Variant, WinOp, acted, mod
 use crate::ai::{DEFAULT_MODEL, MAX_BODY, clip, failure};
 use crate::calls::{Call, Calls};
 use crate::json::{Json, quote};
-use crate::look::{CANVAS, Elem, FOCUSED, GRID, Refs, SWITCH, TAB, TEXTBOX, beside, render};
+use crate::look::{
+    CANVAS, Elem, FOCUSED, GRID, Refs, SWITCH, TAB, TEXTBOX, beside, cut_short, render,
+};
 use files::Disk;
 
 pub mod compact;
@@ -610,8 +615,16 @@ impl Agent {
                             return;
                         }
                     };
-                    if let (false, Some((q, shown))) = (yes, guard(t, &act, &doing)) {
-                        return self.ask(q, shown);
+                    match guard(t, &act, &doing) {
+                        // Not all that would go can be shown: it is not done, on a yes either.
+                        Some(Held::No(why)) => {
+                            if self.settled(why, true) {
+                                continue;
+                            }
+                            return;
+                        }
+                        Some(Held::Ask(q, shown)) if !yes => return self.ask(q, shown),
+                        _ => {}
                     }
                     self.note(Style::Small, doing);
                     let (id, bytes) = (self.next_id(), act.encode());
@@ -1089,14 +1102,27 @@ enum Does<'a> {
     Key,
 }
 
+/// What the guard holds an act for: the person's yes to a question, under what would go; or,
+/// where the screen shows less than would go, nothing: a refusal, coded.
+#[derive(Debug, PartialEq, Eq)]
+enum Held {
+    Ask(String, String),
+    No(String),
+}
+
+/// What an act would send: what shows over its question, and why it asks; or why it is refused.
+type Sends = Result<(Option<String>, String), String>;
+
 /// What `act` on task `t`'s screen asks the person first, if anything, `doing` saying it: the
 /// question, naming the act and its window, and what shows over it. Feedback's Send (and
 /// Ctrl+Enter there) sends its report off the device: shown as its field holds it, with whether
 /// what is open goes too. Studio's Send to compusophy ([`coder::ids::SEND`]) sends its report of
 /// the app, and Activity's End ends a program. The Loom's window and Pool's send too
 /// ([`loom_sends`], [`pool_sends`]). The rest of those apps edits or looks, so asks nothing; a
-/// window the screen lacks asks, as it may be any.
-fn guard(t: &Task, act: &Act, doing: &str) -> Option<(String, String)> {
+/// window the screen lacks asks, as it may be any. What a field would send shows whole: where
+/// the screen has less of it than the field holds ([`cut_short`]), the act is refused (E0916),
+/// for no yes to a part is a yes to the rest.
+fn guard(t: &Task, act: &Act, doing: &str) -> Option<Held> {
     let key = |code: &str, m: u8| match code {
         "Enter" if m & (mods::CTRL | mods::META) != 0 => Does::Send,
         "Enter" if m & mods::ALT == 0 => Does::Enter(0, ""),
@@ -1110,8 +1136,8 @@ fn guard(t: &Task, act: &Act, doing: &str) -> Option<(String, String)> {
     };
     let w = t.scene.wins.iter().find(|w| w.id == win);
     let mark = |role: u8| w.and_then(|w| w.marks.iter().find(|m| m.role == role));
-    let (report, why) = match (w.map(|w| w.app.as_str()), does) {
-        (None, _) => (None, "that window is not on the screen, so it may be any".into()),
+    let sends: Sends = match (w.map(|w| w.app.as_str()), does) {
+        (None, _) => Ok((None, "that window is not on the screen, so it may be any".into())),
         (Some("feedback"), Does::Press(system::FEEDBACK_SEND) | Does::Send) => {
             let report = mark(TEXTBOX).map(|m| m.value.clone()).filter(|r| !r.trim().is_empty());
             let with = match mark(SWITCH.0) {
@@ -1120,22 +1146,33 @@ fn guard(t: &Task, act: &Act, doing: &str) -> Option<(String, String)> {
                 None => "",
             };
             let what = if report.is_some() { "the report above" } else { "Feedback's report" };
-            (report, format!("it sends {what} to compusophy, off the device{with}"))
+            let own = ", or send a report of your own with send_feedback, which shows it whole";
+            match report.as_deref().is_some_and(cut_short) {
+                true => Err(more("Feedback's field", own)),
+                false => {
+                    Ok((report, format!("it sends {what} to compusophy, off the device{with}")))
+                }
+            }
         }
         (Some("studio"), Does::Press(coder::ids::SEND)) => {
             let why = "it sends Studio's report of the app (what was asked, how it ended, the \
                        program) to compusophy, off the device";
-            (None, why.into())
+            Ok((None, why.into()))
         }
         (Some("activity"), Does::Press(activity::END)) => {
-            (None, "it ends that program, and what it had not saved is lost".into())
+            Ok((None, "it ends that program, and what it had not saved is lost".into()))
         }
-        (Some("loom"), Does::Press(id)) => loom_sends(w?, id)?,
+        (Some("loom"), Does::Press(id)) => Ok(loom_sends(w?, id)?),
         (Some("links" | "pool"), does) => pool_sends(t, w?, does)?,
         _ => return None,
     };
     let at = w.map_or(String::new(), |w| format!(" in \u{201c}{}\u{201d}", clip(&w.title, 40)));
-    Some((format!("{doing}{at}: {why}. Go ahead?"), report.unwrap_or_default()))
+    Some(match sends {
+        Ok((shown, why)) => {
+            Held::Ask(format!("{doing}{at}: {why}. Go ahead?"), shown.unwrap_or_default())
+        }
+        Err(why) => Held::No(why),
+    })
 }
 
 /// What a press of widget `id` in the Loom's window `w` sends off the device, if it does: what
@@ -1203,7 +1240,7 @@ fn loom_sends(w: &Win, id: u32) -> Option<(Option<String>, String)> {
 /// shares a model. Enter goes to the field typed into, else the one the screen marks as having
 /// the keys; where it marks none (scrolled out of view, or its window not the focused one), it
 /// may be any of the three. An empty code or question sends nothing.
-fn pool_sends(t: &Task, w: &Win, does: Does<'_>) -> Option<(Option<String>, String)> {
+fn pool_sends(t: &Task, w: &Win, does: Does<'_>) -> Option<Sends> {
     use activity::pool::{ASK, CODE, JOIN, LOCAL, QUESTION, SERVER, SHARE, UNSHARE};
     let fields = || w.marks.iter().rev().filter(|m| m.role == TEXTBOX);
     // The question's field has a new id for each question asked.
@@ -1219,7 +1256,8 @@ fn pool_sends(t: &Task, w: &Win, does: Does<'_>) -> Option<(Option<String>, Stri
     // What the field will hold: what it holds on the screen, then what is typed (a field takes
     // no control character); `None` where the screen does not show the field.
     let typed: String = typed.chars().filter(|c| !c.is_control()).collect();
-    let held = fields().find(|m| m.id == id).map(|m| [m.value.as_str(), &typed].concat());
+    let field = fields().find(|m| m.id == id);
+    let held = field.map(|m| [m.value.as_str(), &typed].concat());
     let shown = held.is_some();
     let said = |above: &str, there: &str| if shown { above.to_string() } else { there.to_string() };
     // An empty code links nothing, and a blank question asks nothing.
@@ -1228,7 +1266,7 @@ fn pool_sends(t: &Task, w: &Win, does: Does<'_>) -> Option<(Option<String>, Stri
         _ => held.as_deref().is_some_and(|h| h.trim().is_empty()),
     };
     let sharing = t.shown.iter().any(|e| e.win == w.id && e.id == SHARE && e.name == UNSHARE);
-    Some(match id {
+    let sends = match id {
         0 => {
             let why = "the screen does not say which field has the keys there: it may link this \
                        device to another, share its model, or ask the pool's model";
@@ -1259,7 +1297,20 @@ fn pool_sends(t: &Task, w: &Win, does: Does<'_>) -> Option<(Option<String>, Stri
             (held, why)
         }
         _ => return None,
+    };
+    Some(match field.is_some_and(|m| cut_short(&m.value)) {
+        true => Err(more("that field", ", or put less in it")),
+        false => Ok(sends),
     })
+}
+
+/// Why an act is refused that would send what `field` holds when the screen shows less of it:
+/// coded, with what the model may do `instead`.
+fn more(field: &str, instead: &str) -> String {
+    format!(
+        "E0916: refused: {field} holds more than the screen shows, so the user cannot be shown \
+         all that would go: leave it to them{instead}"
+    )
 }
 
 /// Where a task leaves the person once `act` went well, the screen `before` it and `scene`

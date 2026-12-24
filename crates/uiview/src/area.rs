@@ -202,12 +202,9 @@ impl Area {
             ui.fill(RectF { w, ..caret }, 0.0, t.accent);
         }
         ui.hit(id, r, Sense::Text);
-        // Its first KiB: the screen the AI reads keeps less.
-        let mut end = self.text.len().min(1024);
-        while !self.text.is_char_boundary(end) {
-            end -= 1;
-        }
+        // Whole, as a one-line field's is: what the screen the AI reads keeps of it is the
+        // host's to bound, which says so where it cut (a cut made here would show as none).
         let flags = if focus { sem::FOCUSED } else { 0 };
-        ui.mark(id, sem::TEXTBOX, flags, self.text.get(..end).unwrap_or_default());
+        ui.mark(id, sem::TEXTBOX, flags, &self.text);
     }
 }

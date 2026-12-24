@@ -1,6 +1,7 @@
 //! What the Loom's window and Pool's send off the device waits for a yes, as Feedback's Send
 //! does: a text given to everyone, the home's text shared, a tab joined to strangers', a device
-//! linked for good, a model shared, a question asked.
+//! linked for good, a model shared, a question asked. And what a field would send shows whole
+//! over its question, a report above all, or its send is refused.
 
 use activity::pool;
 use loom::view;
@@ -67,7 +68,7 @@ fn what_the_loom_gives_shares_or_joins_waits_for_a_yes() {
         widgets.extend(public.map(|on| Switch(view::PUBLIC, on)));
         made("loom", &widgets)
     };
-    let asks = |t: &Task, act: &Act| guard(t, act, "Clicking").map(|q| q.0);
+    let asks = |t: &Task, act: &Act| held(t, act, "Clicking").map(|q| q.0);
     // Give it gives a text file to everyone, for good; Share and Join, turned on, send too.
     let t = loom(false, false, Some(false));
     let gives = "Clicking in \u{201c}Its window\u{201d}: it gives the text file that row asks \
@@ -129,7 +130,7 @@ fn a_link_a_shared_model_and_a_question_wait_for_a_yes_by_press_or_by_enter() {
             ],
         )
     };
-    let asks = |t: &Task, act: &Act| guard(t, act, "Doing");
+    let asks = |t: &Task, act: &Act| held(t, act, "Doing");
     let why = |t: &Task, act: &Act| asks(t, act).map(|q| q.0).unwrap_or_default();
     // Pool's window by either name: Link links for good to whoever shows the code, shown as
     // its field holds it; so does the code typed and entered, and Enter while it has the keys.
@@ -345,4 +346,94 @@ fn the_text_beside_a_widget_is_its_rows_lines_or_none_when_part_is_out_of_view()
     // Its first line scrolled out of view: what is left is not the row's text.
     w.runs.remove(2);
     assert_eq!((beside(&w, 8).as_str(), beside(&w, 5).as_str()), ("", ""));
+}
+
+/// A desk whose Feedback is the app as the desktop draws it, in a window tall enough to show
+/// Send under a long report; what it asked of the desktop.
+fn reporting() -> (Desk, Shared<Vec<Request>>) {
+    let asked = Shared::default();
+    let kept = asked.clone();
+    let desk = desk_of(2400, move |name| {
+        let mut f = system::Feedback::default();
+        (name == "feedback").then(|| {
+            Prog::open("Feedback", (520.0, 2200.0), &kept, move |ev| {
+                system::View::event(&mut f, ev, &mut NoDisk);
+                system::View::frame(&mut f)
+            })
+        })
+    });
+    (desk, asked)
+}
+
+/// A model that opens Feedback, types `parts` into its field, one a call, then presses Send
+/// (`keys`: Ctrl+Enter, which needs no Send in view); told what came of that, it says so.
+fn reports(parts: Vec<String>, keys: bool) -> impl Fn(&Json) -> String {
+    move |b: &Json| {
+        let typed = messages(b).iter().filter(|m| m.1.starts_with("ok: typed")).count();
+        match (element(b, " textbox "), parts.get(typed)) {
+            _ if last(b).starts_with("ok: clicked") => reply("Sent.", None),
+            _ if last(b).starts_with("E0916") => reply("That is yours to send.", None),
+            (Some(r), Some(part)) => {
+                let args = format!("{{\"ref\":\"{r}\",\"text\":{}}}", quote(part));
+                reply("", Some(("type_text", &args)))
+            }
+            (Some(_), None) if keys => reply("", Some(("press_key", r#"{"key":"ctrl+enter"}"#))),
+            (Some(_), None) => {
+                let send = element(b, "button \"Send\"").expect("Send in view");
+                reply("", Some(("click", &format!("{{\"ref\":\"{send}\"}}"))))
+            }
+            _ => reply("", Some(("open_app", r#"{"name":"feedback"}"#))),
+        }
+    }
+}
+
+#[test]
+fn a_report_is_shown_whole_before_its_send_or_the_send_is_refused() {
+    // 2,040 bytes typed into Feedback, then Send: all of it shows over the question (the screen
+    // kept a field's first 509 bytes, and the question called them the report), and on the yes
+    // that report goes.
+    let long = "The dock hides my windows when I drag one near it, and I lose them. ".repeat(30);
+    let sends = |r: &Request| matches!(r, Request::Feedback { .. });
+    let ((mut d, asked), mut a) = (reporting(), Agent::default());
+    a.event(&Event::Resize { w: 560, h: 480 });
+    ask(&mut a, "send my report");
+    d.run(&mut a, &reports(vec![long.clone()], false));
+    let asks = "\nClicking \u{201c}Send\u{201d} in \u{201c}Feedback\u{201d}: it sends the report \
+                above to compusophy, off the device, with what is open and recent events. Go ahead?";
+    let said = shown(&mut a);
+    assert!(long.len() == 2040 && said.ends_with(&[&long, asks].concat()), "{said}");
+    assert!(!asked.borrow().iter().any(sends));
+    ask(&mut a, "yes");
+    d.run(&mut a, &reports(vec![long.clone()], false));
+    let sent = Request::Feedback { kind: "idea".into(), text: long.trim().into(), context: true };
+    assert!(asked.borrow().contains(&sent) && shown(&mut a).contains("Sent."));
+    // A field that holds more than the screen keeps of one (8,000 bytes): the person cannot be
+    // shown all of it, so its send (here by Ctrl+Enter) is refused, coded, and nothing is asked
+    // or sent.
+    let ((mut d, asked), mut a) = (reporting(), Agent::default());
+    ask(&mut a, "send it all");
+    d.run(&mut a, &reports(vec!["x".repeat(3000); 3], true));
+    let said = shown(&mut a);
+    let refused = "Couldn't: E0916: refused: Feedback's field holds more than the screen shows, \
+                   so the user cannot be shown all that would go: leave it to them, or send a \
+                   report of your own with send_feedback, which shows it whole";
+    assert!(said.contains(refused) && said.contains("That is yours to send."), "{said}");
+    assert!(!said.contains("Go ahead?") && !asked.borrow().iter().any(sends), "{said}");
+    // So is one an older desktop cut at 512 bytes, by a press or by Ctrl+Enter; and a question
+    // for the pool's model cut so, however it is sent. A short text that ends in an ellipsis is
+    // whole.
+    let cut = ["y".repeat(509), "\u{2026}".into()].concat();
+    let t = made("feedback", &[Field(100, &cut, true), Button(system::FEEDBACK_SEND, "Send")]);
+    for act in [click(system::FEEDBACK_SEND), enter(mods::CTRL)] {
+        let no = guard(&t, &act, "Doing");
+        assert!(matches!(&no, Some(Held::No(why)) if why.starts_with("E0916")), "{no:?}");
+    }
+    let t = made("links", &[Field(pool::QUESTION, &cut, true), Button(pool::ASK, "Ask")]);
+    let less = "E0916: refused: that field holds more than the screen shows, so the user cannot \
+                be shown all that would go: leave it to them, or put less in it";
+    for act in [click(pool::ASK), enter(0), typed(pool::QUESTION, "?", true)] {
+        assert_eq!(guard(&t, &act, "Doing"), Some(Held::No(less.into())));
+    }
+    let t = made("feedback", &[Field(100, "more soon\u{2026}", true)]);
+    assert_eq!(held(&t, &enter(mods::META), "Doing").unwrap().1, "more soon\u{2026}");
 }

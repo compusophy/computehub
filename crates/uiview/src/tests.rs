@@ -536,6 +536,13 @@ fn a_toggle_reads_as_a_switch_and_an_area_as_the_text_it_holds() {
     let want =
         [(switch.0, switch.1, ui::sem::CHECKED, ""), (area.0, area.1, 0, "the dock is small")];
     assert_eq!(marks, want.map(|m| (m.0, m.1, m.2, m.3.to_string())));
+    // A long text is marked whole (the host bounds what the screen keeps, and says where it
+    // cut): its first KiB alone read as all of it.
+    let long = "a report of some length. ".repeat(120);
+    let nodes = [Node::Area { id: 7, value: long.clone(), placeholder: String::new() }];
+    texts.adopt(&nodes, &[]);
+    let marks = sem_in(&nodes, &THEMES[0], &mut texts).marks;
+    assert!(marks.len() == 1 && marks[0].value == long, "{}", marks[0].value.len());
 }
 
 #[test]

@@ -249,6 +249,14 @@ pub fn beside(w: &Win, id: u32) -> String {
     String::new()
 }
 
+/// Whether `value`, a text field's as the screen has it, may be cut short: it ends in the
+/// ellipsis a desktop leaves where it cut one, and is as long as the least a desktop keeps of a
+/// field's (506 bytes of a cut at 512; a desktop now keeps a report's 8,000). A whole value
+/// that long which ends so reads as cut too: what may be a part is never taken for the whole.
+pub fn cut_short(value: &str) -> bool {
+    value.len() >= 506 && value.ends_with('\u{2026}')
+}
+
 /// `to` and `more`, a space between, cut to `max` bytes.
 fn join(to: &mut String, more: &str, max: usize) {
     if !to.is_empty() {

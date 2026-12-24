@@ -1868,7 +1868,9 @@ keeping one is fitness.
   in their fields),
   shows the person what would go (Feedback's report as its field holds
   it, and whether what is open goes too; the Loom's row that names the
-  file; Pool's code, address or question), the question under it naming
+  file; Pool's code, address or question; a field whole, the screen
+  keeping 8,000 bytes of one, a report's most: where it has less than
+  the field holds, the act is refused), the question under it naming
   what it does, and runs only on their yes to it, that call alone: yes
   words alone (`chats::yes`), never a question nor "I'm good", so an
   answer that asks for a change is none. Typing, a kind chosen or the

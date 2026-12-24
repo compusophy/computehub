@@ -339,6 +339,15 @@ fn ids(f: &Frame) -> (Option<u32>, Option<u32>) {
     (id(false), id(true))
 }
 
+/// The question `act` on `t`'s screen waits on, and what shows over it; none where it asks
+/// nothing (where it is refused, this fails: [`Held::No`] is asked for by name).
+fn held(t: &Task, act: &Act, doing: &str) -> Option<(String, String)> {
+    match guard(t, act, doing)? {
+        Held::Ask(q, shown) => Some((q, shown)),
+        Held::No(why) => panic!("refused: {why}"),
+    }
+}
+
 /// A task on `scene` as `a` sees it, opened over its focus, waiting on nothing.
 #[rustfmt::skip]
 fn on(a: &mut Agent, scene: Scene) -> Task {
@@ -631,17 +640,17 @@ fn halt_stops_answers_questions_and_what_sends_or_ends_waits_for_a_yes() {
     let not = not.chain([("activity", click(30)), ("activity", scroll), ("settings", click(30))]);
     for ((app, act), asks) in asks.map(|c| (c, true)).into_iter().chain(not.map(|c| (c, false))) {
         t.scene.wins[0].app = app.into();
-        assert_eq!(guard(&t, &act, "Pressing").is_some(), asks, "{app} {act:?}");
+        assert_eq!(held(&t, &act, "Pressing").is_some(), asks, "{app} {act:?}");
     }
-    assert!(guard(&t, &Act::Click { win: 9, id: 1 }, "Pressing").is_some());
+    assert!(held(&t, &Act::Click { win: 9, id: 1 }, "Pressing").is_some());
     // Feedback's switch off, its question says so.
     (t.scene.wins[0].app, t.scene.wins[0].marks[1].flags) = ("feedback".into(), 0);
     let off = "the report above to compusophy, off the device, without what is open. Go ahead?";
-    assert_eq!(guard(&t, &key(mods::META), "Pressing").map(|q| q.0.ends_with(off)), Some(true));
+    assert_eq!(held(&t, &key(mods::META), "Pressing").map(|q| q.0.ends_with(off)), Some(true));
     t.scene.wins[0].app = "studio".into();
     let why = "it sends Studio's report of the app (what was asked, how it ended, the program) to \
                compusophy, off the device. Go ahead?";
-    assert!(guard(&t, &click(send), "Clicking").unwrap().0.ends_with(why));
+    assert!(held(&t, &click(send), "Clicking").unwrap().0.ends_with(why));
     // A key with no window named while none has the keys is refused, never sent to whichever
     // has them when it lands.
     let (keys, none) = (Call { name: "press_key".into(), ..Call::default() }, Scene::default());
