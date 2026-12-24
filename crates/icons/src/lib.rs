@@ -79,15 +79,20 @@ pub enum Glyph {
     Desk,
     /// Circles packed in a square: four that touch and a small one in their gap.
     Circles,
+    /// The loom: three threads woven through three, each over one and under the next.
+    Loom,
+    /// Fractal: a triangle of triangles, twice over.
+    Fractal,
 }
 
 impl Glyph {
     /// Every glyph, in order.
     #[rustfmt::skip]
-    pub const ALL: [Glyph; 22] = {
+    pub const ALL: [Glyph; 24] = {
         use Glyph::*;
         [Mark, Apps, Cog, Studio, Assistant, Terminal, Folder, Home, File, Window, Feedback,
-            About, Chevron, Close, Bug, Editor, Pulse, Clock, Wyrm, Wand, Desk, Circles]
+            About, Chevron, Close, Bug, Editor, Pulse, Clock, Wyrm, Wand, Desk, Circles, Loom,
+            Fractal]
     };
 
     /// The function that appends this glyph's contours to its argument.
@@ -116,6 +121,8 @@ impl Glyph {
             Wand => wand,
             Desk => desk,
             Circles => circles,
+            Loom => loom,
+            Fractal => fractal,
         }
     }
 }
@@ -426,6 +433,46 @@ fn circles(o: &mut Outline) {
         circle(o, (C.0 + 206.0 * x, C.1 + 206.0 * y), 190.0, true);
     }
     circle(o, C, 190.0 / PHI / PHI, true);
+}
+
+/// A plain weave: three threads up and three across, a stroke wide each. Where two cross, one
+/// goes over and the other stops a little short of it on either side, turn about, so every
+/// thread goes over one and under the next.
+fn loom(o: &mut Outline) {
+    const AT: [f32; 3] = [275.0, 500.0, 725.0];
+    const ENDS: (f32, f32) = (100.0, 900.0);
+    const GAP: f32 = 40.0;
+    for (i, &at) in AT.iter().enumerate() {
+        for up in [true, false] {
+            // The stretches of this thread that show: it goes under every other crossing.
+            let mut from = ENDS.0;
+            let under = AT.iter().enumerate().filter(|(j, _)| ((i + j) % 2 == 0) == up);
+            for to in under.map(|(_, &c)| c).chain([ENDS.1 + H + GAP]) {
+                let (a, b) = (from, to - H - GAP);
+                match up {
+                    true => rect(o, at - H, a, at + H, b),
+                    false => rect(o, a, at - H, b, at + H),
+                }
+                from = to + H + GAP;
+            }
+        }
+    }
+}
+
+/// Sierpinski's triangle, two steps in: a triangle, the one upside down in its middle cut out,
+/// and the same again in each of the three that are left.
+fn fractal(o: &mut Outline) {
+    let (a, b, c) = ((80.0, 130.0), (920.0, 130.0), (500.0, 857.0));
+    let mid = |p: (f32, f32), q: (f32, f32)| ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0);
+    let tri = |o: &mut Outline, t: [(f32, f32); 3], solid| {
+        add(o, t.iter().map(|p| pt(p.0, p.1)).collect(), solid);
+    };
+    tri(o, [a, b, c], true);
+    tri(o, [mid(a, b), mid(b, c), mid(c, a)], false);
+    for [p, q, r] in [[a, b, c], [b, c, a], [c, a, b]] {
+        let (q, r) = (mid(p, q), mid(p, r));
+        tri(o, [mid(p, q), mid(q, r), mid(r, p)], false);
+    }
 }
 
 /// A ring as About's, the minute hand up to twelve, the hour hand out to three, a dot where they

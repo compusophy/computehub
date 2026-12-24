@@ -56,12 +56,12 @@ pub const STUDIO_ICON: AppIcon = AppIcon { glyph: Glyph::Studio, hue: Rgba::hex(
 pub const APP_ICON: AppIcon = AppIcon { glyph: Glyph::Window, hue: Rgba::hex(0xf59e0b) };
 pub const ASSISTANT_ICON: AppIcon = AppIcon { glyph: Glyph::Assistant, hue: Rgba::hex(0xa78bfa) };
 pub const TERMINAL_ICON: AppIcon = AppIcon { glyph: Glyph::Terminal, hue: Rgba::hex(0x2dd4bf) };
-/// Fractal's: the mark (a sphere of dots) on cyan, the mesh's first device.
-pub const FRACTAL_ICON: AppIcon = AppIcon { glyph: Glyph::Mark, hue: Rgba::hex(0x22d3ee) };
+/// Fractal's: a triangle of triangles on cyan. (The mark is the OS's, and no app's.)
+pub const FRACTAL_ICON: AppIcon = AppIcon { glyph: Glyph::Fractal, hue: Rgba::hex(0x22d3ee) };
 /// Circles', the colony's: circles packed in a square, on indigo.
 pub const CIRCLES_ICON: AppIcon = AppIcon { glyph: Glyph::Circles, hue: Rgba::hex(0x818cf8) };
-/// The loom's, the colony's model: the mark (many dots, one sphere) on rose.
-pub const LOOM_ICON: AppIcon = AppIcon { glyph: Glyph::Mark, hue: Rgba::hex(0xfb7185) };
+/// The loom's, the colony's model: threads woven, on rose.
+pub const LOOM_ICON: AppIcon = AppIcon { glyph: Glyph::Loom, hue: Rgba::hex(0xfb7185) };
 /// The clocks (the fractal shown: a grandfather clock holds a face, the shop holds both), as
 /// (name, title, size): one program, bin/clock.wasm, run as the name of its /bin marker, told the
 /// local zone (`tz=<minutes east>`).
