@@ -272,3 +272,29 @@ fn what_the_pool_asked_of_the_page_ends_with_it_and_the_next_pool_starts_clean()
     assert_eq!(lost.map(|f| (f.op, f.a)).collect::<Vec<_>>(), [(p::UNLINKED, 4)]);
     assert!(ctl.effects().is_empty(), "{:?}", ctl.effects());
 }
+
+#[test]
+fn a_pool_that_cannot_start_asks_nothing_of_the_page() {
+    // On a page that is not isolated (the dev server's `--plain`, on an origin whose profile
+    // let its loom loose before) no program starts. The storage estimate asked anyway came
+    // back as news for the pool, which tried to start it again, which asked again: a loop
+    // that read the pins and the tape from storage each round, for as long as the tab stayed.
+    let (mut k, mut fs, mut ctl, mut r) =
+        (Kernel::new(), Vfs::new(), Ctl::default(), Relay::default());
+    fs.mkdir_all("/bin").unwrap();
+    kernel::install(&mut fs, "pool", "pool").unwrap();
+    ctl.storage_set("me.pins", "loom 1 on");
+    r.load("me");
+    assert_eq!(r.pump(&mut ctl, &mut k, &fs, None), None);
+    assert!(k.procs().is_empty() && !ctl.effects().contains(&Effect::Estimate));
+    // An estimate's answer is news for the pool that asked: with none running (it ended since)
+    // it starts no other.
+    let (mut r, mut k, fs, pool) = running();
+    r.pump(&mut Ctl::default(), &mut k, &fs, None);
+    k.kill(pool, wire::KILLED);
+    r.pump(&mut Ctl::default(), &mut k, &fs, None);
+    r.heard(Event::Estimated { quota_mb: 1 }, 0.0);
+    let mut ctl = Ctl::default();
+    assert_eq!(r.pump(&mut ctl, &mut k, &fs, None), None);
+    assert!(k.procs().is_empty() && ctl.effects().is_empty(), "{:?}", ctl.effects());
+}

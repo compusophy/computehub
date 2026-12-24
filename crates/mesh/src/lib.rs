@@ -91,7 +91,8 @@ impl Relay {
     }
 
     /// The page's news for the mesh: links (told under the pool's number for each; of one the
-    /// pool does not hold, nothing), the posts' and fetches' answers, the storage quota.
+    /// pool does not hold, nothing), the posts' and fetches' answers, the storage quota (for a
+    /// pool that runs).
     pub fn heard(&mut self, ev: Heard, now: f64) {
         let mut link = 0;
         if let Heard::Signal { id, .. }
@@ -110,6 +111,8 @@ impl Relay {
             Heard::Linked { .. } => (to_pool::LINKED, link, 0, vec![]),
             Heard::LinkData { data, .. } => (to_pool::DATA, link, 0, data),
             Heard::Unlinked { .. } => (to_pool::UNLINKED, link, 0, vec![]),
+            // (For the pool that asked: with none running, it would start one.)
+            Heard::Estimated { .. } if self.pid.is_none() => return,
             Heard::Estimated { quota_mb } => (to_pool::QUOTA, quota_mb, 0, vec![]),
             Heard::Chunk { id, data } => (to_pool::PART, id - FIRST, 0, data),
             Heard::StreamEnd { id, status, .. } => {
@@ -189,7 +192,11 @@ impl Relay {
             self.queue.extend(queue);
             self.pid = self.spawn(k, vfs, "pool", "");
             (self.watcher, self.ready) = (0, false);
-            ctl.estimate();
+            // Only a pool that started is told the quota: for one that could not (a page not
+            // isolated, every process taken) the answer would be news that tries it again.
+            if self.pid.is_some() {
+                ctl.estimate();
+            }
         }
         let Some(pid) = self.pid else {
             self.queue.clear();
