@@ -584,6 +584,47 @@ fn how_long_a_count_takes() {
 }
 
 #[test]
+fn a_look_cannot_choose_where_its_counts_sit() {
+    // A stranger's look that undoes the hash a table once placed sights by: it sees j times the
+    // inverse of that hash's multiplier, j the last five and a half bytes read, so every sight's
+    // home was place 0 and the table one run, each sight added walking all those before it (a
+    // 220-byte card froze a device's loom for minutes over its own text). Where a table puts a
+    // sight is no look's to choose now: its runs stay short whatever the look sees.
+    let text = "last = last << 8 | b; see ((last & 17592186044415) * 17428512612931826493 - 1 ^ \
+                (last & 17592186044415) * 17428512612931826493 - 1 >> 32) * \
+                17428512612931826493 ^ 2654435769 @tape";
+    let card = sent(text);
+    assert_eq!(card.text().as_deref(), Some(text), "it writes itself, so a node would hear it");
+    let way = crate::way::Way::of(&card).expect("a way of looking");
+    let learned: Vec<Vec<u8>> = (0..16).map(soup).collect();
+    let counts = way.count(learned.iter());
+    assert!(counts.len() > 1000, "{} sights", counts.len());
+    assert!(counts.longest_run() < 64, "a run of {} in {}", counts.longest_run(), counts.len());
+    // What it counts is the same however the table placed it: each sight, what followed it.
+    let again = way.count(learned.iter());
+    assert_eq!(counts.bytes(usize::MAX), again.bytes(usize::MAX));
+}
+
+#[test]
+fn counts_past_their_room_take_up_the_same_sights_however_tables_placed_them() {
+    use crate::method::{Counts, SIGHTS};
+    let mut full = Counts::default();
+    (0..SIGHTS as u64 - 10).for_each(|i| full.add(i, 1));
+    // Two tables of the same hundred sights, each placed by its own chance and filled in
+    // another order: folded into one with room for ten, the same ten are taken up.
+    let (mut a, mut b) = (Counts::default(), Counts::default());
+    for i in 0..100 {
+        a.add(1 << 40 | i, 2);
+        b.add(1 << 40 | (99 - i), 2);
+    }
+    let (mut x, mut y) = (full.clone(), full);
+    x.fold(&a);
+    y.fold(&b);
+    assert_eq!((x.len(), y.len()), (SIGHTS, SIGHTS));
+    assert!(x.bytes(usize::MAX) == y.bytes(usize::MAX));
+}
+
+#[test]
 fn the_loom_writes_by_the_mix_it_reads_by() {
     // Texts with names of their own, as a node learns them, with a network and ways kept.
     let named = |i: usize| {

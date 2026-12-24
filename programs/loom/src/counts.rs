@@ -1,7 +1,10 @@
 //! What followed each sight: the counts a way of looking makes of a text. A table by sight,
 //! made for being filled once, a byte at a time, and then asked: open, with no order kept and
 //! nothing asked of an operating system. A sight followed by one kind of byte, as most are,
-//! takes no room of its own.
+//! takes no room of its own. Where a table puts a sight is drawn by chance, each table its own:
+//! a look is anyone's program and sees what it likes, and a look that knew where its sights
+//! would sit could crowd them all into one run, each added then walking past every one before
+//! it. Nothing it counts or says depends on where they sit.
 
 /// The most sights a way of looking's counts hold: past it, new ones are not taken up.
 pub const SIGHTS: usize = 400_000;
@@ -17,7 +20,7 @@ struct Slot {
 }
 
 /// A way of looking's counts: what followed each sight.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Counts {
     /// The sights and what followed each, by place (a slot nothing followed is free); a sight
     /// is at its home or the next free place after it.
@@ -26,18 +29,37 @@ pub struct Counts {
     /// The other bytes that followed a sight, in order, each with how often.
     rest: Vec<Vec<(u8, u32)>>,
     len: usize,
+    /// What a sight's home is drawn by: two words no one can foresee (the second odd).
+    mix: [u64; 2],
+}
+
+impl Default for Counts {
+    fn default() -> Counts {
+        Counts { keys: Vec::new(), slots: Vec::new(), rest: Vec::new(), len: 0, mix: chance() }
+    }
+}
+
+/// Two words drawn by chance, the second odd: from the keys std draws once from the system's
+/// random bytes for its hash tables, each call its own.
+fn chance() -> [u64; 2] {
+    use std::hash::BuildHasher;
+    let keys = std::collections::hash_map::RandomState::new();
+    [keys.hash_one(0u64), keys.hash_one(1u64) | 1]
 }
 
 impl Counts {
-    /// A sight's home among `places` (a power of two, not 0).
-    fn home(sight: u64, places: usize) -> usize {
-        (sight.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - places.trailing_zeros())) as usize
+    /// A sight's home among the places (a power of two, not 0): by this table's own words,
+    /// multiplied in (a multiplier no one knows, then one that spreads its high bits down).
+    fn home(&self, sight: u64) -> usize {
+        let z = (sight ^ self.mix[0]).wrapping_mul(self.mix[1]);
+        let z = (z ^ z >> 32).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (z >> (64 - self.keys.len().trailing_zeros())) as usize
     }
 
     /// Where `sight` is, or the free place it would take.
     fn place(&self, sight: u64) -> usize {
         let mask = self.keys.len() - 1;
-        let mut at = Counts::home(sight, self.keys.len());
+        let mut at = self.home(sight);
         while self.slots[at].total != 0 && self.keys[at] != sight {
             at = (at + 1) & mask;
         }
@@ -104,8 +126,21 @@ impl Counts {
     /// Adds `other`'s counts to these: what followed each sight in two texts is what followed
     /// it in each, added. So what a device counted can be lent, and the text stays with it.
     pub fn fold(&mut self, other: &Counts) {
-        for (sight, _, followed) in other.each() {
-            followed.for_each(|(byte, times)| self.put(sight, byte, times));
+        if self.len + other.len <= SIGHTS {
+            for (sight, _, followed) in other.each() {
+                followed.for_each(|(byte, times)| self.put(sight, byte, times));
+            }
+            return;
+        }
+        // Not all may find room, and the first come are taken up: first in the sights' own
+        // order, never in the order a table happened to place them.
+        let mut sights: Vec<u64> = other.each().map(|s| s.0).collect();
+        sights.sort_unstable();
+        for sight in sights {
+            let Some((slot, rest)) = other.find(sight) else { continue };
+            for &(byte, times) in std::iter::once(&(slot.byte, slot.seen)).chain(rest) {
+                self.put(sight, byte, times);
+            }
         }
     }
 
@@ -206,6 +241,18 @@ impl Counts {
         for &(b, c) in rest.iter().chain(&[(slot.byte, slot.seen)]) {
             out[usize::from(b)] += c as f32 / all;
         }
+    }
+
+    /// The most places in a row that hold a sight: how far a sight may be from its home.
+    #[cfg(test)]
+    pub(crate) fn longest_run(&self) -> usize {
+        let (mut run, mut most) = (0, 0);
+        // Twice round: a run may wrap from the last place to the first.
+        for slot in self.slots.iter().chain(&self.slots) {
+            run = if slot.total != 0 { run + 1 } else { 0 };
+            most = most.max(run);
+        }
+        most.min(self.slots.len())
     }
 
     /// The sights counted.
