@@ -650,7 +650,7 @@ fn a_monitor_holds_a_desktop_whose_programs_run_in_a_pid_range_of_its_own() {
         cx.take_requests()
     };
     monitor::note(true, None);
-    let (mut a, mut b) = (monitor::Monitor::new(&ai, 1), monitor::Monitor::new(&ai, 1));
+    let (mut a, mut b) = (monitor::Monitor::new(1), monitor::Monitor::new(1));
     assert!(!a.has_kernel() && !a.runs(monitor::FIRST + 1));
     asks(&mut a, Some(E::Resized { w: 900.0, h: 600.0 }));
     asks(&mut b, Some(E::Resized { w: 900.0, h: 600.0 }));
@@ -670,4 +670,59 @@ fn a_monitor_holds_a_desktop_whose_programs_run_in_a_pid_range_of_its_own() {
     // Closed, it ends what runs in it.
     let ended = asks(&mut a, None);
     assert!(ended.contains(&R::Kernel(K::Kill { pid })), "{ended:?}");
+}
+
+#[test]
+fn a_monitors_desktop_asks_nothing_of_the_pages_ai_hub() {
+    use ui::{AppEvent as E, Request as R};
+    use uiwire::Request as Ask;
+    // The page's hub, its Activity (process 7) watching the meters.
+    let ai = ai::Ai::default();
+    ai.0.borrow_mut().watch = Some(7);
+    let (mut vfs, mut page) = (Vfs::new(), kernel::Kernel::new());
+    monitor::note(true, None);
+    let mut held = registry(ai.clone(), 0)("monitor").expect("a Monitor");
+    let mut asks = |m: &mut Box<dyn ui::App>, k: &mut kernel::Kernel, ev: E| {
+        let mut cx = ui::Cx::new(&mut vfs, k, 0.0);
+        m.event(ev, &mut cx);
+        cx.take_requests()
+    };
+    asks(&mut held, &mut page, E::Resized { w: 900.0, h: 600.0 });
+    // Its desktop opens a Terminal, one of the OS's own windows (they may ask what Activity's
+    // and Pool's do), whose program asks to watch the meters, of the mesh, and of the AI.
+    let alt = Mods { alt: true, ..Mods::default() };
+    let spawned = asks(&mut held, &mut page, E::Key { key: Key::Enter, mods: alt });
+    let pid = spawned.iter().find_map(|r| match r {
+        R::Kernel(K::Spawn { pid, .. }) => Some(*pid),
+        _ => None,
+    });
+    let pid = pid.expect("its Terminal's program");
+    assert!(pid > monitor::FIRST, "in its own kernel's range");
+    let colony = Ask::Colony { what: "loom public on".into() };
+    let job = Ask::Job { name: "fractal".into(), chunks: vec!["0 tile".into()] };
+    let ask = Ask::Ai { id: 1, body: "{}".into() };
+    let requests = vec![Ask::Watch { on: true }, colony, job, ask];
+    let frame = uiwire::Frame { requests, ..Default::default() }.encode();
+    let draw = E::Proc { pid, msg: [&[kernel::wire::DRAW][..], &frame].concat() };
+    asks(&mut held, &mut page, draw);
+    // A guest's: none of it reaches the page's hub. Activity still has the meters (the held
+    // window took them, and they went to a process the page does not run), and the pool of
+    // the profile signed in is asked nothing (it was let loose, and given a job, from inside).
+    ai.pump(&mut Ctl::default(), &mut page);
+    assert_eq!(ai.0.borrow().watch, Some(7));
+    assert!(ai.0.borrow().mesh.is_empty(), "{:?}", ai.0.borrow().mesh);
+    // And the program that asked for the AI hears at once that there is none there (it waited
+    // for an answer that never came).
+    let mut heard = Vec::new();
+    for _ in 0..16 {
+        let read = E::Proc { pid, msg: vec![kernel::wire::EVENTS, 0, 0, 1, 0] };
+        heard.extend(asks(&mut held, &mut page, read).into_iter().filter_map(|r| match r {
+            R::Kernel(K::Reply { pid: p, errno: 0, data }) if p == pid => {
+                uiwire::Event::decode(&data)
+            }
+            _ => None,
+        }));
+    }
+    let end = uiwire::Event::AiEnd { id: 1, status: 0, error: ai::HELD.into() };
+    assert!(heard.contains(&end), "{heard:?}");
 }

@@ -1003,7 +1003,9 @@ spawn past its range failing): what it asks of the page leaves through the windo
 messages come back to the window that runs it (`App::runs`, asked down through every desktop it
 holds, so a Monitor in a Monitor routes as one). Closed, it closes every window it holds, so
 the desktops and programs inside end too. A held desktop is a guest's: nothing kept, no AI, no
-fetches, no telemetry. Monitors hold Monitors 3 deep.
+fetches, no telemetry. Its windows are given an AI hub of its own, which no page pumps: what
+they ask of it (the meters, the mesh, the AI) ends there, never at the page's, and a program
+that asks for the AI is told at once that there is none. Monitors hold Monitors 3 deep.
 
 Seen on 2026-10-10: the page's desktop held a Monitor holding a Monitor whose desktop ran the
 Clock shop (six composed levels, the clocks keeping time), its Terminal ran `ls /bin | wc -l`

@@ -702,7 +702,7 @@ fn local(t: platform::LocalTime) -> LocalTime {
 pub(crate) fn registry(ai: ai::Ai, depth: u8) -> Registry {
     Box::new(move |name| match name {
         "monitor" if depth < monitor::MAX_DEPTH => {
-            Some(Box::new(monitor::Monitor::new(&ai, depth + 1)) as Box<dyn ui::App>)
+            Some(Box::new(monitor::Monitor::new(depth + 1)) as Box<dyn ui::App>)
         }
         "monitor" => None,
         _ => match game::GAMES.iter().find(|g| g.name == name) {
