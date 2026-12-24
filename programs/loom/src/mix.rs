@@ -5,6 +5,10 @@
 //! fell behind can come back: the mix follows whichever card is best just now, and reads a text
 //! in fewer bits than its best card wherever the cards know different things. It never looks
 //! ahead, and needs nothing of a card but the chance it gave each byte that came.
+//!
+//! It is what a node keeps cards by, credits their makers by and tells what it kept by
+//! ([`crate::node`]). What it reads and writes by is a weave of the same cards ([`weave`]),
+//! which reads the text it judges by in fewer bits (`docs/loom.md`).
 
 /// The part of the weight handed round after each byte.
 pub const SHARE: f64 = 0.05;

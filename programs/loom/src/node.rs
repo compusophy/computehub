@@ -221,6 +221,14 @@ pub struct Kept {
     pub with: Vec<(u64, Card)>,
 }
 
+impl Kept {
+    /// What the judged text sees of this card's counts, from before any gift was: what the
+    /// node's reading reads it by (none for a network, or a look at the text at hand alone).
+    pub fn seen(&self) -> &Counts {
+        &self.seen
+    }
+}
+
 /// A node's figure ([`Node::reading`]): the bits its weave spends on the text it judges by,
 /// that text's bytes, and the digest of the bits it spent on each byte ([`Weave::digest`]: two
 /// readings with one digest spent the same on every byte); and, for a writer to begin where

@@ -33,8 +33,9 @@
 //! same bits.
 //!
 //! Every tenth of the run it prints each node's bits a byte on text held out for testing (never
-//! used to choose anything), the bytes of cards sent so far, and at the end who saved whom how
-//! many bits.
+//! used to choose anything), by its cards' plain mix (and with `WEAVE=1`, by its weave beside
+//! it: `Node::reads_of`, carried from text to text), the bytes of cards sent so far, and at the
+//! end who saved whom how many bits.
 
 #![forbid(unsafe_code)]
 
@@ -164,6 +165,11 @@ fn main() {
             }
         }
         if tick % (ticks / 10).max(1) == 0 || tick == ticks {
+            let weave = std::env::var("WEAVE").is_ok_and(|w| w == "1");
+            let woven: Vec<Option<f64>> = members
+                .iter_mut()
+                .map(|m| weave.then(|| m.node.reads_of(&test).iter().map(|r| r.0).sum::<f64>()))
+                .collect();
             let mut line = format!("tick {tick}:");
             for (i, m) in members.iter().enumerate() {
                 let mut cards: Vec<&[f32]> = vec![&counted[i]];
@@ -173,8 +179,10 @@ fn main() {
                 }
                 cards.extend(m.node.kept.iter().map(|k| chances[&(i, k.name)].as_slice()));
                 let gone = if here(m) { "" } else { " (gone)" };
+                let by =
+                    woven[i].map_or(String::new(), |w| format!(", weave {:.4}", w / tested as f64));
                 line += &format!(
-                    " n{i} {:.4} ({} cards){gone}",
+                    " n{i} {:.4}{by} ({} cards){gone}",
                     mix::bits(&cards) / tested as f64,
                     m.node.kept.len()
                 );

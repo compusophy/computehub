@@ -11,7 +11,7 @@
 # only the OS's pure shared libraries (they reach the rest by WASI preview 1
 # and uiwire), server functions importing Node's own modules only,
 # determinism, every crate's license, no local path or email address in a
-# committable file, no unsafe code.
+# committable file, no unsafe code, and the weave's floats its own.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -301,6 +301,33 @@ for c in "${crate_dirs[@]}"; do
     fi
   done
 done
+
+# 8. The weave's floats are its own (programs/weave): a node's figure is set beside other
+#    devices', so the same rows and bytes must give the same bits on every device. No std
+#    transcendental function (it has its own logarithm and exponential, fx), no fused
+#    multiply-add, no shared mutable state, no hash-ordered collection, no clock, and no
+#    dependency at all. A square root and a floor are IEEE's own, and allowed. Whole-line
+#    `//` comments and the tests (tests.rs) are not scanned.
+if [ -d programs/weave/src ]; then
+  hits=$(find programs/weave/src -name '*.rs' ! -name tests.rs -print0 | sort -z | xargs -0 awk '
+    /^[ \t]*\/\// { next }
+    /\.(ln|exp|exp2|exp_m1|ln_1p|log2|log10|powf|powi|tanh|sin|cos)\(/ ||
+    /(f32|f64)::(ln|exp|exp2|exp_m1|ln_1p|log2|log10|powf|powi|tanh|sin|cos)([^A-Za-z0-9_]|$)/ ||
+    /mul_add|static mut|thread_local!|OnceLock|LazyLock|Atomic|HashMap|HashSet|Instant|SystemTime/ {
+      print FILENAME ":" FNR ": " $0
+    }')
+  if [ -n "$hits" ]; then
+    echo "FAIL: the weave's floats are its own (programs/weave):"
+    echo "$hits"
+    fail=1
+  fi
+  deps=$(grep -nE '^[[:space:]]*(\[([^]]*\.)?(dev-|build-)?dependencies(\.[^]]*)?\]|(dev-|build-)?dependencies\.)' programs/weave/Cargo.toml)
+  if [ -n "$deps" ]; then
+    echo "FAIL: programs/weave takes no dependency:"
+    echo "$deps"
+    fail=1
+  fi
+fi
 
 # Sizes past their aims are told, never failed on: only the gates fail.
 if [ "$over" -gt 0 ]; then echo "sizes: $over past their aims (gauges, not gates)"; fi

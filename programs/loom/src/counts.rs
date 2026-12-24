@@ -226,6 +226,16 @@ impl Counts {
         self.len
     }
 
+    /// The bytes these counts hold, near enough: their places, and the other bytes that
+    /// followed sights.
+    pub fn held(&self) -> usize {
+        let place = std::mem::size_of::<u64>() + std::mem::size_of::<Slot>();
+        let other = std::mem::size_of::<(u8, u32)>();
+        let rest =
+            self.rest.iter().map(|r| std::mem::size_of::<Vec<(u8, u32)>>() + r.capacity() * other);
+        self.keys.len() * place + rest.sum::<usize>()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
