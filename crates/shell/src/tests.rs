@@ -1153,3 +1153,47 @@ fn a_press_on_a_game_takes_the_keys_back_from_the_overlay() {
     assert!(got.contains(&("game", E::Raw(w))), "{got:?}");
     assert!(got.iter().all(|e| e.0 != "assistant"), "{got:?}");
 }
+
+#[test]
+fn a_game_hears_the_keys_it_held_go_up_when_the_keys_leave_it() {
+    let (mut s, log) = desk();
+    s.host.open("game", None, &mut Response::default());
+    s.rest(1000.0);
+    let game = s.host.focused_app().expect("the game");
+    // The key-ups the game heard since the last look, by their codes.
+    let ups = |log: &Log| -> Vec<String> {
+        let up = |e: (&'static str, E)| match e.1 {
+            E::Raw(ui::Raw::Key { code, down: false, .. }) if e.0 == "game" => Some(code),
+            _ => None,
+        };
+        log.take().into_iter().filter_map(up).collect()
+    };
+    let hold = |s: &mut Shell, code: &str| _ = s.input(Input::Raw(raw_key(code, "", true)));
+    // W held (and repeating), D pressed and let go: that key-up the game heard as it came.
+    let _ = (hold(&mut s, "KeyW"), hold(&mut s, "KeyD"), hold(&mut s, "KeyW"));
+    s.input(Input::Raw(raw_key("KeyD", "", false)));
+    assert_eq!(ups(&log), ["KeyD"]);
+    // Alt+` gives Welcome the keys while W is down. Its key-up will never come to the game (the
+    // page's side makes key-ups only for what takes its keys whole), so the game is told W went
+    // up, once: its character does not walk on behind the other window.
+    s.k(Char('`'), "a");
+    assert!(!s.takes_raw() && s.key_target() == Some(WinId(1)));
+    assert_eq!(ups(&log), ["KeyW"]);
+    let _ = (s.k(Char('x'), ""), s.at(2000.0), s.k(Char('`'), "a"));
+    assert!(s.takes_raw() && ups(&log).is_empty(), "said once, and W is no longer held");
+    // A menu, the overlay with the keys, and a window that opens over the game each take the
+    // keys the same way, the last with no input at all (the next frame finds it).
+    let (shift, a) = ("ShiftLeft", "KeyA");
+    let _ = (hold(&mut s, shift), hold(&mut s, a), s.right((1200.0, 700.0)));
+    assert!(s.menu.is_some() && s.key_target() == Some(game));
+    assert_eq!(ups(&log), [shift, a]);
+    let _ = (s.k(Escape, ""), hold(&mut s, a), s.k(Space, "a"));
+    assert_eq!((s.key_target(), ups(&log)), (Some(host::OVERLAY), vec![a.to_string()]));
+    let _ = (s.k(Space, "a"), hold(&mut s, a), s.say(game.0, "open terminal"), s.at(3000.0));
+    assert!(s.names().contains(&"terminal") && !s.takes_raw());
+    assert_eq!(ups(&log), [a]);
+    // A game that closes holding a key hears no more, and nothing is kept of it.
+    let _ = (s.host.apply(wm::Cmd::Focus(game)), s.at(4000.0), hold(&mut s, a));
+    let _ = (log.take(), s.k(Char('q'), "a"), s.rest(1000.0));
+    assert!(!s.names().contains(&"game") && ups(&log).is_empty() && s.raw_keys.is_empty());
+}

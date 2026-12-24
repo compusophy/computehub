@@ -120,6 +120,8 @@ pub struct Shell {
     /// buttons it holds, and the one the pointer is over.
     raw_press: Option<(WinId, u8)>,
     raw_hover: Option<WinId>,
+    /// The keys such an app holds down: its window, each key's `code` and `key`.
+    raw_keys: Vec<(WinId, String, String)>,
     /// A finger's press into content, delivered when it lifts as a tap.
     down: Option<(WinId, AppEvent)>,
     grab: Option<host::grab::Grab>,
@@ -168,7 +170,8 @@ impl Shell {
         let dock = home::dock::Dock::new(prefs.dock.as_deref());
         let grid = home::grid::Grid::new(prefs.home.as_deref(), prefs.folders.as_deref());
         let mut shell = Shell { host, pending: Vec::new(), size, pointer: None, hover: None,
-            armed: None, hush: None, app_hover: None, app_press: None, raw_press: None, raw_hover: None, down: None, grab: None,
+            armed: None, hush: None, app_hover: None, app_press: None, raw_press: None, raw_hover: None,
+            raw_keys: Vec::new(), down: None, grab: None,
             last_title: None,
             ime: None, focus: None, cursor: Cursor::Default, clock: None, dock, tiles: Vec::new(),
             marks: Vec::new(), grid, reduced: false, menu: None, touch: None, fling: None,
@@ -473,6 +476,7 @@ impl Shell {
             self.grid.rise = i.map(|i| self.dock_tile(i)).or(self.grid.rise);
         }
         self.place_overlay(out);
+        self.raw_release(out);
         if self.host.wm().focused().is_some() {
             self.bare.clear();
         }
