@@ -647,3 +647,41 @@ fn a_pin_guards_its_profiles_menu_but_never_removal() {
     menu(&mut l, 3);
     assert_eq!(l.state, State::Confirm(1));
 }
+
+#[test]
+fn tab_is_the_welcomes_in_every_state_and_never_left_to_the_browser() {
+    let kv = [(SEEN, "1"), (LIST, TWO)];
+    let (mut l, ..) = drawn((1280.0, 800.0), 1.0, &kv);
+    let tab = |l: &mut Logon| l.input(&down(Key::Tab), 50.0, &store(&kv)).0.consumed;
+    // On the circles it moves the focus.
+    assert!(tab(&mut l) && (l.state, l.focus) == (State::Pick, 1));
+    // Add asks for a name. Tab there moves nothing, and was left to the browser, which took
+    // the focus off the page's text field and out of the page: what was typed next went
+    // nowhere, and Enter to the browser. It is the welcome's, and the name goes on.
+    let (x, y) = spot(&l, Target::Circle(2));
+    feed(&mut l, &kv, &tap(x, y));
+    assert_eq!(l.state, State::Name(None));
+    assert!(tab(&mut l), "in the name's field");
+    feed(&mut l, &kv, &[Input::Text("Ka".into()), down(Key::Tab), Input::Text("i".into())]);
+    assert_eq!((l.typed.as_str(), l.state), ("Kai", State::Name(None)));
+    // So it is wherever the welcome has no use for it: a PIN chosen or asked for, the
+    // questions, and a circle's menu.
+    let states = [
+        State::Ask,
+        State::NewPin(None),
+        State::Pin(2, Then::SignIn),
+        State::Confirm(2),
+        State::Unkept,
+    ];
+    for state in states {
+        l.state = state;
+        assert!(tab(&mut l) && l.state == state, "{state:?}");
+    }
+    let (mut l, _, mut t) = drawn((1280.0, 800.0), 1.0, &kv);
+    let (x, y) = spot(&l, Target::Circle(1));
+    feed(&mut l, &kv, &[Input::PointerDown { x, y, button: 2, touch: false }]);
+    l.draw(&mut DrawList::new(), &mut t, &started(true, true), (1000.0, false));
+    assert!(l.menu.is_some() && tab(&mut l) && l.menu.is_some());
+    // Other keys the welcome does not take are still the browser's.
+    assert!(!l.input(&down(Key::F(5)), 50.0, &store(&kv)).0.consumed);
+}
