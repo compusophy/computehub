@@ -918,3 +918,44 @@ fn ids_shift_through_a_tree_and_an_event_names_its_own() {
     assert_eq!(ev, Event::Tap { id: 4, cell: 8 });
     assert!(Event::Resize { w: 1, h: 1 }.id_mut().is_none());
 }
+
+#[test]
+fn a_screen_that_is_no_screen_does_not_decode() {
+    // A Screen is `cols` x `rows` cells of CELL_BYTES each, SCREEN_CELLS at most, its cursor on
+    // it: what `encode_checked` holds a program to, and what the host draws by (two passes
+    // over cols x rows). The decoder took any: the last of these, twenty bytes, had the host
+    // walk 8.6e9 cells a frame.
+    let screen = |cols, rows, cursor, cells: usize| {
+        let cells = vec![0; cells];
+        Node::Screen { id: 1, cols, rows, cursor, cells }
+    };
+    let bad = [
+        screen(2, 1, None, 0),
+        screen(2, 1, None, CELL_BYTES),
+        screen(1, 1, None, CELL_BYTES + 1),
+        screen(1, 2, None, CELL_BYTES),
+        screen(0, 0, None, 0),
+        screen(0, 7, None, 0),
+        screen(1, 1, Some((1, 0)), CELL_BYTES),
+        screen(1, 1, Some((0, 1)), CELL_BYTES),
+        screen(u16::MAX, u16::MAX, None, 0),
+    ];
+    for n in &bad {
+        let frame = Frame { nodes: vec![n.clone()], ..Frame::default() };
+        assert!(frame.encode_checked().is_none(), "{n:?}");
+        assert!(Node::decode(&n.encode()).is_none(), "{n:?} decodes");
+        assert!(Frame::decode(&frame.encode()).is_none(), "{n:?} decodes in a frame");
+    }
+    // More cells than a screen may have, each of them there: over the cap all the same.
+    let (cols, rows) = (257, 256);
+    let over = screen(cols, rows, None, usize::from(cols) * usize::from(rows) * CELL_BYTES);
+    assert!(over.encode().len() <= MAX_FRAME && Node::decode(&over.encode()).is_none());
+    // And "no cursor" is said one way, row 65535 and column 0: another column there is no
+    // screen's encoding (it decoded, to a screen that encodes otherwise).
+    let good = screen(1, 1, None, CELL_BYTES);
+    let mut bytes = good.encode();
+    let at = bytes.windows(4).position(|w| w == [0xff, 0xff, 0, 0]).expect("its cursor");
+    assert_eq!(Node::decode(&bytes), Some(good));
+    bytes[at + 2] = 5;
+    assert_eq!(Node::decode(&bytes), None);
+}
