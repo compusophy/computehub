@@ -91,7 +91,9 @@ fn a_client_that_leaves_before_the_usage_never_spends_past_its_share() {
 }
 
 /// One request, the gateway answering each try with the next status of argv[2] (comma-separated,
-/// 200 streams a word): prints the client's status and each try's gateway options.
+/// 200 streams a word, any other says which try it was), each answer a real `Response`, as the
+/// platform's fetch gives: one whose body was read cannot be read again. Prints the client's
+/// status, each try's gateway options and, of a refusal, what the client was told.
 const TRIES: &str = r#"
 import { EventEmitter } from 'node:events';
 import { pathToFileURL } from 'node:url';
@@ -102,19 +104,21 @@ const body = Buffer.from(JSON.stringify({ model: 'zai/glm-5.3', messages: [{ rol
 const headers = { origin: 'https://h.test', host: 'h.test', 'x-forwarded-for': '10.0.0.2' };
 const req = { method: 'POST', headers, async *[Symbol.asyncIterator]() { yield body; } };
 const res = Object.assign(new EventEmitter(), { statusCode: 0, headersSent: false, writableFinished: false });
+let sent = '';
 res.setHeader = () => {};
-res.write = () => { res.headersSent = true; };
-res.end = () => { res.writableFinished = true; };
+res.write = (part) => { res.headersSent = true; sent += Buffer.from(part); };
+res.end = (part = '') => { res.writableFinished = true; sent += part; };
 const asked = [];
 globalThis.fetch = async (_, { body }) => {
   asked.push(JSON.stringify(JSON.parse(body).providerOptions.gateway));
   const status = statuses.shift();
   const sse = 'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n';
-  return { ok: status === 200, status, headers: { get: () => null }, text: async () => 'busy',
-    body: (async function* () { yield Buffer.from(sse); })() };
+  const refusal = JSON.stringify({ error: { message: `try ${asked.length}: ${status}` } });
+  return new Response(status === 200 ? sse : refusal, { status });
 };
 await handler(req, res);
-console.log([res.statusCode, ...asked].join('\n'));
+const told = res.statusCode === 200 ? [] : [JSON.parse(sent).error.message];
+console.log([res.statusCode, ...asked, ...told].join('\n'));
 "#;
 
 #[test]
@@ -130,6 +134,9 @@ fn a_busy_provider_is_asked_again_then_any_other_and_a_bad_request_never() {
     let any = r#"{"order":["fireworks"]}"#;
     assert_eq!(run("200"), ["200", only].join("\n"));
     assert_eq!(run("503,429,200"), ["200", only, only, any].join("\n"));
-    assert_eq!(run("429,503,503"), ["503", only, only, any].join("\n"));
-    assert_eq!(run("400"), ["400", only].join("\n"));
+    // Busy to the last: the client gets the last try's own status and words (a 429 reads as
+    // busy, try again in a minute), never "couldn't reach the AI".
+    assert_eq!(run("429,503,503"), ["503", only, only, any, "try 3: 503"].join("\n"));
+    assert_eq!(run("503,503,429"), ["429", only, only, any, "try 3: 429"].join("\n"));
+    assert_eq!(run("400"), ["400", only, "try 1: 400"].join("\n"));
 }

@@ -295,7 +295,7 @@ export default async function handler(req, res) {
     return [num('prompt_tokens'), num('completion_tokens'), num('cost')];
   };
   try {
-    for (const { wait, ...gateway } of TRIES) {
+    for (const [n, { wait, ...gateway }] of TRIES.entries()) {
       if (wait) await new Promise((done) => setTimeout(done, wait));
       if (gateway.only) gateway.models = FALLBACK[model];
       out.providerOptions = { gateway };
@@ -305,7 +305,9 @@ export default async function handler(req, res) {
         body: JSON.stringify(out),
         signal: abort.signal,
       });
-      if (up.ok || !BUSY.includes(up.status)) break;
+      // A busy answer is read away only when another try follows: the last one's status and
+      // words are the client's, and a body once read cannot be streamed on (it stays locked).
+      if (up.ok || !BUSY.includes(up.status) || n === TRIES.length - 1) break;
       await up.text().catch(() => '');
     }
     // A refusal costs nothing.
