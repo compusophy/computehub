@@ -618,6 +618,23 @@ fn a_reset_erases_every_key_the_device_keeps_the_mesh_pins_among_them() {
 }
 
 #[test]
+fn a_game_that_stopped_asks_for_no_more_frames() {
+    use platform::cart::State::{Failed, Loading, Ready};
+    // Loading or running, a game draws on its own clock: its window shows each new frame.
+    assert_eq!([Loading, Ready].map(|live| game::next_frame(Some(live), false)), [Some(0); 2]);
+    // One that stopped with an error still runs, as far as the page knows (only its `error()`
+    // says otherwise), and its window shows why, a note that does not change: asking for a
+    // frame at every frame kept the whole desktop drawing at the display's rate for as long as
+    // the window stayed open. An idle desktop draws no frame.
+    assert_eq!(game::next_frame(Some(Ready), true), None);
+    let gone = [Some(Failed("no such module".into())), None];
+    assert_eq!(gone.map(|live| game::next_frame(live, true)), [None; 2]);
+    assert_eq!(game::next_frame(None, false), None);
+    // Natively no cartridge runs: a game's window, drawn or not, asks for none.
+    assert_eq!(ui::App::frame_in(&game::Game::new(&game::GAMES[0]), 0.0), None);
+}
+
+#[test]
 fn a_monitor_holds_a_desktop_whose_programs_run_in_a_pid_range_of_its_own() {
     use ui::{App as _, AppEvent as E, Request as R};
     let ai = ai::Ai::default();
