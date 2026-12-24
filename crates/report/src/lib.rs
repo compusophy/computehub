@@ -154,9 +154,9 @@ pub fn title(text: &str) -> String {
 
 /// A report's body: `text`, then a context block: the build, and with `ctx` the device, theme,
 /// windows and the last [`SHOWN`] notes. At most [`BODY_MAX`] bytes, cut in `text`: where JSON
-/// would write more than half of them for it ([`json_len`]), so the report stays under what
-/// the inbox reads (32 KB, past which it refuses and the report is dropped) whatever the text
-/// holds.
+/// would write more than half of them for it (a control char is six bytes there, a quote, a
+/// backslash or a line break two), so the report stays under what the inbox reads (32 KB, past
+/// which it refuses and the report is dropped) whatever the text holds.
 pub fn body(text: &str, ctx: Option<&Context>) -> String {
     let (mut text, mut room) = (text.trim(), BODY_MAX / 2);
     let full = |&(_, c): &(usize, char)| {
