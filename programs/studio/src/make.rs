@@ -145,7 +145,7 @@ impl Studio {
                 if ready {
                     let n = done.receipt.turns.len() as u32;
                     let line = corpus_line(&task.ask, &self.text, &task.base, n, &task.model);
-                    let _ = disk.append(CORPUS, &line);
+                    log(disk, CORPUS, &line);
                 }
                 if self.prompt.trim() == task.ask {
                     self.set_prompt("");
@@ -163,11 +163,18 @@ impl Studio {
         let lines = if version > 0 { self.text.lines().count() } else { 0 };
         let line = receipt::line(&self.path, version, lines, &done);
         self.caption = done.plan;
-        let old = disk.read(MAKES).unwrap_or_default();
-        let _ = match receipt::rotate(&old) {
-            Some(kept) => disk.write(MAKES, &(kept + &line)),
-            None => disk.append(MAKES, &line),
-        };
+        log(disk, MAKES, &line);
         self.status = (style, said);
     }
+}
+
+/// Adds `line` to the file of lines at `path` (makes.jsonl, the corpus), kept to its newest half
+/// first once it is long ([`receipt::rotate`]): the home is kept whole as one string in the
+/// browser's storage, which neither file may fill.
+fn log(disk: &mut dyn Disk, path: &str, line: &str) {
+    let old = disk.read(path).unwrap_or_default();
+    let _ = match receipt::rotate(&old) {
+        Some(kept) => disk.write(path, &(kept + line)),
+        None => disk.append(path, line),
+    };
 }

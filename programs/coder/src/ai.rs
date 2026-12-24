@@ -9,7 +9,8 @@ use crate::json::put;
 
 /// The guest's home, where made apps and the corpus go.
 pub const HOME: &str = concat!("/home/", "guest");
-/// The fine-tuning corpus: a JSON line per app that compiled.
+/// The fine-tuning corpus: a JSON line per app that compiled, the newest of them (kept short
+/// as makes.jsonl is, [`crate::receipt::rotate`]).
 pub const CORPUS: &str = concat!("/home/", "guest", "/.ai/corpus.jsonl");
 /// The model until the desktop names one.
 pub const DEFAULT_MODEL: &str = "zai/glm-5.3";

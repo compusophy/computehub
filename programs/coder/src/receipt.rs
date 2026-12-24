@@ -7,7 +7,8 @@ use crate::{Done, Outcome};
 
 /// One line per make that ended, of any outcome.
 pub const MAKES: &str = concat!("/home/", "guest", "/.ai/makes.jsonl");
-/// Past this many bytes, [`rotate`] keeps the newest half.
+/// Past this many bytes, [`rotate`] keeps the newest half: of this file, and of the corpus
+/// ([`crate::ai::CORPUS`]).
 pub const MAX_MAKES: usize = 256 * 1024;
 
 /// `model`'s list prices in nano-dollars a token, in and out, as `api/ai.mjs` has them (a test
@@ -73,8 +74,8 @@ pub fn line(path: &str, version: u32, lines: usize, done: &Done) -> String {
     o
 }
 
-/// `text` (the makes.jsonl file) kept to its newest half, from a line's start, once it is over
-/// [`MAX_MAKES`] bytes; `None` while it is not.
+/// `text` (the makes.jsonl file, or the corpus) kept to its newest half, from a line's start,
+/// once it is over [`MAX_MAKES`] bytes; `None` while it is not.
 pub fn rotate(text: &str) -> Option<String> {
     let from = text.len().checked_sub(MAX_MAKES / 2).filter(|_| text.len() > MAX_MAKES)?;
     let at = text.as_bytes()[from..].iter().position(|&b| b == b'\n')?;
