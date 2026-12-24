@@ -109,6 +109,19 @@ impl Counts {
         }
     }
 
+    /// What followed `sight` in `from`, put here as it is there, if it is not here already:
+    /// the byte that followed it first with how often, then each other byte with how often.
+    /// The same total and the same bytes with the same counts, so the sight then gives every
+    /// token here the chance it gives there ([`Counts::spread`], [`Counts::chance`]).
+    pub(crate) fn copy(&mut self, from: &Counts, sight: u64) {
+        let Some((slot, rest)) = from.find(sight) else { return };
+        if self.find(sight).is_some() {
+            return;
+        }
+        self.put(sight, slot.byte, slot.seen);
+        rest.iter().for_each(|&(byte, times)| self.put(sight, byte, times));
+    }
+
     /// These counts as bytes, `most` of them at most: the sights seen most often first (a
     /// sight seen once tells least), each as its 8 bytes, how many kinds of byte followed it
     /// less one, then each kind and how often (7 bits a byte, the low ones first).

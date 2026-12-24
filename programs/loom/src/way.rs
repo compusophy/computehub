@@ -88,6 +88,26 @@ impl<'a> Way<'a> {
         counts
     }
 
+    /// What `counts` holds for the sights this way sees in `windows`, and for no other, each
+    /// as it is there ([`Counts::copy`]): all that reading those windows by `counts` asks of
+    /// them ([`Way::chances`], or a writer's rows), so it reads them alike. One that looks
+    /// only `here` has none.
+    pub fn seen(&self, counts: &Counts, windows: &[Vec<u32>]) -> Counts {
+        let mut seen = Counts::default();
+        if self.here() {
+            return seen;
+        }
+        for w in windows {
+            let text = bytes(w);
+            let mut place = self.start();
+            for _ in 0..text.len() {
+                seen.copy(counts, self.sight(&mut place, &text));
+                self.step(&mut place, &text);
+            }
+        }
+        seen
+    }
+
     /// The chance it gives each token of each window after its first, in turn: `base` is what
     /// the plain counts give each, `counts` its own over the text learned from (for one that
     /// looks only `here`, each window is counted as it is read).

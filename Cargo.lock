@@ -282,6 +282,7 @@ dependencies = [
  "compusophy-sha",
  "compusophy-tiny",
  "compusophy-uiwire",
+ "compusophy-weave",
 ]
 
 [[package]]

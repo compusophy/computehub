@@ -33,11 +33,21 @@
 //! reads the judged text exactly as a kept card does is refused outright: the mix would weigh
 //! the same reading twice), so what is kept differs: who learns what, and which ways of
 //! looking last, is nobody's decision.
+//!
+//! **The mix keeps; the weave reads.** All of the above is by the plain mix of the node's
+//! counts and cards ([`mix`]): what it keeps, whom it credits, what it tells. What it reads
+//! and writes by is a weave of the same ([`weave`]): their chances multiplied, each raised to
+//! a weight it learns as it reads. Its figure is the bits that weave spends on the judged
+//! text ([`Node::reading`]), read from the same start every time, so that it is made of what
+//! the node holds now and nothing else. Its ways of looking read that text by counts no gift
+//! is in, as the mix's do ([`Kept`]); only its counts' row knows the gifts kept, which the
+//! gift rule holds to a tenth ([`ALL`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use look::Look;
 use tiny::{Config, Model, Ngram, Rng, Trainer};
+use weave::{Learned, Rows, Weave};
 
 use crate::card::{Body, Card, Table};
 use crate::gift::Gift;
@@ -197,15 +207,36 @@ fn stretches(chances: &[f32]) -> Vec<(f64, usize)> {
 }
 
 /// A card a node keeps, with the chance it gave each byte of the judged text, a way of
-/// looking's counts (over this node's text, and what cards lent it), and the other cards whose
-/// lent counts for the same look are folded into them.
+/// looking's counts (over this node's text, and what cards lent it, and from the gifts kept
+/// on), those of them the judged text sees, from before any gift was (what the node's
+/// reading reads it by: [`Way::seen`]), and the other cards whose lent counts for the same
+/// look are folded into them. A network, or a look at the text at hand alone, has no counts.
 #[derive(Clone, Debug)]
 pub struct Kept {
     pub name: u64,
     pub card: Card,
     judged: Vec<f32>,
     pub(crate) counts: Counts,
+    pub(crate) seen: Counts,
     pub with: Vec<(u64, Card)>,
+}
+
+/// A node's figure ([`Node::reading`]): the bits its weave spends on the text it judges by,
+/// that text's bytes, and the digest of the bits it spent on each byte ([`Weave::digest`]: two
+/// readings with one digest spent the same on every byte); and, for a writer to begin where
+/// it ended ([`Node::writer_from`]), the cards it read by and what its weave learned.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reading {
+    pub bits: f64,
+    pub bytes: usize,
+    pub digest: u64,
+    pub(crate) names: Vec<u64>,
+    pub(crate) learned: Learned,
+}
+
+/// FNV-1a: `key` with the bytes of `n` added.
+fn fnv(key: u64, n: u64) -> u64 {
+    n.to_le_bytes().iter().fold(key, |k, b| (k ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3))
 }
 
 /// The line a node is working: the card it goes on from, the training, the card's steps since
@@ -349,8 +380,9 @@ impl Node {
         }
         (self.wide, self.wide_now, self.wide_base) = (wide, None, None);
         for i in 0..self.kept.len() {
-            let (counts, judged) = self.weigh_card(&self.kept[i].card, &self.kept[i].with);
-            (self.kept[i].counts, self.kept[i].judged) = (counts, judged);
+            let (counts, seen, judged) = self.weigh_card(&self.kept[i].card, &self.kept[i].with);
+            let kept = &mut self.kept[i];
+            (kept.counts, kept.seen, kept.judged) = (counts, seen, judged);
         }
         self.settled = true;
     }
@@ -366,7 +398,8 @@ impl Node {
         out
     }
 
-    /// A way of looking's counts, and the chance it gives each byte of the judged text.
+    /// A way of looking's counts, those of them the judged text sees, and the chance it gives
+    /// each byte of the judged text.
     ///
     /// The counts are over all the text this node learns from, with those the card lends and
     /// those the cards `with` lend (a network has none). The judged text is read by those
@@ -374,8 +407,9 @@ impl Node {
     /// nothing a stranger gave. A gift is held to tell little of the held-out text as the
     /// plain counts read it ([`TELLS`], [`ALL`]), and a way of looking reads otherwise: a
     /// text written for one could tell it all of it (the held-out text with a space after
-    /// every letter, for a look that passes over spaces).
-    fn weigh_card(&self, card: &Card, with: &[(u64, Card)]) -> (Counts, Vec<f32>) {
+    /// every letter, for a look that passes over spaces). So what the judged text sees of
+    /// the counts is kept from before the gifts are folded in, for the node's reading.
+    fn weigh_card(&self, card: &Card, with: &[(u64, Card)]) -> (Counts, Counts, Vec<f32>) {
         let gifted: BTreeSet<u64> = self.gifts.values().flatten().copied().collect();
         let given = |n: &&u64| gifted.contains(*n) && !self.own_too.contains(*n);
         let (gifts, own): (Vec<&u64>, Vec<&u64>) = self.learn.iter().partition(given);
@@ -385,10 +419,11 @@ impl Node {
         let lent = card.lent().into_iter().chain(with.iter().filter_map(|w| w.1.lent()));
         lent.for_each(|table| counts.fold(&table.counts));
         let judged = self.read(card, &counts, &self.judge, &self.own);
+        let seen = way.as_ref().map_or_else(Counts::default, |w| w.seen(&counts, &self.judge));
         if let Some(way) = way.filter(|_| !gifts.is_empty()) {
             counts.fold(&way.count(gifts.iter().map(|n| &self.tape.chunks[*n])));
         }
-        (counts, judged)
+        (counts, seen, judged)
     }
 
     /// The chance `card` gives each token of each window after its first, in turn: `counts` its
@@ -418,10 +453,105 @@ impl Node {
         mix::bits(&cards)
     }
 
-    /// The bits this node's mix spends on the judged text, and that text's bytes.
+    /// The bits this node's mix spends on the judged text, and that text's bytes: what it keeps
+    /// cards by.
     pub fn bits(&mut self) -> (f64, usize) {
         self.settle();
         (self.spend(None, None), self.own.len())
+    }
+
+    /// The cards this node keeps, by their places in [`Node::kept`], in their names' order: the
+    /// order a reading's rows and every writer's pens go in, so that what a node reads by is
+    /// a function of which cards it keeps, not of when each came.
+    pub fn order(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.kept.len()).collect();
+        order.sort_by_key(|&i| self.kept[i].name);
+        order
+    }
+
+    /// The names of the cards this node keeps, in that order.
+    pub(crate) fn names(&self) -> Vec<u64> {
+        self.order().iter().map(|&i| self.kept[i].name).collect()
+    }
+
+    /// This node's figure: the bits its weave spends on the judged text, given its counts'
+    /// row and then each card's, in their names' order, before each byte, and learning from
+    /// each byte as it comes (see the top). The weave begins at its fixed start, the chunks
+    /// go in their names' order, and nothing of it is kept: it is made of what the node holds
+    /// now. Its ways of looking read by the counts no gift is in, its networks a context at a
+    /// time, as the chances it keeps cards by are made.
+    pub fn reading(&mut self) -> Reading {
+        self.settle();
+        let node = &*self;
+        let names = node.names();
+        let mut weave = Weave::new(1 + names.len());
+        let mut bits = 0.0;
+        for w in &node.judge {
+            let mut judging = node.judging(w);
+            for &t in w.get(1..).unwrap_or(&[]) {
+                weave.chances(Rows::dense(judging.each()));
+                bits += weave.came(t as u8);
+                judging.step(t as u8);
+            }
+            weave.end();
+        }
+        let (digest, learned) = (weave.digest(), weave.learned());
+        Reading { bits, bytes: node.own.len(), digest, names, learned }
+    }
+
+    /// For each of `windows` in turn, the bits this node's weave spends on it, carried from
+    /// window to window from its fixed start, and the bits its plain mix spends, from fresh at
+    /// each: as a live writer reads them (every way of looking by all the text the node
+    /// learns from, gifts too). For the lab and tests; each window begins with an end token,
+    /// as [`Tape::texts`] gives them.
+    pub fn reads_of(&mut self, windows: &[Vec<u32>]) -> Vec<(f64, f64)> {
+        self.settle();
+        let mut weave = Weave::new(1 + self.kept.len());
+        let mut out = Vec::with_capacity(windows.len());
+        for w in windows {
+            let mut writer = self.writer_with(weave);
+            let mut read = (0.0, 0.0);
+            for &t in w.iter().skip(1) {
+                let (woven, mixed) = writer.read(t as u8);
+                read = (read.0 + woven, read.1 + mixed);
+            }
+            weave = writer.into_weave();
+            out.push(read);
+        }
+        out
+    }
+
+    /// What this node's reading is made of, as one number (FNV-1a): the cards it keeps, in
+    /// their names' order, each with the cards whose lent counts it holds; the names of the
+    /// chunks it holds; the gifts it keeps; which of their chunks are its own too; and the
+    /// texts lent it. Two nodes with one key make the same reading.
+    pub fn key(&self) -> u64 {
+        let mut parts = Vec::new();
+        let order = self.order();
+        parts.push(order.len() as u64);
+        for k in order.iter().map(|&i| &self.kept[i]) {
+            parts.extend([k.name, k.with.len() as u64]);
+            parts.extend(k.with.iter().map(|w| w.0));
+        }
+        parts.push(self.tape.chunks.len() as u64);
+        parts.extend(self.tape.chunks.keys());
+        parts.push(self.gifts.len() as u64);
+        parts.extend(self.gifts.keys());
+        parts.push(self.own_too.len() as u64);
+        parts.extend(&self.own_too);
+        parts.push(self.lent.len() as u64);
+        parts.extend(self.lent.iter().map(|t| crate::tape::name(t)));
+        parts.into_iter().fold(0xcbf2_9ce4_8422_2325, fnv)
+    }
+
+    /// Keeps `card` by no rule, as a node that kept it holds it: for tests.
+    #[cfg(test)]
+    pub(crate) fn hold(&mut self, card: Card) {
+        self.settle();
+        let name = card.name();
+        let (counts, seen, judged) = self.weigh_card(&card, &[]);
+        self.seen.insert(name);
+        self.kept.push(Kept { name, card, judged, counts, seen, with: Vec::new() });
     }
 
     /// The judged text as bytes, and the bits this node's mix spends on each: where it still
@@ -451,7 +581,7 @@ impl Node {
         if let (Some(_), Some(k)) = (card.lent(), self.kept.iter().position(same)) {
             return self.fold(k, name, card);
         }
-        let (counts, judged) = self.weigh_card(&card, &[]);
+        let (counts, seen, judged) = self.weigh_card(&card, &[]);
         // A card that gives every judged byte the chance a kept card gives it is that card
         // written another way: twice in the mix it would only be weighed twice.
         if self.kept.iter().any(|k| k.judged == judged) {
@@ -479,7 +609,7 @@ impl Node {
             self.kept.remove(k);
         }
         *self.ledger.entry(card.maker.clone()).or_default() += before - after;
-        self.kept.push(Kept { name, card, judged, counts, with: Vec::new() });
+        self.kept.push(Kept { name, card, judged, counts, seen, with: Vec::new() });
         while self.kept.len() > self.limits.keep.max(1) {
             // The card whose absence costs the fewest bits.
             let cost = |k: usize| self.spend(None, Some(k));
@@ -745,7 +875,7 @@ impl Node {
         }
         let mut with = self.kept[k].with.clone();
         with.push((name, card.clone()));
-        let (counts, judged) = self.weigh_card(&self.kept[k].card, &with);
+        let (counts, seen, judged) = self.weigh_card(&self.kept[k].card, &with);
         let before = self.spend(None, None);
         let after = self.spend(Some(&judged), Some(k));
         if before - after < MARGIN * before {
@@ -753,7 +883,7 @@ impl Node {
         }
         *self.ledger.entry(card.maker.clone()).or_default() += before - after;
         let kept = &mut self.kept[k];
-        (kept.counts, kept.judged, kept.with) = (counts, judged, with);
+        (kept.counts, kept.seen, kept.judged, kept.with) = (counts, seen, judged, with);
         self.told.push(name);
         true
     }

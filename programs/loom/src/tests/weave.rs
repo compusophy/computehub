@@ -1,0 +1,276 @@
+//! The node's reading by its weave ([`Node::reading`]): what it reads in, by which rows, and
+//! that it is made of what the node holds now and of nothing a gift taught a way of looking.
+
+use weave::Weave;
+
+use super::{LIMITS, card, named, sent};
+use crate::card::Card;
+use crate::gift::Gift;
+use crate::node::FOUND;
+use crate::tape::Use;
+use crate::{Limits, Node, VOCAB};
+
+/// The node of the writer's test: texts with names of their own, as a node learns them, with
+/// the ways of looking and the network it keeps of forty tries.
+fn named_node() -> Node {
+    let mut node = Node::new("a", Limits { keep: 6, ..LIMITS }, 3, 1);
+    node.looks = true;
+    (0..200).for_each(|i| node.learn(&named(i)));
+    assert!(node.hear(card(5)) || node.work(30) || !node.kept.is_empty() || node.propose());
+    (0..40).for_each(|_| _ = node.propose());
+    node
+}
+
+/// The windows a node judges by, as it holds them.
+fn judged(node: &Node) -> Vec<Vec<u32>> {
+    node.tape.texts(Use::Judge, node.limits.judge)
+}
+
+/// The bits a product of `node`'s judging rows spends on what it judges, each row raised to
+/// the same weight (one over their number), learning nothing.
+fn equal_product(node: &Node) -> f64 {
+    let mut bits = 0.0;
+    for w in &judged(node) {
+        let mut j = node.judging(w);
+        for &t in &w[1..] {
+            let rows = j.each().to_vec();
+            let n = rows.len() / VOCAB;
+            let s: Vec<f64> = (0..256)
+                .map(|b| (0..n).map(|r| f64::from(rows[r * VOCAB + b]).ln() / n as f64).sum())
+                .collect();
+            let top = s.iter().fold(f64::MIN, |a, b| a.max(*b));
+            let all: f64 = s.iter().map(|s| (s - top).exp()).sum();
+            bits -= ((s[t as usize] - top).exp() / all).log2();
+            j.step(t as u8);
+        }
+    }
+    bits
+}
+
+#[test]
+fn the_weave_reads_in_fewer_bits_than_the_mix() {
+    let mut node = named_node();
+    let (mix, bytes) = node.bits();
+    let reading = node.reading();
+    let product = equal_product(&node);
+    // (0.789 of the mix's bits, and 0.567 of a product's whose weights learn nothing.)
+    assert_eq!(reading.bytes, bytes);
+    assert!(reading.bits <= 0.9 * mix, "{} against the mix's {mix}", reading.bits);
+    assert!(reading.bits <= 0.9 * product, "{} against a product's {product}", reading.bits);
+}
+
+#[test]
+fn the_judged_rows_are_the_rows_a_writer_makes_where_no_gift_is() {
+    // Ways of looking at all the text learned from and at the text at hand alone, and a
+    // network whose context is shorter than a judged text: no gift.
+    let build = |network: bool| {
+        let mut node = Node::new("a", Limits { keep: 8, ..LIMITS }, 3, 1);
+        node.looks = true;
+        (0..200).for_each(|i| node.learn(&named(i)));
+        for look in [FOUND[0], FOUND[1], FOUND[2], FOUND[3], FOUND[6]] {
+            node.hold(sent(look));
+        }
+        if network {
+            node.hold(card(5));
+        }
+        node.bits();
+        node
+    };
+    let node = build(true);
+    let here = node.kept.iter().filter(|k| k.card.look().is_some_and(|l| l.here)).count();
+    assert!(here >= 2 && node.kept.iter().any(|k| k.card.net().is_some()));
+    let net = 1 + node.order().iter().position(|&i| node.kept[i].card.net().is_some()).unwrap();
+    let (mut bytes, mut worst) = (0, 0.0f32);
+    for w in &judged(&node) {
+        let (mut judging, mut live) = (node.judging(w), node.live(Weave::new(1)));
+        for &t in &w[1..] {
+            let (a, b) = (judging.each().to_vec(), live.each().to_vec());
+            for (r, (a, b)) in a.chunks_exact(VOCAB).zip(b.chunks_exact(VOCAB)).enumerate() {
+                if r == net {
+                    let apart = a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0, f32::max);
+                    worst = worst.max(apart);
+                } else {
+                    assert!(a == b, "row {r} at byte {bytes}");
+                }
+            }
+            judging.step(t as u8);
+            live.step(t as u8);
+            bytes += 1;
+        }
+    }
+    // (Natively they are the same to the last bit.)
+    assert!(bytes > 1000 && worst <= 1e-6, "the network's rows are {worst} apart");
+    // Without the network: the reading is what live writers read with one weave carried from
+    // text to text, to the last bit, and what the lab's reads say.
+    let mut node = build(false);
+    let reading = node.reading();
+    let mut weave = Weave::new(1 + node.kept.len());
+    let mut bits = 0.0;
+    for w in &judged(&node) {
+        let mut writer = node.writer_with(weave);
+        w[1..].iter().for_each(|&t| bits += writer.read(t as u8).0);
+        weave = writer.into_weave();
+    }
+    assert_eq!(bits.to_bits(), reading.bits.to_bits());
+    let windows = judged(&node);
+    let read: f64 = node.reads_of(&windows).iter().map(|r| r.0).sum();
+    assert!((read - reading.bits).abs() <= 1e-12 * reading.bits, "{read} {}", reading.bits);
+}
+
+#[test]
+fn a_gift_never_moves_what_the_weave_reads_by() {
+    use crate::gift::GIFT;
+    // As a gift never moves what a card is judged by (see that test): what every device holds
+    // out, spelled with a space after every byte, kept whatever the rule says; and a look
+    // written for it, which passes over spaces, held by both nodes.
+    let (mut plain, mut given) = (Node::new("n", LIMITS, 3, 1), Node::new("n", LIMITS, 3, 1));
+    for i in 0..300 {
+        plain.learn_public(&named(i));
+        given.learn_public(&named(i));
+    }
+    let held: Vec<u8> = given.tape.of(Use::Judge).flat_map(|c| c.1.clone()).collect();
+    let spelled: Vec<u8> = held.iter().flat_map(|b| [*b, b' ']).collect();
+    let gifts = spelled.chunks(GIFT).filter_map(|part| Gift::new("id9 A stranger", part));
+    assert!(gifts.filter(|g| given.take_if(g, |_| true)).count() >= 1);
+    let look = sent("r = b == ' ' ? r : r << 8 | b; see r & 16777215 @tape");
+    plain.hold(look.clone());
+    given.hold(look);
+    // The figure: the gift reaches it only by the counts' row.
+    let (a, b) = (plain.reading().bits, given.reading().bits);
+    // What a live writer reads, by all the text learned from: the gift told the look.
+    let windows = judged(&plain);
+    let live = |n: &mut Node| n.reads_of(&windows).iter().map(|r| r.0).sum::<f64>();
+    let (c, d) = (live(&mut plain), live(&mut given));
+    // (1.026 and 0.686 of the bits without the gift.)
+    assert!(b > 0.97 * a, "the figure {b} with the gift, {a} without");
+    assert!(d < 0.85 * c, "a writer's {d} with the gift, {c} without");
+    // Forgotten, the gift leaves the figure as it was.
+    for name in given.gifts.keys().copied().collect::<Vec<_>>() {
+        assert!(given.forget(name));
+    }
+    let b = given.reading().bits;
+    assert!((b - a).abs() <= 1e-9 * a, "{b} after forgetting, {a} never given");
+}
+
+#[test]
+fn a_gift_moves_the_weave_little_more_than_the_counts() {
+    use crate::node::Taken;
+    // Honest gifts: apps of the kind every device reads, which teach the counts something of
+    // the judged text. What the weave reads it at moves by little more than what the counts
+    // alone read it at.
+    let mut node = Node::new("n", Limits { keep: 6, ..LIMITS }, 3, 1);
+    node.looks = true;
+    (0..100).for_each(|i| node.learn_public(&named(i)));
+    FOUND.iter().take(6).for_each(|look| node.hold(sent(look)));
+    let (read, counts) = (node.reading().bits, node.counts_bits());
+    let app = |i: usize| (i..i + 4).flat_map(named).collect::<Vec<u8>>();
+    let gift = |k: usize| Gift::new("id9 A stranger", &app(5000 + 4 * k)).expect("a text");
+    let kept = (0..24).filter(|&k| node.take(&gift(k)) == Taken::Kept).count();
+    let (read2, counts2) = (node.reading().bits, node.counts_bits());
+    let (moved, by_counts) = ((read2 - read) / read, (counts2 - counts) / counts);
+    // (Fifteen kept: the weave's bits 3.71% fewer, the counts' 2.41%: 1.54 times.)
+    println!("{kept} gifts kept: the weave moved {moved}, the counts {by_counts}");
+    assert!(kept >= 4 && by_counts.abs() > 0.002, "{kept} kept, the counts moved {by_counts}");
+    assert!(moved.abs() <= 2.0 * by_counts.abs() + 0.002, "{moved} against {by_counts}");
+}
+
+#[test]
+fn the_figure_hangs_on_the_set_not_the_order() {
+    let node = |looks: &[&str]| {
+        let mut n = Node::new("n", Limits { keep: 8, ..LIMITS }, 3, 1);
+        (0..200).for_each(|i| n.learn(&named(i)));
+        looks.iter().for_each(|l| n.hold(sent(l)));
+        n
+    };
+    let five = [FOUND[0], FOUND[1], FOUND[2], FOUND[4], FOUND[5]];
+    let mut turned = five;
+    turned.reverse();
+    turned.swap(1, 3);
+    let (mut a, mut b) = (node(&five), node(&turned));
+    let names = |n: &Node| n.kept.iter().map(|k| k.name).collect::<Vec<_>>();
+    assert_ne!(names(&a), names(&b));
+    assert_eq!(a.key(), b.key());
+    let (x, y) = (a.reading(), b.reading());
+    assert_eq!((x.bits.to_bits(), x.digest), (y.bits.to_bits(), y.digest));
+    assert_eq!(x, y);
+    // And another set is another key.
+    assert_ne!(node(&five[..4]).key(), a.key());
+}
+
+#[test]
+fn a_reading_is_made_of_what_the_node_holds_now() {
+    // A node that keeps, swaps a card into its parent's place, lets one go for room, keeps a
+    // gift, forgets it and learns new text, against a node built afresh to hold the same at
+    // each step: their readings, to the last bit.
+    let public: Vec<Vec<u8>> = (0..240).map(named).collect();
+    let own: Vec<Vec<u8>> = (600..660).map(named).collect();
+    let limits = Limits { keep: 3, ..LIMITS };
+    let afresh = |own: &[Vec<u8>], gifts: &[Gift], cards: &[Card]| {
+        let mut n = Node::new("n", limits, 3, 1);
+        public.iter().for_each(|t| n.learn_public(t));
+        own.iter().for_each(|t| n.learn(t));
+        gifts.iter().for_each(|g| assert!(n.take_if(g, |_| true)));
+        cards.iter().for_each(|c| n.hold(c.clone()));
+        n
+    };
+    let cards = |n: &Node| n.kept.iter().map(|k| k.card.clone()).collect::<Vec<_>>();
+    let same = |node: &mut Node, own: &[Vec<u8>], gifts: &[Gift], what: &str| {
+        let mut other = afresh(own, gifts, &cards(node));
+        let (x, y) = (node.reading(), other.reading());
+        assert_eq!((x.bits.to_bits(), x.digest), (y.bits.to_bits(), y.digest), "{what}");
+        assert_eq!(node.key(), other.key(), "{what}");
+    };
+    let mut node = afresh(&own[..30], &[], &[]);
+    // Kept: a look at the word being written, in the text at hand.
+    let weak = sent("see word @here");
+    assert!(node.hear(weak.clone()));
+    same(&mut node, &own[..30], &[], "a card kept");
+    // A card grown from it that reads far better takes its place.
+    let strong = Card { parent: weak.name(), ..sent("see last & 65535 @here") };
+    assert!(node.hear(strong.clone()));
+    assert!(node.kept.iter().all(|k| k.name != weak.name()), "{:?}", cards(&node));
+    same(&mut node, &own[..30], &[], "a card in its parent's place");
+    // More than it can hold: the one it would miss least goes.
+    let held = node.kept.len();
+    let kept = FOUND.iter().filter(|l| node.hear(sent(l))).count();
+    assert!(held + kept > 3 && node.kept.len() == 3, "{held} held, {kept} kept");
+    same(&mut node, &own[..30], &[], "a card let go");
+    // A gift kept, which every way of looking counts from then on.
+    let gift = Gift::new("id9 A stranger", &(7000..7004).flat_map(named).collect::<Vec<_>>());
+    let gift = gift.expect("a text");
+    assert!(node.take_if(&gift, |_| true));
+    same(&mut node, &own[..30], std::slice::from_ref(&gift), "a gift kept");
+    assert!(node.forget(gift.name()));
+    same(&mut node, &own[..30], &[], "a gift forgotten");
+    own[30..].iter().for_each(|t| node.learn(t));
+    same(&mut node, &own, &[], "new text");
+}
+
+/// `cargo test --release -p compusophy-loom -- --ignored --nocapture how_long_a_reading`: what
+/// a reading costs on the page's seed, natively, and its bits as they stand, with the ways of
+/// looking `TRIES` (40) tries keep.
+#[test]
+#[ignore]
+fn how_long_a_reading_takes() {
+    let seed = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/tape/seed.txt");
+    let seed = std::fs::read_to_string(seed).expect("the page's seed");
+    let tries = std::env::var("TRIES").ok().and_then(|t| t.parse().ok()).unwrap_or(40);
+    let mut node = Node::new("n", crate::member::LIMITS, 7, 1);
+    node.looks = true;
+    seed.split("\n\u{c}\n").filter(|t| !t.is_empty()).for_each(|t| node.learn_public(t.as_bytes()));
+    (0..tries).for_each(|_| _ = node.propose());
+    let (mix, bytes) = node.bits();
+    let start = std::time::Instant::now();
+    let reading = node.reading();
+    let took = start.elapsed().as_secs_f64();
+    println!(
+        "{:.1} us a byte, {} bytes, {} cards: {:.4} bits a byte (the mix {:.4}); {:#018x} {:#018x}",
+        took * 1e6 / bytes as f64,
+        bytes,
+        node.kept.len(),
+        reading.bits / bytes as f64,
+        mix / bytes as f64,
+        reading.bits.to_bits(),
+        reading.digest
+    );
+}

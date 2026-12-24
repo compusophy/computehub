@@ -3,8 +3,14 @@
 //! mix, and a text is written by drawing from them, a byte at a time. What it writes is what
 //! it has learned to expect: nothing here knows more than the reading does, and the bits a
 //! writer spends on a text it is given are the bits the node's mix spends reading it.
+//!
+//! A writer's rows are the node's counts' and then each card's it keeps, in their names'
+//! order ([`Node::order`]). A judging writer ([`Node::judging`]) reads a text the node judges
+//! by with the rows its figure is read by ([`Node::reading`]): its ways of looking by the
+//! counts no gift is in, its networks a context block at a time.
 
 use tiny::{Acts, EOS, Model, Rng};
+use weave::{Rows, Weave};
 
 use crate::card::{Body, LEAST};
 use crate::counts::Counts;
@@ -15,10 +21,11 @@ use crate::{VOCAB, mix};
 /// The most bytes a writer draws again in the place of one refused.
 pub const REFUSALS: usize = 24;
 
-/// A card the node keeps, where the text being written stands: a network and its working
-/// room, or a way of looking.
+/// A card the node keeps, where the text being written stands: a network, its working room,
+/// and where the block its last forward pass read begins (a judging writer's, which reads a
+/// text it knows a context at a time); or a way of looking.
 enum Pen<'a> {
-    Net(&'a Model, Box<Acts>),
+    Net(&'a Model, Box<Acts>, Option<usize>),
     Way(Box<Looking<'a>>),
 }
 
@@ -45,25 +52,64 @@ pub struct Writer<'a> {
     rows: Vec<f32>,
     sights: Vec<u64>,
     fresh: bool,
+    /// The node's weave, as it reads the text; and whether it was given this place's rows.
+    weave: Weave,
+    woven: bool,
+    /// The text a judging writer reads, known whole.
+    given: Option<&'a [u32]>,
+}
+
+/// A way of looking at the start of a text, by the counts `tape`.
+fn looking<'a>(way: Way<'a>, tape: &'a Counts) -> Pen<'a> {
+    let (place, here) = (way.start(), Counts::default());
+    Pen::Way(Box::new(Looking { way, place, here, tape }))
 }
 
 impl Node {
+    /// Every card this node keeps as a pen, in their names' order: a judging writer's ways of
+    /// looking read the counts no gift is in, a live writer's all the counts.
+    fn pens(&self, judging: bool) -> Vec<Pen<'_>> {
+        let pen = |i: usize| {
+            let k = &self.kept[i];
+            let tape = if judging { &k.seen } else { &k.counts };
+            match &k.card.body {
+                Body::Net(model) => Pen::Net(model, Box::new(Acts::new(&model.cfg)), None),
+                Body::Method(m) => looking(Way::Method(m), tape),
+                Body::Look(l) | Body::Lent(l, _) => looking(Way::Look(look::Code::new(l)), tape),
+            }
+        };
+        self.order().into_iter().map(pen).collect()
+    }
+
+    /// A live writer at the start of a text, reading and writing by `weave` (the node
+    /// settled).
+    pub(crate) fn live(&self, weave: Weave) -> Writer<'_> {
+        Writer::new(self, self.pens(false), weave, None)
+    }
+
+    /// A judging writer: one that reads `window` (a text this node judges by: an end token,
+    /// then its bytes) with the rows its figure is read by ([`Node::reading`]). It moves no
+    /// weights: it is stepped along the text ([`Writer::step`]) and asked for its rows.
+    pub(crate) fn judging<'a>(&'a self, window: &'a [u32]) -> Writer<'a> {
+        Writer::new(self, self.pens(true), Weave::new(0), Some(window))
+    }
+
     /// A writer of this node's mix, at the start of a text.
     pub fn writer(&mut self) -> Writer<'_> {
         self.settle();
-        let node = &*self;
-        let pens: Vec<Pen> = node
-            .kept
-            .iter()
-            .filter_map(|k| match (&k.card.body, Way::of(&k.card)) {
-                (Body::Net(model), _) => Some(Pen::Net(model, Box::new(Acts::new(&model.cfg)))),
-                (_, Some(way)) => {
-                    let (place, here) = (way.start(), Counts::default());
-                    Some(Pen::Way(Box::new(Looking { way, place, here, tape: &k.counts })))
-                }
-                _ => None,
-            })
-            .collect();
+        let rows = 1 + self.kept.len();
+        self.live(Weave::new(rows))
+    }
+
+    /// A writer at the start of a text whose weave goes on from `weave`.
+    pub(crate) fn writer_with(&mut self, weave: Weave) -> Writer<'_> {
+        self.settle();
+        self.live(weave)
+    }
+}
+
+impl<'a> Writer<'a> {
+    fn new(node: &'a Node, pens: Vec<Pen<'a>>, weave: Weave, given: Option<&'a [u32]>) -> Self {
         let n = pens.len() + 1;
         Writer {
             node,
@@ -74,11 +120,12 @@ impl Node {
             weights: vec![1.0 / n as f64; n],
             rows: vec![0.0; n * VOCAB],
             fresh: false,
+            weave,
+            woven: false,
+            given,
         }
     }
-}
 
-impl Writer<'_> {
     /// The text so far.
     pub fn text(&self) -> &[u8] {
         &self.text
@@ -95,11 +142,21 @@ impl Writer<'_> {
         let pens = self.pens.iter_mut().zip(rest.chunks_exact_mut(VOCAB));
         for ((pen, row), sight) in pens.zip(&mut self.sights) {
             match pen {
-                Pen::Net(model, acts) => {
-                    // As a card reads a long text: a context at a time.
+                Pen::Net(model, acts, block) => {
+                    // As a card reads a long text: a context at a time. A text known whole
+                    // is read a block at once, as the card's chances on it are made; else
+                    // the block so far, again at every token.
                     let (n, ctx) = (self.tokens.len(), model.cfg.ctx.max(1));
                     let from = (n - 1) / ctx * ctx;
-                    model.forward(acts, &self.tokens[from..], None);
+                    match self.given {
+                        Some(text) if *block != Some(from) => {
+                            let end = (from + ctx).min(text.len().saturating_sub(1)).max(from);
+                            model.forward(acts, text.get(from..end).unwrap_or(&[]), None);
+                            *block = Some(from);
+                        }
+                        Some(_) => {}
+                        None => _ = model.forward(acts, &self.tokens[from..], None),
+                    }
                     let at = (n - 1 - from) * VOCAB;
                     match acts.probs().get(at..at + VOCAB) {
                         Some(probs) => row.copy_from_slice(probs),
@@ -117,6 +174,14 @@ impl Writer<'_> {
         self.fresh = true;
     }
 
+    /// The chance each one gives every next token, where the text stands: the node's counts
+    /// first, then each card it keeps in their names' order, a row of [`VOCAB`] each (the 256
+    /// bytes, then the end of the text). What the mix and the weave are made of.
+    pub fn each(&mut self) -> &[f32] {
+        self.look();
+        &self.rows
+    }
+
     /// The chance the mix gives every next token, where the text stands: the 256 bytes, then
     /// the end of the text.
     pub fn spread(&mut self) -> Vec<f32> {
@@ -131,6 +196,27 @@ impl Writer<'_> {
     /// `byte` is the next byte, written or given: the bits the mix spent on it. Every card's
     /// weight moves by the chance it gave it, as when the node reads.
     pub fn push(&mut self, byte: u8) -> f64 {
+        let bits = self.mix(byte);
+        self.step(byte);
+        bits
+    }
+
+    /// `byte` is the next byte, given: the bits the weave spent on it, which learns from it,
+    /// and the bits the mix spent, whose weights move.
+    pub(crate) fn read(&mut self, byte: u8) -> (f64, f64) {
+        self.look();
+        if !self.woven {
+            self.weave.chances(Rows::dense(&self.rows));
+        }
+        let woven = self.weave.came(byte);
+        let mixed = self.mix(byte);
+        self.step(byte);
+        (woven, mixed)
+    }
+
+    /// The bits the mix spends on `byte`, here: every card's weight moves by the chance it
+    /// gave it.
+    fn mix(&mut self, byte: u8) -> f64 {
         self.look();
         let n = self.weights.len();
         let gave = |i: usize| f64::from(self.rows[i * VOCAB + usize::from(byte)]);
@@ -139,6 +225,13 @@ impl Writer<'_> {
             .map(|i| (1.0 - mix::SHARE) * self.weights[i] * gave(i) / all + mix::SHARE / n as f64)
             .collect();
         self.weights = moved;
+        -all.log2()
+    }
+
+    /// `byte` is the next byte: the text and every way of looking go on past it, and nothing
+    /// else moves (a judging writer is stepped so).
+    pub(crate) fn step(&mut self, byte: u8) {
+        self.look();
         self.text.push(byte);
         self.tokens.push(u32::from(byte));
         for (pen, sight) in self.pens.iter_mut().zip(&self.sights) {
@@ -149,8 +242,13 @@ impl Writer<'_> {
                 l.way.step(&mut l.place, &self.text);
             }
         }
-        self.fresh = false;
-        -all.log2()
+        (self.fresh, self.woven) = (false, false);
+    }
+
+    /// The text ended: the weave as it stands, for the next text to go on from.
+    pub(crate) fn into_weave(mut self) -> Weave {
+        self.weave.end();
+        self.weave
     }
 
     /// The next byte, drawn and written: the likeliest at `heat` 0, else by chance, each
