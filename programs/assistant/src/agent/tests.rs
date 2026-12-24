@@ -507,6 +507,30 @@ fn the_screen_reads_as_text_whose_refs_last_the_session() {
 }
 
 #[test]
+fn a_ref_is_never_given_twice_however_long_the_session() {
+    // A long session: 4,095 widgets seen, the first of them still on the screen in w1, over
+    // w2 with two more. The table is full at the second: the numbering started over there, in
+    // the middle of the screen, so that widget and w1's were both e1, and a press of e1 meant
+    // for w2 went to w1.
+    let mut refs = Refs::default();
+    assert_eq!(refs.of(1, 1), 1);
+    (1..4095).for_each(|i| _ = refs.of(9, i));
+    let hit = |(k, &id): (usize, &u32)| Hit { id, sense: 0, rect: [10, 40 * k as i16, 300, 30] };
+    let win = |id, hits: &[u32]| Win {
+        id,
+        hits: hits.iter().enumerate().map(hit).collect(),
+        ..Win::default()
+    };
+    let scene = Scene { focus: 1, wins: vec![win(1, &[1]), win(2, &[7, 8])], ..Scene::default() };
+    let ns = |refs: &mut Refs| render(&scene, refs, 0).1.iter().map(|e| e.n).collect::<Vec<_>>();
+    assert_eq!(ns(&mut refs), [1, 4096, 4097]);
+    // Room was made by forgetting the oldest, w1's: it has a new number on the next screen, the
+    // others keep theirs, and the old number names nothing again.
+    assert_eq!(ns(&mut refs), [4098, 4096, 4097]);
+    assert_eq!([refs.get(1), refs.get(4097), refs.get(4099)], [None, Some((2, 8)), None]);
+}
+
+#[test]
 fn failures_go_back_coded_and_three_end_the_task() {
     // A ref not on the screen: the model hears why, coded, never acting; the third ends it.
     let (mut d, mut a) = (desk(), Agent::default());

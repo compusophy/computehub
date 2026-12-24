@@ -33,29 +33,36 @@ pub const SWITCH: (u8, u8) = (3, 2);
 pub const TEXTBOX: u8 = 5;
 pub const FOCUSED: u8 = 4;
 pub const TAB: u8 = 2;
-/// The most refs a session keeps; past it they start over.
+/// The most refs a session keeps; past it the oldest is forgotten for each new one, and its
+/// number with it: a number is never given twice, so no two elements of a screen share one and
+/// a ref from an old screen never comes to name another widget.
 const MAX_REFS: usize = 4096;
 
-/// The session's refs: `e<n>` is entry `n - 1`, a window and the id its app gives a widget.
+/// The session's refs, each a window and the id its app gives a widget: `e<n>` is the one kept
+/// at `n - 1` less those forgotten before it (`gone`).
 #[derive(Debug, Default)]
-pub struct Refs(Vec<(u32, u32)>);
+pub struct Refs {
+    gone: usize,
+    kept: Vec<(u32, u32)>,
+}
 
 impl Refs {
     /// The ref number of widget `id` of window `win`, new if it has none.
     pub fn of(&mut self, win: u32, id: u32) -> usize {
-        if let Some(i) = self.0.iter().position(|r| *r == (win, id)) {
-            return i + 1;
+        if let Some(i) = self.kept.iter().position(|r| *r == (win, id)) {
+            return self.gone + i + 1;
         }
-        if self.0.len() >= MAX_REFS {
-            self.0.clear();
+        if self.kept.len() >= MAX_REFS {
+            self.kept.remove(0);
+            self.gone += 1;
         }
-        self.0.push((win, id));
-        self.0.len()
+        self.kept.push((win, id));
+        self.gone + self.kept.len()
     }
 
     /// The window and widget `e<n>` names.
     pub fn get(&self, n: usize) -> Option<(u32, u32)> {
-        self.0.get(n.checked_sub(1)?).copied()
+        self.kept.get(n.checked_sub(self.gone + 1)?).copied()
     }
 }
 
