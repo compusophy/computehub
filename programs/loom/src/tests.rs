@@ -584,6 +584,33 @@ fn how_long_a_count_takes() {
 }
 
 #[test]
+fn what_a_writer_says_of_a_run_of_bytes_is_what_it_would_say_a_byte_at_a_time() {
+    let mut node = Node::new("n", Limits { most: 0, keep: 6, judge: 4000 }, 5, 1);
+    node.looks = true;
+    for k in 0..60 {
+        node.learn(format!("state n{k} = {};\nlabel \"n {k}\" + n{k};\n", k * 7).as_bytes());
+    }
+    (0..40).for_each(|_| _ = node.propose());
+    assert!(!node.kept.is_empty());
+    let mut w = node.writer();
+    b"state n4 = 28;\nlab".iter().for_each(|b| _ = w.push(*b));
+    // Every byte alone: the spread, whose bytes and end make one.
+    let bytes: Vec<[u8; 1]> = (0..=255).map(|b| [b]).collect();
+    let alone = w.ahead(&bytes.iter().map(|b| &b[..]).collect::<Vec<_>>()).expect("no network");
+    let spread = w.spread();
+    assert!(alone.iter().zip(&spread).all(|(a, s)| (a - f64::from(*s)).abs() < 1e-5));
+    // A run and every byte after it: the run's own chance, shared out (but for the end's).
+    let after: Vec<Vec<u8>> = (0..=255).map(|b| [&b"el "[..], &[b]].concat()).collect();
+    let mut runs: Vec<&[u8]> = after.iter().map(Vec::as_slice).collect();
+    runs.insert(100, b"el ");
+    let mut said = w.ahead(&runs).expect("no network");
+    let run = said.remove(100);
+    let all: f64 = said.iter().sum();
+    assert!(run > 0.0 && all <= run * 1.0001 && all > run * 0.9, "{all} of {run}");
+    assert_eq!(w.text(), b"state n4 = 28;\nlab", "the text stands where it stood");
+}
+
+#[test]
 fn the_loom_writes_by_the_mix_it_reads_by() {
     // Texts with names of their own, as a node learns them, with a network and ways kept.
     let named = |i: usize| {

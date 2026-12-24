@@ -22,6 +22,7 @@ pub mod corpus;
 pub mod measure;
 #[cfg(test)]
 mod tests;
+pub mod token;
 
 use std::path::PathBuf;
 

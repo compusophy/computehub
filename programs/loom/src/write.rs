@@ -128,6 +128,81 @@ impl Writer<'_> {
         out
     }
 
+    /// The chance the mix gives each of `runs` of being what comes next, read a byte at a time
+    /// from where the text stands, which stays there: a run's chance is its bytes' multiplied,
+    /// the cards weighed as they are now. (What a language model's tokens are asked of a node
+    /// by.) None if a network is kept: only counts and ways of looking are asked ahead.
+    pub fn ahead(&self, runs: &[&[u8]]) -> Option<Vec<f64>> {
+        let ways = |p: &Pen| match p {
+            Pen::Net(..) => None,
+            Pen::Way(l) => Some(l.place.clone()),
+        };
+        let places: Vec<Place> = self.pens.iter().map(ways).collect::<Option<_>>()?;
+        let mut order: Vec<usize> = (0..runs.len()).collect();
+        order.sort_by_key(|&i| runs[i]);
+        let mut out = vec![vec![1.0; self.weights.len()]; runs.len()];
+        let (mut text, mut tokens) = (self.text.clone(), self.tokens.clone());
+        self.branch(runs, &order, 0, places, (&mut text, &mut tokens), &mut out);
+        let mixed = |gave: &Vec<f64>| self.weights.iter().zip(gave).map(|(w, p)| w * p).sum();
+        Some(out.iter().map(mixed).collect())
+    }
+
+    /// The runs of `order` (sorted, alike in their first `depth` bytes, which `so_far` ends
+    /// with): each card's chance for the byte after those, into what it gave each run.
+    fn branch(
+        &self,
+        runs: &[&[u8]],
+        order: &[usize],
+        depth: usize,
+        mut places: Vec<Place>,
+        so_far: (&mut Vec<u8>, &mut Vec<u32>),
+        out: &mut [Vec<f64>],
+    ) {
+        let (text, tokens) = so_far;
+        // Runs that end here come first, and are done.
+        let done = order.iter().take_while(|&&i| runs[i].len() == depth).count();
+        let mut rest = &order[done..];
+        if rest.is_empty() {
+            return;
+        }
+        let sights: Vec<u64> = (self.pens.iter().zip(&mut places))
+            .map(|(pen, place)| match pen {
+                Pen::Way(l) => l.way.sight(place, text),
+                Pen::Net(..) => 0,
+            })
+            .collect();
+        while let Some(&first) = rest.first() {
+            let byte = runs[first][depth];
+            let same = rest.iter().take_while(|&&i| runs[i][depth] == byte).count();
+            let base = (self.node.counts.prob(tokens, u32::from(byte)) as f32).max(LEAST);
+            let gave = self.pens.iter().zip(&sights).map(|(pen, sight)| match pen {
+                Pen::Way(l) => {
+                    let seen = if l.way.here() { &l.here } else { l.tape };
+                    f64::from(seen.chance(*sight, byte, base).max(LEAST))
+                }
+                Pen::Net(..) => f64::from(base),
+            });
+            let gave: Vec<f64> = std::iter::once(f64::from(base)).chain(gave).collect();
+            for &i in &rest[..same] {
+                out[i].iter_mut().zip(&gave).for_each(|(o, g)| *o *= g);
+            }
+            if rest[..same].iter().any(|&i| runs[i].len() > depth + 1) {
+                text.push(byte);
+                tokens.push(u32::from(byte));
+                let mut next = places.clone();
+                for (pen, place) in self.pens.iter().zip(&mut next) {
+                    if let Pen::Way(l) = pen {
+                        l.way.step(place, text);
+                    }
+                }
+                self.branch(runs, &rest[..same], depth + 1, next, (text, tokens), out);
+                text.pop();
+                tokens.pop();
+            }
+            rest = &rest[same..];
+        }
+    }
+
     /// `byte` is the next byte, written or given: the bits the mix spent on it. Every card's
     /// weight moves by the chance it gave it, as when the node reads.
     pub fn push(&mut self, byte: u8) -> f64 {
