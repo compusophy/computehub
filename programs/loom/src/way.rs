@@ -89,7 +89,7 @@ impl<'a> Way<'a> {
     }
 
     /// What `counts` holds for the sights this way sees in `windows`, and for no other, each
-    /// as it is there ([`Counts::copy`]): all that reading those windows by `counts` asks of
+    /// as it is there (`Counts::copy`): all that reading those windows by `counts` asks of
     /// them ([`Way::chances`], or a writer's rows), so it reads them alike. One that looks
     /// only `here` has none.
     pub fn seen(&self, counts: &Counts, windows: &[Vec<u32>]) -> Counts {

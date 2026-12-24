@@ -10,7 +10,7 @@
 //! them by, is beside it ([`Writer::mixed`]).
 //!
 //! A writer's rows are the node's counts' and then each card's it keeps, in their names'
-//! order ([`Node::order`]). A judging writer ([`Node::judging`]) reads a text the node judges
+//! order ([`Node::order`]). A judging writer (`Node::judging`) reads a text the node judges
 //! by with the rows its figure is read by ([`Node::reading`]): its ways of looking by the
 //! counts no gift is in, its networks a context block at a time.
 
