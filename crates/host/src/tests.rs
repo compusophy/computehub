@@ -724,6 +724,41 @@ fn a_keyboard_that_shortens_the_page_squeezes_free_windows_until_it_goes() {
 }
 
 #[test]
+fn a_keyboard_gone_every_window_returns_to_the_size_it_had_whatever_it_was() {
+    // Welcome maximized, the terminal snapped right, a third window minimized, a fourth
+    // minimized while maximized, and the person typing in a fifth, free: every one of them has
+    // a size to return to, and the keyboard shortens them all.
+    let (mut h, _, _) = host();
+    for name in ["files", "about", "page"] {
+        h.open(name, Some((700, 500)), &mut Response::default());
+    }
+    let (maximize, minimize) = (|n| Cmd::Maximize(WinId(n)), |n| Cmd::Minimize(WinId(n)));
+    let snap = Cmd::SnapTo { win: WinId(2), snap: Snap::Right };
+    for cmd in [maximize(1), snap, minimize(3), maximize(4), minimize(4), Cmd::Focus(WinId(5))] {
+        h.apply(cmd);
+    }
+    let sizes =
+        |h: &Host| (1..=5).map(|n| h.wm().normal_rect(WinId(n)).unwrap()).collect::<Vec<_>>();
+    let (before, hash) = (sizes(&h), h.wm().state_hash());
+    let (area, page) = (|t: f32| Rect::new(0, 32, 1280, t as i32 - 116), |t| (1280.0, t));
+    // The keyboard comes, grows a bar, and goes: each is as it was (only the free one that
+    // showed was), and nothing else of any window has changed.
+    h.resize((page(800.0), page(450.0)), area(450.0), true);
+    assert!(sizes(&h).iter().zip(&before).all(|(now, was)| now.h < was.h), "{:?}", sizes(&h));
+    h.resize((page(450.0), page(420.0)), area(420.0), true);
+    h.resize((page(420.0), page(800.0)), area(800.0), true);
+    assert_eq!((sizes(&h), h.wm().state_hash()), (before.clone(), hash));
+    // One the person restored while the keyboard was up comes back too; one resized then
+    // stays as it was put.
+    h.resize((page(800.0), page(450.0)), area(450.0), true);
+    let put = Rect::new(40, 60, 500, 300);
+    let _ = (h.apply(Cmd::Restore(WinId(1))), h.apply(Cmd::Resize { win: WinId(5), rect: put }));
+    h.resize((page(450.0), page(800.0)), area(800.0), true);
+    assert_eq!(sizes(&h), [before[0], before[1], before[2], before[3], put]);
+    assert_eq!(h.rect_of(1), Some(before[0]), "restored, at its own size");
+}
+
+#[test]
 fn the_overlay_acts_as_a_person_and_hears_once_the_screen_settles() {
     let (mut h, log, made) = host();
     h.open_overlay();
