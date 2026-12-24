@@ -51,8 +51,9 @@ their descriptions pass through the server, briefly, when they link or meet agai
 
 /// The Pool page's state: the last two snapshots, the minute of utilization (per mille of the
 /// workers busy) and chunks a second, the steps a second last taken, each link's bytes a second
-/// heard and sent (by device name), the code typed, the devices' sort column (0 the name), the IQ
-/// suite's run if one was asked for, the server and the question typed, and the questions asked.
+/// heard and sent (by its device: [`who`]), the code typed, the devices' sort column (0 the
+/// name), the IQ suite's run if one was asked for, the server and the question typed, and the
+/// questions asked.
 #[derive(Debug, Default)]
 pub struct PoolPage {
     pub prev: Option<Snap>,
@@ -99,6 +100,13 @@ impl Iq {
         let hash = sha::hex(&sha::sha256(text.as_bytes()));
         (text, hash)
     }
+}
+
+/// What tells a linked device from the others: the start of its key and its name. Two of one
+/// name (the same system and browser) differ by their keys; a stranger has no key here, and a
+/// name the pool gives it alone.
+fn who(d: &pool::Device) -> String {
+    [d.id.as_str(), "\n", d.name.as_str()].concat()
 }
 
 impl PoolPage {
@@ -172,7 +180,7 @@ impl PoolPage {
             if let Some(c) = &mut self.cur {
                 let mut devices = s.devices;
                 for (i, d) in devices.iter_mut().enumerate() {
-                    if let Some(o) = c.devices.get(i).filter(|o| o.name == d.name) {
+                    if let Some(o) = c.devices.get(i).filter(|o| who(o) == who(d)) {
                         (d.chunks, d.units, d.tx, d.rx) = (o.chunks, o.units, o.tx, o.rx);
                     }
                 }
@@ -195,11 +203,12 @@ impl PoolPage {
             let steps = sum(&s, |d| d.units).saturating_sub(sum(p, |d| d.units));
             self.steps = steps.saturating_mul(1000) / ms;
             for d in s.devices.iter().skip(1) {
-                let Some(q) = p.devices.iter().find(|q| q.name == d.name) else { continue };
-                let i = match self.links.iter().position(|l| l.0 == d.name) {
+                let key = who(d);
+                let Some(q) = p.devices.iter().skip(1).find(|q| who(q) == key) else { continue };
+                let i = match self.links.iter().position(|l| l.0 == key) {
                     Some(i) => i,
                     None => {
-                        self.links.push((d.name.clone(), History::default(), History::default()));
+                        self.links.push((key, History::default(), History::default()));
                         self.links.len() - 1
                     }
                 };
@@ -210,7 +219,7 @@ impl PoolPage {
         } else {
             self.graphs[0].level(1, utilization(&s));
         }
-        self.links.retain(|l| s.devices.iter().any(|d| d.name == l.0));
+        self.links.retain(|l| s.devices.iter().skip(1).any(|d| who(d) == l.0));
         self.prev = self.cur.replace(s);
     }
 
@@ -505,7 +514,7 @@ impl PoolPage {
                 &measured(d.down),
             ]
             .concat();
-            let (down, up) = match self.links.iter().find(|l| l.0 == d.name) {
+            let (down, up) = match self.links.iter().find(|l| l.0 == who(d)) {
                 Some(l) => (l.1.clone(), l.2.clone()),
                 None => Default::default(),
             };
