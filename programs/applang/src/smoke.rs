@@ -18,8 +18,6 @@
 //! desktop keeps such a text inside its canvas, but for one that cannot fit (one whose point is
 //! off the canvas it leaves where it is).
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use applang_syntax::ast::Widget;
 
 use crate::{App, Diag, Draw, Event, Limits, Node, Program, Shape, Span, codes};
@@ -157,20 +155,22 @@ impl Tester {
 
     /// Clicks each button of `first` once, each as it shows by then, by its text (an earlier
     /// click may have moved or hidden it), saying `after` it, until the steps are spent; whether
-    /// the test goes on. What shows is looked through again only after a click: one whose
-    /// button is gone costs no scan of the screen.
+    /// the test goes on. What shows is listed again only after a click, and the buttons looked
+    /// through for one are counted as steps are (apart from them), so a screen of thousands
+    /// whose buttons are gone is not looked through for each.
     fn click_each(&mut self, first: &[Node], after: &str) -> bool {
-        let mut now = by_text(&self.last);
+        let (mut now, mut looked) = (buttons(&self.last), 0);
         for (_, text) in buttons(first) {
-            if self.over() {
+            looked += now.len() as u64;
+            if self.over() || looked > BUDGET {
                 break;
             }
-            let Some(&id) = now.get(&text) else { continue };
+            let Some(&(id, _)) = now.iter().find(|b| b.1 == text) else { continue };
             if !self.step(Event::Click { id }, [&quoted("clicking ", &text), after].concat(), false)
             {
                 return false;
             }
-            now = by_text(&self.last);
+            now = buttons(&self.last);
         }
         true
     }
@@ -206,17 +206,18 @@ impl Tester {
         }
         if n % 13 == 0 {
             let text = ["12", "hello", ""][(n as usize / 13) % 3];
-            // The inputs that show, looked through again only after one was typed in.
-            let shown = |t: &Tester| inputs(&t.last).into_iter().collect::<BTreeSet<_>>();
-            let mut now = shown(self);
+            // The inputs that show, listed again only after one was typed in, and counted as
+            // the buttons are when looked through.
+            let (mut now, mut looked) = (inputs(&self.last), 0);
             for state in inputs(&self.last) {
-                if self.over() {
+                looked += now.len() as u64;
+                if self.over() || looked > BUDGET {
                     break;
                 }
                 if now.contains(&state) {
                     let what = [&quoted("typing ", text), " in ", &state].concat();
                     self.go(Event::Input { state, text: text.into() }, what)?;
-                    now = shown(self);
+                    now = inputs(&self.last);
                 }
             }
         }
@@ -335,15 +336,6 @@ fn buttons(nodes: &[Node]) -> Vec<(u32, String)> {
             out.push((*id, text.clone()));
         }
     });
-    out
-}
-
-/// The id of the first button of `nodes` that shows each text.
-fn by_text(nodes: &[Node]) -> BTreeMap<String, u32> {
-    let mut out = BTreeMap::new();
-    for (id, text) in buttons(nodes) {
-        out.entry(text).or_insert(id);
-    }
     out
 }
 
