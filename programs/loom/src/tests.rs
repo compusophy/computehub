@@ -397,6 +397,38 @@ fn a_node_keeps_a_method_that_saves_it_bits_and_passes_it_on() {
     assert!(b.bits().0 < 0.95 * before && b.ledger["a"] > 0.0);
 }
 
+#[test]
+fn a_card_that_goes_the_moment_it_comes_was_not_kept_and_no_one_is_credited_for_it() {
+    let (strong, weak) = ("see last & 16777215, min(depth, 15) @here", "see prev @tape");
+    let weak = || Card { maker: "w".into(), ..sent(weak) };
+    let node = |keep: usize| {
+        let mut n = Node::new("n", Limits { keep, ..LIMITS }, 1, 1);
+        (0..200).for_each(|i| n.learn(&named(i)));
+        assert!(n.hear(sent(strong)));
+        n
+    };
+    // With room for both, the weaker way of looking is kept beside the stronger: it saves the
+    // node bits past what the rule asks, and its maker is credited with them.
+    let mut two = node(2);
+    let (bits, told) = (two.bits().0, two.told.len());
+    assert!(two.hear(weak()) && two.bits().0 < bits && two.kept.len() == 2);
+    assert!(two.ledger["w"] > 0.0 && two.told.len() == told + 1);
+    // With room for one it passes the same rule, and is the card the node would miss least: it
+    // goes at once. The node holds what it held and reads as it read, so nothing was kept (it
+    // said one was), no one saved it anything (its maker was credited), and nothing is told.
+    let mut one = node(1);
+    let (bits, told, held) = (one.bits().0, one.told.len(), one.kept[0].name);
+    assert!(!one.hear(weak()), "a card it does not hold was not kept");
+    assert_eq!((one.bits().0, one.kept.len(), one.kept[0].name), (bits, 1, held));
+    assert!(!one.ledger.contains_key("w") && one.told.len() == told, "{:?}", one.ledger);
+    // The other way round, the stronger takes the weaker one's place and is credited.
+    let mut one = Node::new("n", Limits { keep: 1, ..LIMITS }, 1, 1);
+    (0..200).for_each(|i| one.learn(&named(i)));
+    assert!(one.hear(weak()) && one.hear(sent(strong)));
+    assert_eq!((one.kept.len(), one.kept[0].name), (1, held));
+    assert!(one.ledger["id9 A stranger"] > 0.0 && one.news(0).count() == 1);
+}
+
 /// A text of words, marks, brackets, quotes, indents, tabs and lines short and long, the same
 /// for the same seed: nothing in particular, with everything a way of looking looks at.
 fn soup(seed: u64) -> Vec<u8> {

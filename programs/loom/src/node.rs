@@ -6,7 +6,7 @@
 //!   would with any card it keeps weighed twice (a card more is a weight more: saying again
 //!   what a kept card says is no news); in its parent's place if that reads as well. Its maker
 //!   is credited with the bits saved. Past what the node can hold, the card it would miss
-//!   least goes.
+//!   least goes: if that is the card just come, it was not kept, and no one is credited.
 //! - **Tell** ([`Node::news`]): what it kept, to each neighbor that has not heard.
 //! - **Lend** ([`Node::lend`]): for a way of looking it keeps, what its own text said after
 //!   that look's sights, as a card to tell. Counts add, so a neighbor that takes it knows, for
@@ -478,7 +478,6 @@ impl Node {
         if let Some(k) = out {
             self.kept.remove(k);
         }
-        *self.ledger.entry(card.maker.clone()).or_default() += before - after;
         self.kept.push(Kept { name, card, judged, counts, with: Vec::new() });
         while self.kept.len() > self.limits.keep.max(1) {
             // The card whose absence costs the fewest bits.
@@ -486,9 +485,11 @@ impl Node {
             let least = (0..self.kept.len()).min_by(|&a, &b| cost(a).total_cmp(&cost(b)));
             self.kept.remove(least.unwrap_or(0));
         }
-        if self.kept.iter().any(|k| k.name == name) {
-            self.told.push(name);
-        }
+        // That may be the card itself: then the node holds what it held, nothing was kept and
+        // no one saved it anything.
+        let Some(kept) = self.kept.iter().find(|k| k.name == name) else { return false };
+        *self.ledger.entry(kept.card.maker.clone()).or_default() += before - after;
+        self.told.push(name);
         true
     }
 

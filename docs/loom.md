@@ -97,7 +97,8 @@ and its own work as between nodes (`node`):
 
 - **Keep:** a card, its own or one heard, only if the node's mix then reads the judged text in
   fewer bits (by 0.2% or more); in its parent's place if that reads as well. Its maker is
-  credited with the bits saved. Past what the node can hold, the card it would miss least goes.
+  credited with the bits saved. Past what the node can hold, the card it would miss least goes
+  (the card just come, if that is the one: it was then not kept, and no one is credited).
 - **Tell:** what it kept, to each neighbor that has not heard.
 - **Work:** train a card further (half the time the best known, half the time a new one) and
   offer the child to itself by the first rule. A card has to ripen: a line is dropped only
