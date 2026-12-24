@@ -5,7 +5,9 @@
 //! paired tab would (`join`, `answer`), else it leaves an offer of its own (`wait`) and asks for
 //! the answer (`poll`), asking again whether another waits each time, so two that arrive at
 //! once still meet. It keeps at most [`MOST`] such links, asks ever less often up to
-//! [`SLOWEST`] ms, and makes a fresh offer every [`OFFER`] ms, before the function forgets it.
+//! [`SLOWEST`] ms, and lets an offer stand [`OFFER`] ms, until the function has forgotten it
+//! (it keeps one three minutes): no code is then given out whose offer its tab has closed,
+//! only one whose tab has gone.
 //!
 //! A public link is to a stranger, so it is nothing like a paired one. It is never pinned or
 //! bonded and is not kept. Only messages a card needs may cross it, either way
@@ -18,7 +20,14 @@
 //! for a paired device. A stranger who sends more than [`FLOOD`] messages a second is dropped,
 //! and so is an offer that turns out to be this tab's own, or that of a device it is linked to
 //! already: two tabs alone in the public place keep one link, and make no other while it
-//! lasts. No trail crosses, so a stranger can
+//! lasts. An offer this tab answered, the answer read, and no link came of is not answered
+//! again, whoever's it is by its key: this tab offers instead, and the other answers (between
+//! some browsers and networks a link forms in one direction only). An answer no one read was
+//! no try: the offer's tab had gone, or had no more room. A key is what an offer says, and
+//! anyone can say another's: so that is forgotten when an offer of this tab's own stands
+//! its whole time unanswered, and after [`VAIN`] ms at most. An offer read and left is not
+//! asked for again while it waits (the function is told which, [`LEFT`] at most), and this
+//! tab then waits with its own, as when no one waits. No trail crosses, so a stranger can
 //! neither start nor keep going a node here; the links close when the loom is no longer wanted
 //! here, or its person turns the public place off. And the loom offers such a link only its
 //! methods, which hold no text ([`crate::loom`]).
@@ -36,9 +45,16 @@ pub const MOST: usize = 3;
 /// offer waits before a fresh one takes its place.
 pub const FIRST: u64 = 2000;
 pub const SLOWEST: u64 = 15_000;
-pub const OFFER: u64 = 150_000;
+pub const OFFER: u64 = 200_000;
 /// The most messages a stranger's link may send in one second.
 pub const FLOOD: u32 = 60;
+/// The longest an offer answered in vain keeps its device's other offers from being answered
+/// here, in ms, and the most such devices remembered.
+pub const VAIN: u64 = 600_000;
+const VAINS: usize = 32;
+/// The most codes of offers read and left that are remembered, and the longest key read.
+pub const LEFT: usize = 8;
+const KEY: usize = 256;
 
 /// This tab's offer in the public place: its link, the code the function gave it (empty until
 /// it has), when it was made, and once it was answered, by when the link must open.
@@ -50,21 +66,23 @@ struct Wait {
     until: Option<u64>,
 }
 
-/// Another tab's offer this tab is answering: its link (0 until the offer came), the code, and
-/// by when the link must open.
+/// Another tab's offer this tab is answering: its link (0 until the offer came), the code, by
+/// when the link must open, and whether the function took this tab's answer.
 #[derive(Debug)]
 struct Join {
     link: u32,
     code: String,
     until: u64,
+    told: bool,
 }
 
 /// The public place as this tab has it: every link made for it that is open or opening, and
 /// every one ever made for it; the offer that waits and the one being answered; when the
 /// function is next asked, and how long after that; whether a `seek` is on its way; how many
 /// strangers were named; the last code an offer of this tab's had; how many messages each
-/// link sent in the second now running; and each link's other end's key, with whether this
-/// tab made its offer.
+/// link sent in the second now running; each link's other end's key, with whether this
+/// tab made its offer; the keys whose offers this tab answered in vain, each with when
+/// that is forgotten at the latest; and the codes of the offers it read and left.
 #[derive(Debug, Default)]
 pub(super) struct Public {
     pub(super) links: BTreeSet<u32>,
@@ -78,6 +96,8 @@ pub(super) struct Public {
     mine: String,
     heard: Vec<(u32, u64, u32)>,
     ends: Vec<(u32, String, bool)>,
+    vain: Vec<(String, u64)>,
+    left: Vec<String>,
 }
 
 /// A code as the function gives one: a few letters and digits, nothing else.
@@ -141,6 +161,14 @@ impl Hub {
         self.last_link
     }
 
+    /// This tab's own offer for the public place: a new link, whose description the page
+    /// makes and the function then keeps.
+    fn public_offer(&mut self) {
+        let link = self.public_link();
+        self.send(to_desk::LINK, link, &[]);
+        self.public.wait = Some(Wait { link, code: String::new(), made: self.now, until: None });
+    }
+
     /// Closes public link `link` here, whatever it was doing.
     fn public_close(&mut self, link: u32) {
         if link != 0 {
@@ -154,7 +182,18 @@ impl Hub {
         let p = &mut self.public;
         p.links.remove(&link);
         p.heard.retain(|h| h.0 != link);
+        // Gone while this tab was still answering its offer, the answer taken: the function
+        // is asked whether that answer was read. (One it did not take was no try.)
+        let told = |j: &&Join| link != 0 && j.link == link && j.told;
+        let code = p.join.as_ref().filter(told).map(|j| j.code.clone());
+        let key = p.ends.iter().find(|e| e.0 == link && !e.2 && !e.1.is_empty());
+        if let (Some(code), Some(key)) = (code, key.map(|e| e.1.clone())) {
+            self.post(Op::Tried(key), &["join\n", &code].concat());
+        }
+        let p = &mut self.public;
         p.ends.retain(|e| e.0 != link);
+        // An offer left for being a linked device's may be wanted now.
+        p.left.clear();
         if p.wait.as_ref().is_some_and(|w| w.link == link) {
             p.wait = None;
         }
@@ -221,21 +260,22 @@ impl Hub {
                 self.public.seeking = false;
                 let room = self.strangers() < MOST && self.joins();
                 let free = room && self.public.join.is_none();
-                match code(body).filter(|_| ok && free) {
+                let found = code(body).filter(|_| ok && free);
+                let left = found.as_ref().is_some_and(|c| self.public.left.contains(c));
+                match found {
                     // Another tab waits: its offer is asked for.
-                    Some(c) => {
+                    Some(c) if !left => {
                         self.post(Op::Enter(c.clone()), &["join\n", &c].concat());
-                        self.public.join = Some(Join { link: 0, code: c, until: now + OPEN });
+                        let until = now + OPEN;
+                        self.public.join = Some(Join { link: 0, code: c, until, told: false });
                     }
                     // No one waits (204, and nothing else: a function that fails is asked
-                    // again later, no link made meanwhile): this tab does, with its own offer.
-                    None if status == 204 && free && self.public.wait.is_none() => {
-                        let link = self.public_link();
-                        self.send(to_desk::LINK, link, &[]);
-                        let wait = Wait { link, code: String::new(), made: now, until: None };
-                        self.public.wait = Some(wait);
+                    // again later, no link made meanwhile), or one whose offer this tab read
+                    // and left: this tab waits too, with its own offer.
+                    _ if (left || status == 204) && free && self.public.wait.is_none() => {
+                        self.public_offer();
                     }
-                    None => {}
+                    _ => {}
                 }
             }
             Op::Hold(link) => {
@@ -252,25 +292,55 @@ impl Hub {
                 if !mine {
                     return;
                 }
-                // No offer, or this tab's own, which the function still held, or one of a
-                // device this tab is linked to already or is linking to (each has room for
-                // more strangers, so each still offers, and the other's offer is what its
-                // asking finds): nothing to answer.
+                // No offer (one says one key, and no long one), or this tab's own, which the
+                // function still held, or one of a device this tab is linked to already or
+                // is linking to (each has room for more strangers, so each still offers, and
+                // the other's offer is what its asking finds), or one of a device whose
+                // offer this tab answered in vain: nothing to answer.
                 let key = super::fingerprint(body);
+                let sound = body.starts_with("v=0") && (1..=KEY).contains(&key.len());
                 let own = !self.own_fp.is_empty() && key == self.own_fp;
-                let held = !key.is_empty() && self.public.ends.iter().any(|e| e.1 == key);
-                if !ok || !body.starts_with("v=0") || own || held {
+                let held = self.public.ends.iter().any(|e| e.1 == key);
+                let vain = self.public.vain.iter().any(|v| v.0 == key && now < v.1);
+                if !ok || !sound || own || held || vain {
                     self.public.join = None;
+                    // Read and left: not asked for again while it waits there, and this tab
+                    // waits with its own offer, for a device it left to answer, or another.
+                    if ok {
+                        let l = &mut self.public.left;
+                        l.push(c);
+                        let over = l.len().saturating_sub(LEFT);
+                        l.drain(..over);
+                        let room = self.strangers() < MOST && self.joins();
+                        if room && self.public.wait.is_none() {
+                            self.public_offer();
+                        }
+                    }
                     return;
                 }
                 let link = self.public_link();
                 self.public.ends.push((link, key, false));
-                self.public.join = Some(Join { link, code: c, until: now + OPEN });
+                self.public.join = Some(Join { link, code: c, until: now + OPEN, told: false });
                 self.send(to_desk::LINK, link, body.as_bytes());
             }
             Op::Tell(link) => {
+                // Taken: from now a link that does not come was answered in vain. Not taken
+                // (another answered first, or the function failed): nothing was tried.
                 if !ok {
                     self.public_close(link);
+                } else if let Some(j) = self.public.join.as_mut().filter(|j| j.link == link) {
+                    j.told = true;
+                }
+            }
+            // No such code now: the offer's tab read the answer this tab gave, and no link
+            // came of it. Answered in vain. (410: it waits there unread. No one tried.)
+            Op::Tried(key) => {
+                if status == 404 {
+                    let v = &mut self.public.vain;
+                    v.retain(|v| v.0 != key);
+                    v.push((key, now + VAIN));
+                    let over = v.len().saturating_sub(VAINS);
+                    v.drain(..over);
                 }
             }
             Op::Hear(link) => {
@@ -293,18 +363,29 @@ impl Hub {
     pub(super) fn public_tick(&mut self) {
         let now = self.now;
         if !(self.joins() && self.pool.loom_wanted(now)) {
+            // Turned off: nothing was answered in vain, and nothing of it is remembered.
+            let p = &mut self.public;
+            (p.wait, p.join, p.next) = (None, None, 0);
+            (p.vain, p.left) = (Vec::new(), Vec::new());
             for link in self.public.links.clone() {
                 self.public_close(link);
             }
-            (self.public.wait, self.public.join, self.public.next) = (None, None, 0);
             return;
         }
         if let Some(link) = self.public.join.as_ref().filter(|j| now >= j.until).map(|j| j.link) {
             self.public_close(link);
             self.public.join = None;
         }
-        let late = |w: &&Wait| w.until.is_some_and(|u| now >= u) || now >= w.made + OFFER;
-        if let Some(link) = self.public.wait.as_ref().filter(late).map(|w| w.link) {
+        // An offer answered has until then to open, however long it stood before.
+        let late = |w: &&Wait| now >= w.until.unwrap_or(w.made + OFFER);
+        let over = self.public.wait.as_ref().filter(late).map(|w| (w.link, w.until.is_none()));
+        if let Some((link, unanswered)) = over {
+            // It stood its whole time and no one answered: whoever this tab had stopped
+            // answering it answers again (what stopped it was a key an offer said), and
+            // reads again what it left.
+            if unanswered {
+                (self.public.vain, self.public.left) = (Vec::new(), Vec::new());
+            }
             self.public_close(link);
         }
         // A seek whose reply never came is given up after a while.
@@ -328,7 +409,10 @@ impl Hub {
         }
         if self.public.join.is_none() {
             self.public.seeking = true;
-            self.post(Op::Seek, &["seek\n", &own].concat());
+            // With the codes of the offers read and left, for the function to pass over.
+            let left = self.public.left.iter().flat_map(|c| ["\n", c.as_str()]);
+            let body: String = ["seek\n", &own].into_iter().chain(left).collect();
+            self.post(Op::Seek, &body);
         }
     }
 

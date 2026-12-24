@@ -544,8 +544,9 @@ the 16 bits the page answers with (after 65,535 posts it would have gone deaf: a
 of the public place). All fixed, each with a test.
 
 Known and left: a card's maker is what the card says (a stranger can sign a method as anyone);
-whoever asks the function can read a waiting offer, which holds the tab's addresses and key;
-one tab that keeps seeking can take every waiting offer and answer none.
+whoever asks the function can read a waiting offer, any number of times, which holds the
+tab's addresses and key; one tab can answer every waiting offer with nothing behind it, or
+read the answer to one before its tab does.
 
 **A device let loose joins again by itself** (2026-12-23). Joining is asked for anew each
 time a page loads, but for a device whose loom is let loose ("Keep going with every window
@@ -589,7 +590,15 @@ bits). Two things were found on the way:
   connection, and a new ask of the server that tells a device its address, every half
   minute for as long as both stayed (the test of it saw six answers in forty seconds).
   A device now answers no offer of one it is linked to or is linking to: it reads the
-  offer, sees whose key it has, and leaves it.
+  offer, sees whose key it has, and leaves it; it remembers the offer by its code and
+  waits with an offer of its own, as when no one waits.
+- Reading an offer takes it from no one. The meeting place gave each waiting offer out
+  once, so a device that read one and left it had used it up: with three devices, one
+  linked to both others and reading every offer either left would have kept those two
+  apart for as long as it asked first. It now gives out the offer given out least
+  lately and keeps it waiting until it is answered, and a device names the offers it
+  read and left, to be handed another (`api/signal.mjs`, `seek`): four devices asking at
+  the same moments were else each handed the same offer over and over.
 - On one network a link forms in one direction only where the offer is Firefox's and the
   other browser's firewall lets in nothing but replies. Firefox says its local name to
   the network only once it has an answer; the browser that answers asks for that name
@@ -598,12 +607,58 @@ bits). Two things were found on the way:
   Seen outside the app, with nothing but the two browsers: Firefox offering, no link
   (22 checks sent, none answered); the other offering, linked 0.13 s after the answer.
   Here the stranger's five answers to the laptop's offers each failed after 15 s, and
-  the link came when the laptop answered the stranger's, 3 min after joining. Left as it
-  is: two such devices meet by the other's offer; devices on different networks reach
-  each other by their public addresses, where no local name is asked for. That, a
-  stranger from another network, is not yet seen. A device paired by a code offers
-  or answers by which one showed the code, so two such devices on one network pair only
-  with the code shown on the one that is not Firefox.
+  the link came when the laptop answered the stranger's, 3 min after joining, by the
+  chance of no offer waiting when the stranger asked. The browsers are as they are, so
+  the rule is the pool's: an offer answered, the answer read, with no link come of it
+  is not answered again, whoever's it is by its key; the device offers instead, and the
+  other answers. An answer no one read was no try (the offer's tab had gone, or had no
+  more room): the meeting place says of an offer whether its answer still waits unread.
+  A key is what an offer says, and anyone who read a waiting offer can say that key over
+  a false one: so a device forgets whom it stopped answering as soon as an offer of its
+  own has stood its whole time unanswered, and after ten minutes at most (`VAIN`).
+  Whoever keeps false offers there and reads their answers keeps two devices apart
+  while he keeps at it, as whoever answers every true offer with nothing behind it
+  already could; he gains no more by the rule. A description that says two keys that
+  differ is read as saying none, and the meeting place takes no such offer into its
+  public place (a browser holds the far end to the key said with the stream, which may
+  come after another).
+- An offer stands until the meeting place has forgotten it: 200 s, where the place
+  keeps one 180 s. A device made a fresh offer after 150 s, and for 30 s more the old
+  code was given out with no one behind it.
+
+Two reviews before the rules shipped, by a reader with no part in the writing. Neither
+found a way to make a device offer or answer with its switch off, to pass anything but
+cards, or to be taken for a paired device. The first found that reading used an offer
+up (three devices, above); that the first writing of the second rule would have kept
+two devices apart ten minutes for two posts under each other's keys; that an answer the
+function refused counted as a try; and that a key was read from the first line that
+said one, where a browser goes by another. The second found the four devices handed
+the same offer, that an answer no one read counted against a device that had only
+reloaded or filled up, and that the dev server's stand-in for the place forgot nothing.
+All fixed.
+
+Tests, the meeting place among them as the function keeps it (an offer answered once,
+forgotten after three minutes, the one given out least lately given next, those named
+passed over): two devices linked, one there first and both at once, make no second link
+in 400 s and go on asking; three link each to each, stay so, and two of them that lose
+their link find each other again though the third reads every offer first (with offers
+used up by reading they never do); four that ask at the same moments link each to
+each (they do not where none names what it left); three where what one offers never
+opens link each to each; what one of two offers never opens, and they link by the
+other direction after one answer in vain (with the rule off the same device answers
+again every 45 s and they never link); two that can link neither way try twice each in
+500 s; an answer not taken is tried again; with a false offer under each one's key
+waiting and its answers read, each answered the false one, they leave each other's true
+offers, and link once an offer of their own has stood unanswered (with the forgetting
+off they stay apart); with the answers unread they link at once; an offer that says two
+keys is read once and never answered. The function itself, run by hand: three offers
+handed out in turn, those named passed over, a second answer refused, an answer unread
+said to be so, an offer of two keys or none refused.
+
+Not yet seen: a stranger from another network, where devices reach each other by their
+public addresses and no local name is asked for. Left as it is: a device paired by a
+code offers or answers by which one showed the code, so two such devices on one
+network pair only with the code shown on the one that is not Firefox.
 
 ## The public tape: text given on purpose (2026-12-23)
 

@@ -309,6 +309,10 @@ fn a_description_gives_its_fingerprint() {
     let sdp = "v=0\r\na=group:BUNDLE 0\r\na=fingerprint:sha-256 AB:CD:EF\r\na=setup:actpass\r\n";
     assert_eq!(fingerprint(sdp), "sha-256 AB:CD:EF");
     assert_eq!(fingerprint("v=0\r\n"), "");
+    // Said twice it is still one key; two that differ are no key at all.
+    let twice = "v=0\r\na=fingerprint:sha-256 AB\r\nm=x\r\na=fingerprint:sha-256 AB\r\n";
+    let two = "v=0\r\na=fingerprint:sha-256 AB\r\nm=x\r\na=fingerprint:sha-256 CD\r\n";
+    assert_eq!((fingerprint(twice).as_str(), fingerprint(two).as_str()), ("sha-256 AB", ""));
 }
 
 /// Frames as the desktop sends them, at `now`.

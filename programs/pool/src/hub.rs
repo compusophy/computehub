@@ -60,12 +60,13 @@ enum Op {
     Tape,
     /// The public place ([`public`]): whether a tab waits; this tab's offer left there for link
     /// `.0`; the offer under a code that waits; this tab's answer for link `.0`; the answer to
-    /// link `.0`'s offer.
+    /// link `.0`'s offer; and whether the answer this tab gave an offer of key `.0` was read.
     Seek,
     Hold(u32),
     Enter(String),
     Tell(u32),
     Hear(u32),
+    Tried(String),
     /// A chat to the model this tab shares: its body goes to the pool as it comes.
     Model,
     /// What the model's server says of itself: gathered, then to the pool.
@@ -146,10 +147,13 @@ pub fn named(agent: &str, touch: bool) -> (String, String) {
     ([os, if os.is_empty() { "" } else { " \u{b7} " }, web].concat(), kind.into())
 }
 
-/// The DTLS fingerprint a description gives: `sha-256 AB:CD:...`.
+/// The DTLS fingerprint a description gives: `sha-256 AB:CD:...`. None where it gives two
+/// that differ: a browser holds the far end to the one said with the stream, which may come
+/// after another, so a description is read as a key's only if it says one key.
 pub fn fingerprint(sdp: &str) -> String {
-    let line = sdp.lines().find_map(|l| l.strip_prefix("a=fingerprint:"));
-    line.unwrap_or("").trim().into()
+    let mut keys = sdp.lines().filter_map(|l| l.strip_prefix("a=fingerprint:")).map(str::trim);
+    let first = keys.next().unwrap_or("");
+    if keys.all(|k| k == first) { first.into() } else { String::new() }
 }
 
 /// The id of the device whose key is `fp`: its first four bytes, `ab12cd34`.
@@ -489,7 +493,10 @@ impl Hub {
         if op == Op::Tape {
             return self.pool.loom.seeded(Some(body).filter(|_| status == 200));
         }
-        if matches!(op, Op::Seek | Op::Hold(_) | Op::Enter(_) | Op::Tell(_) | Op::Hear(_)) {
+        #[rustfmt::skip]
+        let public = matches!(op, Op::Seek | Op::Hold(_) | Op::Enter(_) | Op::Tell(_) | Op::Hear(_)
+            | Op::Tried(_));
+        if public {
             return self.public_answered(op, status, body);
         }
         if let Op::Fetch(pid, name, per) = op {

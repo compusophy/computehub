@@ -21,13 +21,16 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
 /// Pairing codes as `/api/signal` keeps them: (code, offer, answer).
 static CODES: Mutex<Vec<(String, String, Option<String>)>> = Mutex::new(Vec::new());
 /// The codes that wait in the public place, oldest first.
 static WAITING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// When each code was given, or answered; and how many were ever given.
+static BORN: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+static MADE: Mutex<usize> = Mutex::new(0);
 
 /// The headers every response sends unless `--plain`.
 const ISOLATION: &str = "Cross-Origin-Opener-Policy: same-origin\r\n\
@@ -134,17 +137,28 @@ fn handle(mut stream: TcpStream, root: &Path, extra: &str) -> io::Result<()> {
 /// `/api/signal`'s answer to `body` (see api/signal.mjs): `host` keeps an offer under a new
 /// code (`meet` under the mailbox named, the last replaced), `join` gives it, `answer` keeps the
 /// answer, `poll` gives that once. `wait` is `host` whose code also waits in the public place,
-/// and `seek` gives the oldest code that waits there unanswered, once, never the asker's own.
+/// and `seek` gives the code that waits there unanswered, is not the asker's own nor one of
+/// those it names after, and was given out least lately; it waits on until it is answered, an
+/// offer is answered once, and one answered and not yet read says so (410). A code is
+/// forgotten three minutes after it was given or answered.
 /// Codes count up.
 fn signal(body: &str) -> (&'static str, String) {
     let mut codes = CODES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut born = BORN.lock().unwrap_or_else(|e| e.into_inner());
+    let old = |b: &(String, Instant)| b.1.elapsed() > Duration::from_secs(180);
+    let gone: Vec<String> = born.iter().filter(|b| old(b)).map(|b| b.0.clone()).collect();
+    born.retain(|b| !gone.contains(&b.0));
+    codes.retain(|c| !gone.contains(&c.0));
     let (op, rest) = body.split_once('\n').unwrap_or((body, ""));
     let (code, sdp) = rest.split_once('\n').unwrap_or((rest, ""));
     let i = codes.iter().position(|c| c.0 == code);
     match (op, i) {
         ("host" | "wait", _) => {
-            let code = format!("K{}", 7000 + codes.len());
+            let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+            let code = format!("K{}", 7000 + *made);
+            *made += 1;
             codes.push((code.clone(), rest.into(), None));
+            born.push((code.clone(), Instant::now()));
             if op == "wait" {
                 WAITING.lock().unwrap_or_else(|e| e.into_inner()).push(code.clone());
             }
@@ -153,25 +167,34 @@ fn signal(body: &str) -> (&'static str, String) {
         ("seek", _) => {
             let mut waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner());
             waiting.retain(|w| codes.iter().any(|c| c.0 == *w && c.2.is_none()));
-            match waiting.iter().position(|w| w != code) {
-                Some(i) => ("200 OK", waiting.remove(i)),
+            let skip: Vec<&str> = rest.lines().map(str::trim).collect();
+            match waiting.iter().position(|w| !skip.contains(&w.as_str())) {
+                Some(i) => {
+                    let found = waiting.remove(i);
+                    waiting.push(found.clone());
+                    ("200 OK", found)
+                }
                 None => ("204 No Content", String::new()),
             }
         }
         ("meet", _) if code.len() == 24 && sdp.starts_with("v=0") => {
             codes.retain(|c| c.0 != code);
+            born.retain(|b| b.0 != code);
             codes.push((code.into(), sdp.into(), None));
+            born.push((code.into(), Instant::now()));
             ("200 OK", String::new())
         }
         ("join", Some(i)) if codes[i].2.is_none() => ("200 OK", codes[i].1.clone()),
-        ("answer", Some(i)) => {
+        ("join", Some(_)) => ("410 Gone", "answered".into()),
+        ("answer", Some(i)) if codes[i].2.is_none() => {
             codes[i].2 = Some(sdp.into());
+            born.iter_mut().filter(|b| b.0 == code).for_each(|b| b.1 = Instant::now());
             ("200 OK", String::new())
         }
-        ("poll", Some(i)) => match codes[i].2.take() {
-            Some(answer) => ("200 OK", answer),
-            None => ("204 No Content", String::new()),
-        },
+        ("poll", Some(i)) if codes[i].2.is_some() => {
+            ("200 OK", codes.remove(i).2.unwrap_or_default())
+        }
+        ("poll", Some(_)) => ("204 No Content", String::new()),
         _ => ("404 Not Found", "no such code".into()),
     }
 }

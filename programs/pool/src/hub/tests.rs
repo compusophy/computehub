@@ -8,25 +8,36 @@ use super::{Hub, fingerprint};
 use crate::loom;
 use crate::msg::Msg;
 
-const AGENTS: [&str; 2] = [
+const AGENTS: [&str; 4] = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/141.0",
     "Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Firefox/146.0",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/18.0 Safari/605.1.15",
+    "Mozilla/5.0 (Linux; Android 15) Chrome/141.0 Mobile",
 ];
-const KEYS: [&str; 2] = ["sha-256 AA:AA", "sha-256 BB:BB"];
+const KEYS: [&str; 4] = ["sha-256 AA:AA", "sha-256 BB:BB", "sha-256 CC:CC", "sha-256 DD:DD"];
 
-/// Two hubs and what lies between them: the server's codes and mailboxes as api/signal keeps
+/// Hubs (two, or more where a test says so) and what lies between them: the server's codes
+/// and mailboxes as api/signal keeps
 /// them and the codes that wait in its public place, the links open (each end's hub and link),
-/// every message sent on one, what each kept, every body posted, the clock.
+/// every message sent on one, what each kept, every body posted, the clock; for each hub
+/// whether a link it offers never opens (as between some browsers on one network); how many
+/// codes were given; how many answers the function will still refuse (as another
+/// instance of it does, that knows no such code); and when each code of the public place
+/// was given, which the function forgets three minutes on.
 struct Net {
-    hubs: [Hub; 2],
+    hubs: Vec<Hub>,
     codes: Vec<(String, String, Option<String>)>,
     waiting: Vec<String>,
     sent: Vec<Msg>,
     open: Vec<[(usize, u32); 2]>,
-    kept: [String; 2],
-    taped: [String; 2],
+    kept: Vec<String>,
+    taped: Vec<String>,
     posted: Vec<String>,
     now: u32,
+    deaf: Vec<bool>,
+    made: usize,
+    refuse: u32,
+    waited: Vec<(String, u32)>,
 }
 
 /// Hub `h`'s description for its link `l`: its key, and where it came from.
@@ -45,16 +56,38 @@ fn from(sdp: &str) -> Option<(usize, u32)> {
 impl Net {
     /// Two tabs started with what they kept.
     fn new(kept: [&str; 2]) -> Net {
-        let hubs = [0, 1].map(|h| {
+        Net::of(&kept)
+    }
+
+    /// Tabs started with what they kept, one for each.
+    fn of(kept: &[&str]) -> Net {
+        let start = |(h, kept): (usize, &&str)| {
             let mut hub = Hub::default();
-            let info = ["8 0 0 0\n", AGENTS[h], "\n", kept[h]].concat();
+            let info = ["8 0 0 0\n", AGENTS[h], "\n", kept].concat();
             hub.frame(Frame { op: p::INFO, data: info.into_bytes(), ..Frame::default() });
             hub
-        });
-        let kept = kept.map(String::from);
+        };
+        let hubs: Vec<Hub> = kept.iter().enumerate().map(start).collect();
+        let (taped, deaf) = (vec![String::new(); hubs.len()], vec![false; hubs.len()]);
+        let kept = kept.iter().map(|k| String::from(*k)).collect();
         let (codes, waiting, sent, open) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        let taped = [String::new(), String::new()];
-        Net { hubs, codes, waiting, sent, open, kept, taped, posted: Vec::new(), now: 0 }
+        let (posted, waited) = (Vec::new(), Vec::new());
+        let (now, made, refuse) = (0, 0, 0);
+        Net {
+            hubs,
+            codes,
+            waiting,
+            sent,
+            open,
+            kept,
+            taped,
+            posted,
+            now,
+            deaf,
+            made,
+            refuse,
+            waited,
+        }
     }
 
     fn tell(&mut self, h: usize, op: u8, a: u32, b: u32, data: Vec<u8>) {
@@ -70,23 +103,35 @@ impl Net {
     /// api/signal's answer to `body`.
     fn signal(&mut self, body: &str) -> (u32, String) {
         self.posted.push(body.into());
+        let now = self.now;
+        let old: Vec<String> =
+            self.waited.iter().filter(|w| now > w.1 + 180_000).map(|w| w.0.clone()).collect();
+        self.waited.retain(|w| !old.contains(&w.0));
+        self.codes.retain(|c| !old.contains(&c.0));
         let (op, rest) = body.split_once('\n').unwrap_or((body, ""));
         let (code, sdp) = rest.split_once('\n').unwrap_or((rest, ""));
         let i = self.codes.iter().position(|c| c.0 == code);
         match (op, i) {
             ("host" | "wait", _) => {
-                let code = ["K", &self.codes.len().to_string()].concat();
+                let code = ["K", &self.made.to_string()].concat();
+                self.made += 1;
                 self.codes.push((code.clone(), rest.into(), None));
                 if op == "wait" {
                     self.waiting.push(code.clone());
+                    self.waited.push((code.clone(), now));
                 }
                 (200, code)
             }
             ("seek", _) => {
                 let codes = &self.codes;
                 self.waiting.retain(|w| codes.iter().any(|c| c.0 == *w && c.2.is_none()));
-                match self.waiting.iter().position(|w| w != code) {
-                    Some(i) => (200, self.waiting.remove(i)),
+                let skip: Vec<&str> = rest.lines().collect();
+                match self.waiting.iter().position(|w| !skip.contains(&w.as_str())) {
+                    Some(i) => {
+                        let found = self.waiting.remove(i);
+                        self.waiting.push(found.clone());
+                        (200, found)
+                    }
                     None => (204, String::new()),
                 }
             }
@@ -96,8 +141,14 @@ impl Net {
                 (200, String::new())
             }
             ("join", Some(i)) if self.codes[i].2.is_none() => (200, self.codes[i].1.clone()),
-            ("answer", Some(i)) => {
+            ("join", Some(_)) => (410, "answered".into()),
+            ("answer", Some(_)) if self.refuse > 0 => {
+                self.refuse -= 1;
+                (404, "no such code".into())
+            }
+            ("answer", Some(i)) if self.codes[i].2.is_none() => {
                 self.codes[i].2 = Some(sdp.into());
+                self.waited.iter_mut().filter(|w| w.0 == code).for_each(|w| w.1 = now);
                 (200, String::new())
             }
             ("poll", Some(i)) => match self.codes[i].2.clone() {
@@ -122,7 +173,7 @@ impl Net {
                 // An offer made, or an answer to the offer given.
                 d::LINK => self.tell(h, p::SIGNAL, f.a, 0, sdp(h, f.a).into_bytes()),
                 d::ACCEPT => {
-                    let Some(there) = from(&text) else { continue };
+                    let Some(there) = from(&text).filter(|_| !self.deaf[h]) else { continue };
                     self.open.push([(h, f.a), there]);
                     self.tell(h, p::LINKED, f.a, 0, Vec::new());
                     self.tell(there.0, p::LINKED, there.1, 0, Vec::new());
@@ -151,11 +202,11 @@ impl Net {
         }
     }
 
-    /// `ms` of both tabs running, a tick every 50.
+    /// `ms` of every tab running, a tick every 50.
     fn run(&mut self, ms: u32) {
         for _ in 0..ms / 50 {
             self.now += 50;
-            for h in 0..2 {
+            for h in 0..self.hubs.len() {
                 self.tell(h, p::TICK, 0, 0, Vec::new());
                 self.hubs[h].pump();
                 self.serve(h);
@@ -409,6 +460,154 @@ fn two_tabs_linked_in_the_public_loom_make_no_second_link_to_each_other() {
         // Both went on asking, and each looked at what the other left there.
         assert!(count(&net, "seek\n") > seeks + 20 && count(&net, "join\n") > joins);
     }
+}
+
+#[test]
+fn an_offer_answered_in_vain_is_not_answered_again_and_the_other_answers_instead() {
+    // What one of two devices offers never opens (Firefox's offer to a browser behind a
+    // firewall on its own network): the other answers it once, then leaves that device's
+    // offers and offers itself, and the link comes of the first one's answer.
+    let by = |net: &Net, h: usize| {
+        let its = |b: &&String| b.starts_with("answer\n") && b.contains(KEYS[h]);
+        net.posted.iter().filter(its).count()
+    };
+    let mut net = Net::new(["loom 1 on public\n", "loom 1 on\n"]);
+    net.deaf = vec![true, false];
+    net.run(6000);
+    net.tell(1, p::ASK, 7, 9, "loom public on".into());
+    net.run(90_000);
+    assert!(net.linked(), "{:?}", net.posted);
+    assert_eq!((by(&net, 1), by(&net, 0)), (1, 1), "{:?}", net.posted);
+    // Two that reach each other neither way: each answers the other once, then again only
+    // when an offer of its own has stood its whole time unanswered, not at every asking.
+    let mut net = Net::new(["loom 1 on public\n"; 2]);
+    net.deaf = vec![true, true];
+    net.run(500_000);
+    assert!(net.open.is_empty() && net.hubs.iter().all(|h| h.pool.peers.is_empty()));
+    let tries = [by(&net, 0), by(&net, 1)];
+    assert!(tries.iter().all(|n| (2..=4).contains(n)), "{tries:?}");
+    // An answer the function did not take was no try: the same offer is answered again.
+    let mut net = Net::new(["loom 1 on public\n", "loom 1 on\n"]);
+    net.refuse = 1;
+    net.run(6000);
+    net.tell(1, p::ASK, 7, 9, "loom public on".into());
+    net.run(60_000);
+    assert!(net.linked(), "{:?}", net.posted);
+    assert_eq!((by(&net, 1), by(&net, 0)), (2, 0), "{:?}", net.posted);
+}
+
+#[test]
+fn an_offer_under_anothers_key_keeps_two_devices_apart_no_longer_than_an_offer_stands() {
+    // A key is what an offer says. Offers that say each device's key wait there, and whoever
+    // left them reads the answers and does nothing with them: each device answered the one
+    // under the other's key in vain, and so leaves the other's true offers. Until an offer of
+    // its own has stood its whole time unanswered: then it answers again, and they link.
+    let forged = |h: usize| ["v=0\r\na=fingerprint:", KEYS[h], "\r\na=mid:9.9\r\n"].concat();
+    let said = |net: &Net, code: &str, h: usize| {
+        let to = ["answer\n", code, "\n"].concat();
+        net.posted.iter().any(|b| b.starts_with(&to) && b.contains(KEYS[h]))
+    };
+    let lie = |net: &mut Net, hs: &[usize]| {
+        for h in hs {
+            let code = ["F", &h.to_string()].concat();
+            net.codes.push((code.clone(), forged(*h), None));
+            net.waiting.push(code);
+        }
+    };
+    let mut net = Net::new(["loom 1 on public\n"; 2]);
+    lie(&mut net, &[1, 0]);
+    net.run(20_000);
+    assert!(said(&net, "F1", 0) && said(&net, "F0", 1), "{:?}", net.posted);
+    assert_eq!((net.signal("poll\nF0").0, net.signal("poll\nF1").0), (200, 200));
+    net.run(140_000);
+    assert!(net.open.is_empty(), "they left each other's true offers");
+    net.run(300_000);
+    assert!(net.linked(), "{:?}", net.posted);
+    // With no one to read the answers, as when an offer's tab has gone or has no more
+    // room, no one tried: they answer each other's true offers as soon as they read them.
+    let mut net = Net::new(["loom 1 on public\n"; 2]);
+    lie(&mut net, &[1, 0]);
+    net.run(80_000);
+    assert!(said(&net, "F1", 0) && said(&net, "F0", 1) && net.linked(), "{:?}", net.posted);
+    // One device's key alone said so, the answer read: the other leaves its offers and
+    // offers instead, and the true one, which was told nothing, answers that.
+    let mut net = Net::new(["loom 1 on\n", "loom 1 on public\n"]);
+    lie(&mut net, &[0]);
+    net.run(20_000);
+    assert!(said(&net, "F0", 1) && net.signal("poll\nF0").0 == 200);
+    net.run(25_000);
+    assert!(net.open.is_empty());
+    net.tell(0, p::ASK, 7, 9, "loom public on".into());
+    net.run(60_000);
+    assert!(net.linked(), "{:?}", net.posted);
+    let by = |h: usize| {
+        let its = |b: &&String| b.starts_with("answer\n") && b.contains(KEYS[h]);
+        net.posted.iter().filter(its).count()
+    };
+    assert_eq!((by(1), by(0)), (1, 1), "{:?}", net.posted);
+}
+
+#[test]
+fn three_devices_in_the_public_loom_all_link_and_none_keeps_two_others_apart() {
+    let all = [[0, 1], [0, 2], [1, 2]];
+    let pairs = |net: &Net| {
+        let mut pairs: Vec<[usize; 2]> = net.open.iter().map(|e| [e[0].0, e[1].0]).collect();
+        pairs.iter_mut().for_each(|p| p.sort_unstable());
+        pairs.sort_unstable();
+        pairs
+    };
+    let answers = |net: &Net| net.posted.iter().filter(|b| b.starts_with("answer\n")).count();
+    let mut net = Net::of(&["loom 1 on public\n"; 3]);
+    net.run(120_000);
+    assert_eq!(pairs(&net), all, "{:?}", net.posted);
+    // Each has room for one more and goes on asking: no link is made twice.
+    let before = answers(&net);
+    net.run(400_000);
+    assert_eq!((pairs(&net), answers(&net)), (all.to_vec(), before));
+    // Two of them lose their link. The third, linked to both, reads every offer either
+    // leaves there and answers none: reading takes an offer from no one, and the two find
+    // each other again.
+    let lost = net.open.iter().position(|e| e[0].0 != 0 && e[1].0 != 0).unwrap();
+    for (h, link) in net.open.remove(lost) {
+        net.tell(h, p::UNLINKED, link, 0, Vec::new());
+    }
+    assert_eq!(pairs(&net), [[0, 1], [0, 2]]);
+    net.run(60_000);
+    assert_eq!(pairs(&net), all, "{:?}", net.posted);
+}
+
+#[test]
+fn four_devices_fill_each_other_and_a_one_way_pair_links_beside_a_third() {
+    let pairs = |net: &Net| {
+        let mut pairs: Vec<[usize; 2]> = net.open.iter().map(|e| [e[0].0, e[1].0]).collect();
+        pairs.iter_mut().for_each(|p| p.sort_unstable());
+        pairs.sort_unstable();
+        pairs
+    };
+    // Four that ask at the same moments, each handed one offer a time: none is handed the
+    // same one over and over (it names those it left), and each links to the three others.
+    let mut net = Net::of(&["loom 1 on public\n"; 4]);
+    net.run(240_000);
+    assert_eq!(pairs(&net), [[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]], "{:?}", net.posted);
+    // Three, where what one of them offers never opens: all three pairs link all the same.
+    let mut net = Net::of(&["loom 1 on public\n"; 3]);
+    net.deaf = vec![true, false, false];
+    net.run(240_000);
+    assert_eq!(pairs(&net), [[0, 1], [0, 2], [1, 2]], "{:?}", net.posted);
+}
+
+#[test]
+fn an_offer_that_says_two_keys_is_read_once_and_never_answered() {
+    let mut net = Net::new(["loom 1 on\n", "loom 1 on public\n"]);
+    let two = ["v=0\r\na=fingerprint:", KEYS[0], "\r\nm=x\r\na=fingerprint:sha-256 EE:EE\r\n"];
+    net.codes.push(("F0".into(), two.concat(), None));
+    net.waiting.push("F0".into());
+    net.run(120_000);
+    let count = |op: &str| net.posted.iter().filter(|b| b.starts_with(op)).count();
+    assert_eq!((count("join\nF0"), count("answer\n")), (1, 0), "{:?}", net.posted);
+    // It names the code to the function from then on, and waits with an offer of its own.
+    assert!(net.posted.iter().any(|b| b.starts_with("seek\n") && b.ends_with("\nF0")));
+    assert!(count("wait\n") >= 1 && net.open.is_empty());
 }
 
 #[test]

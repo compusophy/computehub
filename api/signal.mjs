@@ -5,14 +5,18 @@
 //   meet\n<box>\n<offer>   keeps the offer under a mailbox two linked devices name (24 hex
 //                          digits from a secret only they hold), replacing the last; the rest
 //                          below works with a mailbox as with a code
-//   join\n<code>           answers the offer kept under the code (404: none, or not here yet)
+//   join\n<code>           answers the offer kept under the code (404: none, or not here yet;
+//                          410: answered, and the answer not yet read)
 //   answer\n<code>\n<sdp>  keeps the answer to the code's offer
 //   poll\n<code>           answers the answer, once (204: none yet; 404: no such code)
 //   wait\n<offer>          as host, and the code is also given to whoever seeks next: the
 //                          public place, where two tabs that do not know each other meet
 //                          (each chose to: the loom's "join the public loom")
-//   seek\n<code>           answers a code that waits, once and never the asker's own
-//                          (204: no one waits)
+//   seek\n<code>\n<code>..  answers a code that waits and is not the asker's own, nor one of
+//                          those it read and left (the lines after its own, SKIPS at most):
+//                          the one given out least lately (204: no such waits). It waits on
+//                          until it is answered: one who reads an offer and leaves it takes it
+//                          from no one. An offer that waits says one key (400 else)
 //
 // Codes live in this instance's own memory for TTL_MS, then are forgotten, as is an answer once
 // read: nothing is stored anywhere else. Another instance knows none of them, so a tab that misses
@@ -20,6 +24,8 @@
 // or a friend's (FRIENDS: pages the OS is mounted in), requests per client a minute, a cap on codes kept
 // and on a body's size. A description holds the tab's addresses, which is why it lives briefly.
 
+// (The pool lets an offer of its own stand longer than this, `OFFER` in its hub's public.rs: so
+// a code that still waits here is one whose tab still holds the offer, or has gone.)
 const TTL_MS = 180e3;
 const MAX_BODY = 32 << 10;
 const MAX_CODES = 2000;
@@ -29,6 +35,8 @@ const ALPHABET = '34679ACDEFGHJKMNPQRTUVWXY';
 const CODE_LEN = 5;
 const MAILBOX = /^[0-9A-F]{24}$/;
 const MAX_WAITING = 500;
+const SKIPS = 16;
+const MAX_KEY = 256;
 const codes = new Map();
 const hits = new Map();
 // The codes that wait in the public place, oldest first.
@@ -81,6 +89,17 @@ async function readBody(req, max) {
 // Whether `sdp` looks like a session description, and nothing else.
 function description(sdp) {
   return typeof sdp === 'string' && sdp.startsWith('v=0') && sdp.length <= MAX_BODY;
+}
+
+// Whether a description says one key, in plain letters and no long one: all the pool answers in
+// the public place (a browser holds the far end to the key said with the stream, which may come
+// after another). Plain, so that this and the pool, which counts bytes, read every key alike.
+function oneKey(sdp) {
+  const said = sdp.split('\n').filter((l) => l.startsWith('a=fingerprint:'));
+  const ends = /^[ \t\r]+|[ \t\r]+$/g;
+  const keys = new Set(said.map((l) => l.slice('a=fingerprint:'.length).replace(ends, '')));
+  const [key] = keys;
+  return keys.size === 1 && key.length <= MAX_KEY && /^[\x20-\x7e]+$/.test(key);
 }
 
 // The pages the OS is mounted in as a cartridge (os::cartridge: secretspace's Battlestation),
@@ -136,6 +155,7 @@ export default async function handler(req, res) {
     case 'host':
     case 'wait': {
       if (!description(rest)) return send(res, 400, 'not a description');
+      if (op === 'wait' && !oneKey(rest)) return send(res, 400, 'not one key');
       if (codes.size >= MAX_CODES) return send(res, 503, 'busy');
       const c = newCode();
       if (!c) return send(res, 503, 'busy');
@@ -144,12 +164,13 @@ export default async function handler(req, res) {
       return send(res, 200, c);
     }
     case 'seek': {
-      // The oldest code that still waits unanswered and is not the asker's own.
-      const own = code.trim().toUpperCase();
+      // The code that still waits unanswered, is not the asker's own nor one it read and left,
+      // and was given out least lately: it goes to the back, and waits on for whoever asks next.
+      const skip = new Set([code, ...more].slice(0, SKIPS + 1).map((c) => c.trim().toUpperCase()));
       waiting = waiting.filter((c) => codes.has(c) && !codes.get(c).answer);
-      const found = waiting.find((c) => c !== own);
+      const found = waiting.find((c) => !skip.has(c));
       if (!found) return send(res, 204);
-      waiting = waiting.filter((c) => c !== found);
+      waiting = [...waiting.filter((c) => c !== found), found];
       return send(res, 200, found);
     }
     case 'meet': {
@@ -162,12 +183,15 @@ export default async function handler(req, res) {
       return send(res, 200);
     }
     case 'join':
-      return entry && !entry.answer ? send(res, 200, entry.offer) : send(res, 404, 'no such code');
+      if (!entry) return send(res, 404, 'no such code');
+      // (Answered, the answer unread: whoever gave it learns by this that no one tried it.)
+      return entry.answer ? send(res, 410, 'answered') : send(res, 200, entry.offer);
     case 'answer': {
       const sdp = more.join('\n');
       if (!entry || entry.answer) return send(res, 404, 'no such code');
       if (!description(sdp)) return send(res, 400, 'not a description');
-      entry.answer = sdp;
+      // (Kept its time again from now: an answer taken is not forgotten before it is read.)
+      [entry.answer, entry.t] = [sdp, now];
       return send(res, 200);
     }
     case 'poll':
