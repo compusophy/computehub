@@ -735,7 +735,8 @@ impl Shell {
     }
 
     /// Runs `stages`, each a program's argv, as one job: its input `data` (when `piped`) or the
-    /// redirect's file, its output to the other's; the status marks the prompt.
+    /// redirect's file, its output to the other's; the status marks the prompt. An input that is
+    /// no file runs nothing, and leaves the output's file as it was.
     fn exec(
         &mut self,
         stages: &[Vec<String>],
@@ -753,6 +754,16 @@ impl Shell {
         }
         let cwd = self.cwd.clone();
         let abs = |p: &str| Vfs::normalize(&cwd, p).unwrap_or_else(|_| p.into());
+        // The input first: one that is not there must not cost the output file what it held.
+        let stdin = match &input {
+            _ if piped => (2, String::new()),
+            Some(path) => match sys.kind(&abs(path)) {
+                Some(false) => (1, abs(path)),
+                Some(true) => return self.fail(1, &["sh: ", path, ": ", IS_A_DIR]),
+                None => return self.fail(1, &["sh: ", path, ": ", NOT_FOUND]),
+            },
+            None => (0, String::new()),
+        };
         let stdout = match &output {
             Some((p, append)) => {
                 let path = abs(p);
@@ -761,15 +772,6 @@ impl Shell {
                 }
                 (1 + u8::from(*append), path)
             }
-            None => (0, String::new()),
-        };
-        let stdin = match &input {
-            _ if piped => (2, String::new()),
-            Some(path) => match sys.kind(&abs(path)) {
-                Some(false) => (1, abs(path)),
-                Some(true) => return self.fail(1, &["sh: ", path, ": ", IS_A_DIR]),
-                None => return self.fail(1, &["sh: ", path, ": ", NOT_FOUND]),
-            },
             None => (0, String::new()),
         };
         let name = &stages[0][0];

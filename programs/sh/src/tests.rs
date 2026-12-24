@@ -245,6 +245,26 @@ $ exit
 }
 
 #[test]
+fn a_job_whose_input_is_not_there_leaves_its_output_file_as_it_was() {
+    let (mut sh, mut w) = (Shell::default(), world());
+    let out = [Vfs::HOME, "/out"].concat();
+    w.fs.write(&out, b"keep").unwrap();
+    // A name mistyped, or a directory, wherever on the line the `<` is.
+    for line in ["hi < nope > out", "hi < /bin > out", "hi < nope >> out", "hi > out < nope"] {
+        sh.run(line, &mut w);
+        assert_eq!((w.fs.read(&out), sh.status), (Ok(&b"keep"[..]), 1), "{line}");
+    }
+    assert!(w.jobs.is_empty(), "nothing ran");
+    // The input is the redirect said to fail, and a file that cannot be made is not tried.
+    sh.out.clear();
+    sh.run("hi < nope > /nope/x", &mut w);
+    assert_eq!(sh.out, "sh: nope: no such file or directory\n");
+    // With its input there the file is made, emptied, before the program runs.
+    sh.run("hi < notes.txt > out", &mut w);
+    assert_eq!((w.fs.read(&out), w.jobs.len()), (Ok(&b""[..]), 1));
+}
+
+#[test]
 fn commands_take_their_common_flags_and_every_operand() {
     transcript(
         r#"$ mkdir d
