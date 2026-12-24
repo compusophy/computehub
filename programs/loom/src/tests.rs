@@ -1180,6 +1180,90 @@ fn the_window_lists_the_texts_to_give_and_gives_one_only_when_its_person_is_sure
 }
 
 #[test]
+fn a_text_given_shows_as_given_however_much_else_the_home_folder_holds() {
+    use crate::gift::{Gift, named};
+    use crate::view::{GIVE, HOLD, LISTED, STOP, View};
+    use uiwire::pool::{Loom, Snap};
+    use uiwire::{Event, Node, Request};
+    // A folder of files, the window opened on it and told what its person gave before: every
+    // text and button it shows, and the texts it gave the node.
+    let opened = |name: &str, files: &[(String, String)], gave: Vec<u64>| {
+        let dir = std::env::temp_dir().join(format!("loom-home-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        for (file, text) in files {
+            std::fs::write(dir.join(file), text).expect("a file");
+        }
+        let mut v = View::default();
+        v.read(&dir.to_string_lossy());
+        for (file, _) in files {
+            std::fs::remove_file(dir.join(file)).expect("the file");
+        }
+        std::fs::remove_dir(&dir).expect("the folder, empty");
+        let loom = Loom { on: true, judged: 100, bits: 150, counts: 200, gave, ..Loom::default() };
+        let snap = Snap { at: 7, loom: Some(loom), ..Snap::default() };
+        assert!(v.event(&Event::Pool { data: snap.encode() }));
+        fn all(nodes: &[Node], out: &mut Vec<(u32, String)>) {
+            for n in nodes {
+                match n {
+                    Node::Scroll { children, .. }
+                    | Node::Col { children, .. }
+                    | Node::Row { children, .. } => all(children, out),
+                    Node::Text { text, .. } => out.push((0, text.clone())),
+                    Node::Button { id, label, .. } => out.push((*id, label.clone())),
+                    _ => {}
+                }
+            }
+        }
+        let (frame, mut seen) = (v.frame(), Vec::new());
+        all(&frame.nodes, &mut seen);
+        let fed = |r: &Request| match r {
+            Request::Colony { what } => what.strip_prefix("loom text ").map(String::from),
+            _ => None,
+        };
+        (seen, frame.requests.iter().filter_map(fed).collect::<Vec<_>>())
+    };
+    let has = |seen: &[(u32, String)], id: u32, text: &str| {
+        seen.iter().any(|s| s.0 == id && s.1.contains(text))
+    };
+    let buttons =
+        |seen: &[(u32, String)], label: &str| seen.iter().filter(|s| s.1 == label).count();
+    let teaches = |s: &u64| Gift::teaches(&soup(*s));
+    let mut apps = (0..).filter(teaches).map(|s| String::from_utf8(soup(s)).expect("text"));
+    // Four files fill all but 4 KB of what the node is given of a home folder; then an app of
+    // 6 KB its person gave before. It was cut to the 4 KB left and listed as that: another
+    // text than the one given, so to give, and the one given a text "whose file changed or
+    // left", to stop. What may be given is read first, and whole.
+    let app: String = apps.by_ref().take(8).collect::<String>().chars().take(6000).collect();
+    assert!(Gift::new("", app.as_bytes()).is_some() && Gift::teaches(app.as_bytes()));
+    let big = |n: usize| (format!("a{n}"), format!("{n}{}\n", "x".repeat(130_046)));
+    let files: Vec<_> = (1..=4).map(big).chain([("b.app".to_string(), app.clone())]).collect();
+    let (seen, fed) = opened("cut", &files, vec![named(app.as_bytes())]);
+    assert!(has(&seen, 0, "b.app \u{b7} 6,000 bytes") && has(&seen, HOLD, "Given"), "{seen:?}");
+    assert!(!has(&seen, 0, "given before") && !has(&seen, STOP, "") && !has(&seen, GIVE, ""));
+    assert!(fed.contains(&app), "the pool holds what it gives: the text whole");
+    assert_eq!(fed.iter().map(String::len).sum::<usize>(), 512 << 10, "the rest, to its room");
+    // Thirty apps, the 28th given before: past the 24 listed it was no file the window knew,
+    // so again one "whose file changed or left". Every text given is listed, the others while
+    // there is room; one given whose file is gone is still said to be.
+    let files: Vec<_> = apps.by_ref().take(30).enumerate().collect();
+    let files: Vec<_> = files.into_iter().map(|(i, t)| (format!("app{i:02}.app"), t)).collect();
+    let (seen, _) = opened("many", &files, vec![named(files[27].1.as_bytes()), 0xabc]);
+    assert!(has(&seen, 0, "app27.app") && has(&seen, HOLD + 27, "Given"), "{seen:?}");
+    assert_eq!((buttons(&seen, "Give"), buttons(&seen, "Given")), (LISTED - 1, 1));
+    assert!(has(&seen, 0, "1 text given before, whose file changed or left"));
+    // More texts to give than the node is given room for: those past it are not read to the
+    // node, nor listed, but known to be here: one given is no file that changed or left.
+    let small = |(i, t): (usize, String)| (format!("s{i:02}.app"), t.repeat(8));
+    let files: Vec<_> = apps.by_ref().take(80).enumerate().map(small).collect();
+    assert!(files.iter().all(|f| Gift::new("", f.1.as_bytes()).is_some()));
+    let (seen, fed) = opened("full", &files, vec![named(files[79].1.as_bytes())]);
+    assert!(fed.len() < 80 && fed.iter().all(|t| files.iter().any(|f| f.1 == *t)), "none cut");
+    assert!(!has(&seen, 0, "given before") && !has(&seen, 0, "s79.app"), "{seen:?}");
+    let rows = seen.iter().filter(|s| s.0 == 0 && s.1.contains(".app \u{b7} ")).count();
+    assert_eq!((rows, buttons(&seen, "Given")), (LISTED, 0));
+}
+
+#[test]
 fn gifts_cannot_tell_a_node_what_it_holds_out_a_slice_at_a_time() {
     use crate::gift::Gift;
     use crate::node::{ALL, Taken};

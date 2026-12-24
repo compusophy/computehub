@@ -9,7 +9,7 @@
 //! sure, since what was given cannot be taken back.
 
 use std::fmt::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use uiwire::pool::{self, Snap};
 use uiwire::{Event, Frame, Node, Request, Style, Variant};
@@ -33,17 +33,22 @@ pub const STOP: u32 = 8;
 pub const GIVE: u32 = 2000;
 pub const SURE: u32 = 3000;
 pub const HOLD: u32 = 4000;
-/// The most texts the window lists to give.
+/// The most texts the window lists to give that are not given (one given is always listed),
+/// and the most it keeps to list: the ids of [`GIVE`], [`SURE`] and [`HOLD`] are that far apart.
 pub const LISTED: usize = 24;
-/// The most bytes of the home folder's text given to the node, a file's most, and a request's.
+const ROOM: usize = 1000;
+/// The most bytes of the home folder's text given to the node, a file's most, and a request's;
+/// and the most files of the home folder the window looks at.
 pub const TEXT: usize = 512 << 10;
 pub const FILE: usize = 128 << 10;
 pub const PART: usize = 48 << 10;
+const FILES: usize = 4096;
 
 /// The window: the pool as last heard, whether it has started, what to ask next, how a text
 /// to write begins as typed here, and, while one is being written, the text shown before it;
-/// the texts of the home folder that may be given to the public tape, and the one its person
-/// is asked about.
+/// the texts of the home folder that may be given to the public tape, the names of those there
+/// was no room to read to the node (they are here, and not listed), and the one its person is
+/// asked about.
 #[derive(Debug, Default)]
 pub struct View {
     pub snap: Snap,
@@ -52,6 +57,7 @@ pub struct View {
     begin: String,
     writing: Option<String>,
     pub files: Vec<Listed>,
+    more: Vec<u64>,
     asking: Option<usize>,
 }
 
@@ -107,32 +113,42 @@ fn name(who: &str) -> &str {
     who.split_once(' ').map_or(who, |w| w.1)
 }
 
-/// The text files under `dir` (no folder or file whose name starts with a dot), each cut to
-/// [`FILE`] bytes, until [`TEXT`] bytes in all, into `out`: each file's path and its text.
-fn texts(dir: &Path, left: &mut usize, out: &mut Vec<(String, String)>) {
+/// The files under `dir` (no folder or file whose name starts with a dot), [`FILES`] at most,
+/// into `out`: each one's path, by name, a folder's where the folder is.
+fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut entries: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().collect();
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
         let (path, hidden) = (e.path(), e.file_name().to_string_lossy().starts_with('.'));
-        if hidden || *left == 0 {
+        if hidden || out.len() >= FILES {
             continue;
         }
         if path.is_dir() {
-            texts(&path, left, out);
-        } else if let Ok(bytes) = std::fs::read(&path) {
-            let cut = &bytes[..bytes.len().min(FILE).min(*left)];
-            // Text only: a file with a byte that is no text's is left out (a cut may end
-            // inside a character, which is dropped).
-            let whole = std::str::from_utf8(cut).or_else(|e| match e.error_len() {
-                None => std::str::from_utf8(&cut[..e.valid_up_to()]),
-                Some(_) => Err(e),
-            });
-            if let Some(t) = whole.ok().filter(|t| !t.is_empty() && !t.contains('\0')) {
-                *left -= t.len();
-                out.push((path.to_string_lossy().into_owned(), t.to_string()));
-            }
+            files(&path, out);
+        } else {
+            out.push(path);
         }
     }
+}
+
+/// The text of the file at `path`, its first `most` bytes: none if it is no text (a file with
+/// a byte that is no text's is left out; a cut may end inside a character, which is dropped).
+fn cut(path: &Path, most: usize) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    let cut = &bytes[..bytes.len().min(most)];
+    let whole = std::str::from_utf8(cut).or_else(|e| match e.error_len() {
+        None => std::str::from_utf8(&cut[..e.valid_up_to()]),
+        Some(_) => Err(e),
+    });
+    whole.ok().filter(|t| !t.is_empty() && !t.contains('\0')).map(String::from)
+}
+
+/// The text of the file at `path` if, whole, it may be given: read only if it is short enough.
+fn gift(path: &Path) -> Option<String> {
+    let short = std::fs::metadata(path).is_ok_and(|m| m.len() <= crate::gift::GIFT as u64);
+    let text =
+        short.then(|| std::fs::read(path).ok()).flatten().and_then(|b| String::from_utf8(b).ok());
+    text.filter(|t| crate::Gift::new("", t.as_bytes()).is_some())
 }
 
 impl View {
@@ -155,6 +171,43 @@ impl View {
         }
     }
 
+    /// Reads the text files of the folder `home` for the node to learn from, [`TEXT`] bytes of
+    /// them in all, and lists those that may be given. Those come first, and whole: cut to the
+    /// room left, as another file is, one would be listed and named as another text than its
+    /// file's, and the text its person gave would show as not given, and as one whose file
+    /// changed or left. One there is no room for is not read to the node nor listed, only known
+    /// to be here. Then the other files, each cut to [`FILE`] bytes and to the room left.
+    pub fn read(&mut self, home: &str) {
+        let (mut paths, mut left, mut texts, mut rest) = (Vec::new(), TEXT, Vec::new(), Vec::new());
+        (self.files, self.more) = (Vec::new(), Vec::new());
+        files(Path::new(home), &mut paths);
+        // A text that may be given goes by its name under the home folder.
+        let short = |path: &str| {
+            let under = path.strip_prefix(home).unwrap_or(path);
+            under.trim_start_matches('/').to_string()
+        };
+        for path in paths {
+            match gift(&path) {
+                Some(text) if text.len() <= left && self.files.len() < ROOM => {
+                    left -= text.len();
+                    let path = path.to_string_lossy();
+                    self.files.push(Listed::new(&short(&path), &path, &text));
+                    texts.push(text);
+                }
+                Some(text) => self.more.push(crate::gift::named(text.as_bytes())),
+                None => rest.push(path),
+            }
+        }
+        for path in rest {
+            if let Some(text) = Some(left).filter(|l| *l > 0).and_then(|l| cut(&path, FILE.min(l)))
+            {
+                left -= text.len();
+                texts.push(text);
+            }
+        }
+        self.feed(&texts);
+    }
+
     /// Reads the listed file `k` again: whether it is still a text that may be given. One that
     /// is not leaves the list; a file with no path is as it was.
     fn again(&mut self, k: usize) -> bool {
@@ -173,10 +226,11 @@ impl View {
         true
     }
 
-    /// The names of the texts given before that are no listed file as it is now: their files
-    /// changed or are gone, and this device offers them still.
+    /// The names of the texts given before that are no file here as it is now, listed or not:
+    /// their files changed or are gone, and this device offers them still.
     fn old(&self, l: &pool::Loom) -> Vec<u64> {
-        let here = |name: &u64| self.files.iter().any(|f| f.named == *name);
+        let listed = |name: &u64| self.files.iter().any(|f| f.named == *name);
+        let here = |name: &u64| listed(name) || self.more.contains(name);
         l.gave.iter().filter(|n| !here(n)).copied().collect()
     }
 
@@ -188,21 +242,8 @@ impl View {
                     self.started = true;
                     self.requests.push(Request::Timer { ms: RENEW });
                     self.ask("watch");
-                    let (mut left, mut found) = (TEXT, Vec::new());
                     let home = std::env::var("HOME").unwrap_or_else(|_| "/home".into());
-                    texts(Path::new(&home), &mut left, &mut found);
-                    let texts: Vec<String> = found.iter().map(|f| f.1.clone()).collect();
-                    self.feed(&texts);
-                    // Those that may be given, by their names under the home folder.
-                    let short = |path: &str| {
-                        let under = path.strip_prefix(home.as_str()).unwrap_or(path);
-                        under.trim_start_matches('/').to_string()
-                    };
-                    let gift =
-                        |f: &(String, String)| crate::Gift::new("", f.1.as_bytes()).is_some();
-                    let found = found.into_iter().filter(gift).take(LISTED);
-                    let listed = |f: (String, String)| Listed::new(&short(&f.0), &f.0, &f.1);
-                    self.files = found.map(listed).collect();
+                    self.read(&home);
                 }
             }
             Event::Tick { .. } => self.ask("watch"),
@@ -235,12 +276,12 @@ impl View {
                 let old = self.snap.loom.as_ref().map_or(Vec::new(), |l| self.old(l));
                 old.iter().for_each(|name| self.ask(&format!("hold {name:016x}")));
             }
-            Event::Click { id } if (GIVE..GIVE + LISTED as u32).contains(id) => {
+            Event::Click { id } if (GIVE..GIVE + ROOM as u32).contains(id) => {
                 // The file as it is now, not as it was when the window opened.
                 let k = (id - GIVE) as usize;
                 self.asking = self.again(k).then_some(k);
             }
-            Event::Click { id } if (SURE..SURE + LISTED as u32).contains(id) => {
+            Event::Click { id } if (SURE..SURE + ROOM as u32).contains(id) => {
                 // Only the text its person was just asked about is given, and only as they
                 // were shown it: if the file changed since, they are asked again.
                 let k = (id - SURE) as usize;
@@ -255,7 +296,7 @@ impl View {
                     self.asking = None;
                 }
             }
-            Event::Click { id } if (HOLD..HOLD + LISTED as u32).contains(id) => {
+            Event::Click { id } if (HOLD..HOLD + ROOM as u32).contains(id) => {
                 let Some(file) = self.files.get((id - HOLD) as usize) else { return false };
                 self.ask(&format!("hold {:016x}", file.named));
             }
@@ -348,9 +389,17 @@ impl View {
             let row = vec![text(Style::Small, label), stop];
             nodes.push(Node::Row { id: 0, gap: 6, children: row });
         }
+        // Every text given is listed, so that its person can stop giving it; the others while
+        // there is room, and the one being asked about.
+        let given = |f: &Listed| l.gave.contains(&f.named);
+        let mut room = LISTED.saturating_sub(self.files.iter().filter(|f| given(f)).count());
         for (k, listed) in self.files.iter().enumerate() {
+            let given = given(listed);
+            if !given && room == 0 && self.asking != Some(k) {
+                continue;
+            }
+            room -= usize::from(!given && room > 0);
             let (k, name, file) = (k as u32, &listed.name, &listed.text);
-            let given = l.gave.contains(&listed.named);
             let label = format!("{name} \u{b7} {} bytes", count(file.len() as u64));
             let button = |id: u32, variant: Variant, label: &str| Node::Button {
                 id,

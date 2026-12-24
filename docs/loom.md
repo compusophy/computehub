@@ -697,7 +697,10 @@ at each of the two taps, and if it changed between them the person is asked agai
 given is what they were shown. A profile keeps the names of the texts it gave, so they are
 offered again whenever it is back; Given, tapped, stops the offering (who took the text
 keeps it), and a text given before whose file has changed or gone is said so in the window,
-with a Stop of its own.
+with a Stop of its own. The window reads these files first, and whole, of the 512 KB of the
+home folder the node is given: cut to the room other files left, one would be another text
+than its file's, and the text given would be said to have changed or gone. It lists every
+one given, and of the others the first 24.
 
 **Taking: the rule.** A node keeps a card only if its mix then reads its held-out text in
 fewer bits. For one text that measure says nothing: on the laptop, with a node as a tab has
