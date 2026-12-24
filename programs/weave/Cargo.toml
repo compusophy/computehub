@@ -1,0 +1,12 @@
+[package]
+name = "compusophy-weave"
+description = "compusophyOS's weave: how a node of the loom reads. The node's rows multiplied, each raised to a weight learned as it reads, over learned floors, with two rows made of them and a learned constant for each byte; IEEE's basic operations and its own ln and exp, so the same rows and bytes give the same bits on every device."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "weave"

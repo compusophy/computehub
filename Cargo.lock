@@ -499,6 +499,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "compusophy-weave"
+version = "0.1.0"
+
+[[package]]
 name = "compusophy-wm"
 version = "0.1.0"
 
