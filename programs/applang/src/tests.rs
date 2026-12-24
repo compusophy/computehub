@@ -602,46 +602,43 @@ fn the_shots_and_a_model_written_tetris_smoke_clean() {
 /// says what it saw: the checks at its end run.
 #[test]
 fn the_smoke_test_stops_at_its_steps_wherever_it_is_and_still_says_what_it_saw() {
+    // Each program here is its state `n` and a body that reads it, put together: no body is a
+    // program by itself, so none is in the lab's corpus, which takes every whole program a
+    // test holds to learn from.
+    let run = |body: &str| smoke(compile(&["state n = 0; ", body].concat()).unwrap(), 1);
     // 200 buttons, each a legal 750,000 steps: every one was clicked before the first tick, 150
     // million steps where 20 million are the most, and Studio answered nothing meanwhile.
     let heavy = "for i in 0..200 { button \"b\" + i { repeat 150000 { n += 0; } } }";
-    let s = smoke(compile(&["state n = 0; ", heavy].concat()).unwrap(), 1);
-    assert!(
-        s.fault.is_none() && s.spent <= 21_200_000 && s.events < 40,
-        "{} {}",
-        s.spent,
-        s.events
-    );
+    let s = run(heavy);
+    let (spent, events) = (s.spent, s.events);
+    assert!(s.fault.is_none() && spent <= 21_200_000 && events < 40, "{spent} {events}");
     // Out of steps, the picture drawn off its canvas is still found at the end.
-    let off = "fn s() { circle(500, 500, 20, 1); } canvas 100, 100, s();";
-    let s = smoke(compile(&["state n = 0; ", heavy, off].concat()).unwrap(), 1);
+    let off = "fn s() { circle(500 + n, 500, 20, 1); } canvas 100, 100, s();";
+    let s = run(&[heavy, off].concat());
     assert_eq!(s.fault.map(|f| f.diag.code), Some(Some(codes::OFF_CANVAS)));
     // And the app is still closed and opened again: its first render then faults here, since
     // the list is not saved and the place in it is.
-    let src = "saved state k = 0; state xs = [0; 1]; state n = 0; label xs[k];
-               button \"Grow\" { push(xs, 1); k = len(xs) - 1; }";
-    let s = smoke(compile(&[src, heavy].concat()).unwrap(), 1);
+    let grow = "saved state k = 0; state xs = [0; 1]; label xs[k + n];
+                button \"Grow\" { push(xs, 1); k = len(xs) - 1; }";
+    let s = run(&[grow, heavy].concat());
     let f = s.fault.expect("opened again, the list is short");
     assert_eq!(f.diag.code, Some(codes::INDEX_OUT_OF_RANGE));
     assert!(f.during.starts_with("the first render after closing and opening it again"));
     assert!(s.spent <= 21_400_000, "{}", s.spent);
     // A tick types into every input that shows: 40 of them over a render of 150,000 steps are
     // 6 million a tick, and the fourth such tick went on past the 20 million to its end.
-    let src = "state a = \"\"; fn busy() -> int { let s = 0; repeat 30000 { s += 1; } return s; }
-               label busy(); for i in 0..40 { input a; }";
-    let s = smoke(compile(src).unwrap(), 1);
+    let s = run("state a = \"\"; label busy(); for i in 0..40 { input a; }
+                 fn busy() -> int { let s = n; repeat 30000 { s += 1; } return s; }");
     assert!(s.fault.is_none() && s.spent <= 21_200_000, "{:?} {}", s.fault, s.spent);
     // Every button's text changed by the first click, and every input gone at the first text
     // typed: the rest are looked for among what shows then, no step spent, which was a scan
     // of the whole screen for each (5 s for either of these, for nothing; as many steps and
     // events as before).
-    let src = "state n = 0; for i in 0..6000 { button \"\" + (i + n) { n += 6000; } }";
-    let s = smoke(compile(src).unwrap(), 1);
+    let s = run("for i in 0..6000 { button \"\" + (i + n) { n += 6000; } }");
     assert!(s.fault.is_none() && (s.spent, s.events) == (1_218_199, 328), "{s:?}");
-    let src = "state a = \"\"; state b = \"\"; state t = 0; every 100 { t += 1; }
-               if t > 19 { label \"done\"; } else if a == \"\" { for i in 0..6000 { input a; } }
-               else { for i in 0..6000 { input b; } }";
-    let s = smoke(compile(src).unwrap(), 1);
+    let s = run("state a = \"\"; state b = \"\"; state t = 0; every 100 { t += 1 + n; }
+                 if t > 19 { label \"done\"; } else if a == \"\" { for i in 0..6000 { input a; } }
+                 else { for i in 0..6000 { input b; } }");
     assert!(s.fault.is_none() && s.events == 301, "{s:?}");
 }
 
