@@ -101,10 +101,10 @@ impl Relay {
         | Heard::Unlinked { id } = &ev
         {
             let Some(i) = self.links.iter().position(|l| l.1 == *id) else { return };
-            link = self.links[i].0;
-            if matches!(ev, Heard::Unlinked { .. }) {
-                self.links.remove(i);
-            }
+            link = match ev {
+                Heard::Unlinked { .. } => self.links.swap_remove(i).0,
+                _ => self.links.get(i).map_or(0, |l| l.0),
+            };
         }
         let (op, a, b, data) = match ev {
             Heard::Signal { sdp, .. } => (to_pool::SIGNAL, link, 0, sdp.into_bytes()),
@@ -213,8 +213,9 @@ impl Relay {
             // device at the far end of one would else go on talking to no one, and start the
             // pool again) and its posts; the next ask starts it again.
             self.workers.drain(..).for_each(|w| k.kill(w, wire::KILLED));
-            self.links.drain(..).for_each(|l| ctl.unlink(l.1));
-            self.posts.drain(..).for_each(|id| ctl.abort(id));
+            self.links.iter().for_each(|l| ctl.unlink(l.1));
+            self.posts.iter().for_each(|&id| ctl.abort(id));
+            (self.links, self.posts) = (Vec::new(), Vec::new());
             (self.pid, self.buf, self.wake) = (None, Vec::new(), None);
         } else if self.ready && !self.queue.is_empty() {
             k.input(pid, &core::mem::take(&mut self.queue));
@@ -240,7 +241,7 @@ impl Relay {
     /// Closes the pool's link `a`, if it holds it: the pool hears no more of it.
     fn unlink(&mut self, a: u32, ctl: &mut Ctl) {
         if let Some(i) = self.links.iter().position(|l| l.0 == a) {
-            ctl.unlink(self.links.remove(i).1);
+            ctl.unlink(self.links.swap_remove(i).1);
         }
     }
 

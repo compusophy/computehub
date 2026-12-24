@@ -159,13 +159,12 @@ pub fn title(text: &str) -> String {
 /// which it refuses and the report is dropped) whatever the text holds.
 pub fn body(text: &str, ctx: Option<&Context>) -> String {
     let (mut text, mut room) = (text.trim(), BODY_MAX / 2);
-    let full = |&(_, c): &(usize, char)| {
-        let over = json_len(c) > room;
-        room -= if over { 0 } else { json_len(c) };
-        over
-    };
-    if let Some((cut, _)) = text.char_indices().find(full) {
-        text = text.get(..cut).unwrap_or_default();
+    for (at, c) in text.char_indices() {
+        if json_len(c) > room {
+            text = text.get(..at).unwrap_or_default();
+            break;
+        }
+        room -= json_len(c);
     }
     let mut out = [text, "\n\n```text\nbuild    ", BUILD].concat();
     let Some(c) = ctx else { return out + "\n```" };
@@ -371,13 +370,16 @@ impl Reports {
         if key == "dock" || key == "home.order" {
             said = split(value, b',').into_iter().map(app).collect::<Vec<_>>().join(",");
         }
-        // The folders: a line an app, the folder's number, a space, the app.
+        // The folders: a line an app, the folder's number, a space, the app. (Added up by
+        // hand: joining a list of owned lines costs the boot a kilobyte.)
         if key == "folders" {
-            let line = |l: &str| match l.split_at_checked(2) {
-                Some((folder, name)) => [folder, app(name)].concat(),
-                None => app(l).to_string(),
-            };
-            said = split(value, b'\n').into_iter().map(line).collect::<Vec<_>>().join("\n");
+            said.clear();
+            for l in split(value, b'\n') {
+                let (folder, name) = l.split_at_checked(2).unwrap_or(("", l));
+                if !l.is_empty() {
+                    said = said + folder + app(name) + " ";
+                }
+            }
         }
         note(&["pref ", key, " ", &said].concat());
         if key == ui::REPORTS {
