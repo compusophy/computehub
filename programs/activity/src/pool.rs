@@ -28,6 +28,8 @@ pub const IQ_JOB: &str = "iq";
 pub const IQ_SUITE: &str = "@suites/iq.jsonl 3";
 pub const SERVER: u32 = 46;
 pub const SHARE: u32 = 47;
+/// What Share says while this device shares a model: the press then stops it.
+pub const UNSHARE: &str = "Stop sharing";
 pub const CIRCLES: u32 = 48;
 pub const ASK: u32 = 49;
 /// The server a device shares unless the person names another.
@@ -362,7 +364,7 @@ impl PoolPage {
         let sharing = !s.serve.is_empty();
         let value = if self.server.is_empty() { s.serve.clone() } else { self.server.clone() };
         let field = Node::Input { id: SERVER, value, placeholder: LOCAL.into() };
-        let label = if sharing { "Stop sharing" } else { "Share" }.into();
+        let label = if sharing { UNSHARE } else { "Share" }.into();
         let share = Node::Button { id: SHARE, variant: Variant::Normal, label };
         children.push(Node::Row { id: 0, gap: 8, children: vec![field, share] });
         Node::Card { id: 0, children: vec![Node::Col { id: 0, gap: 6, children }] }

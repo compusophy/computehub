@@ -367,7 +367,8 @@ pub fn yes(answer: &str) -> bool {
         return false;
     }
     // The yes words; "good" and "fine" alone, or saying how a thing is ("sounds good", "it's
-    // fine"); the words that may go with them; and how the person may say they are.
+    // fine"); the words that may go with them (what would be done that ends or cannot be taken
+    // back is no yes by itself: "end it", "give it"); and how the person may say they are.
     const YES: &str = "yes y ya yea yeah yep yup aye ok okay k kk sure alright right great cool \
                        perfect absolutely definitely certainly course correct agreed confirm \
                        confirmed approve approved lgtm go do send write save replace type click \
@@ -375,7 +376,8 @@ pub fn yes(answer: &str) -> bool {
     const HOW: &str = "good fine";
     const IS: &str = "sounds looks seems thats its is";
     const ALSO: &str = "i im am it its thats that this them the is ahead on for now of all and \
-                        just lets thing thanks thank you me can end sounds looks seems";
+                        just lets thing thanks thank you me can end give share join link \
+                        sounds looks seems";
     const STATE: &str = "good fine ok okay alright right";
     let is = |list: &str, w: &str| list.split(' ').any(|v| v == w);
     let answer = answer.to_ascii_lowercase().replace(['\'', '\u{2019}'], "");

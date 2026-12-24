@@ -93,6 +93,7 @@ dependencies = [
  "compusophy-files",
  "compusophy-gfx",
  "compusophy-host",
+ "compusophy-loom",
  "compusophy-system",
  "compusophy-ui",
  "compusophy-uiview",

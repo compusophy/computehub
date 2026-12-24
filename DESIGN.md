@@ -1862,9 +1862,13 @@ keeping one is fitness.
   app's reports go). A call that sends a report or replaces what is kept
   (feedback always; a write over a file or outside the home), and an act
   that sends off the device or ends a program (a press of Feedback's Send
-  or Ctrl+Enter there, of Studio's Send to compusophy, of Activity's End),
+  or Ctrl+Enter there, of Studio's Send to compusophy, of Activity's End;
+  the Loom's Give it, and its Share or Join turned on, or its letting
+  loose while joined; Pool's Link, Share and Ask, by a press or by Enter
+  in their fields),
   shows the person what would go (Feedback's report as its field holds
-  it, and whether what is open goes too), the question under it naming
+  it, and whether what is open goes too; the Loom's row that names the
+  file; Pool's code, address or question), the question under it naming
   what it does, and runs only on their yes to it, that call alone: yes
   words alone (`chats::yes`), never a question nor "I'm good", so an
   answer that asks for a change is none. Typing, a kind chosen or the

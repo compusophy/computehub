@@ -108,19 +108,96 @@ struct Desk {
 }
 
 fn desk() -> Desk {
+    desk_of(771, |_| None)
+}
+
+/// [`desk`], with `h` px under its top bar, and the apps `more` opens too.
+fn desk_of(h: i32, more: impl Fn(&str) -> Option<Box<dyn App>> + 'static) -> Desk {
     let (out, heard) = (Shared::default(), Shared::default());
-    let (o, h) = (out.clone(), heard.clone());
+    let (o, hd) = (out.clone(), heard.clone());
     let registry: Registry = Box::new(move |name| match name {
-        "assistant" => Some(Box::new(Hand(o.clone(), h.clone())) as Box<dyn App>),
+        "assistant" => Some(Box::new(Hand(o.clone(), hd.clone())) as Box<dyn App>),
         "settings" => Some(Box::new(Own::default())),
-        _ => None,
+        name => more(name),
     });
-    let (wm, text) = (Wm::new(Rect::new(0, 44, 1440, 771)), TextSystem::new(SANS.to_vec()));
+    let (wm, text) = (Wm::new(Rect::new(0, 44, 1440, h)), TextSystem::new(SANS.to_vec()));
     let mut host = Host::new(wm, text.unwrap(), Vfs::new(), registry, "Mono Dark");
     host.agent.screen = (1440.0, 900.0);
     host.agent.apps = ["settings", "terminal"].map(String::from).into();
     assert!(host.open_overlay());
     Desk { host, out, heard, bodies: Vec::new(), effects: Vec::new(), flashes: 0 }
+}
+
+/// A program's window as the desktop runs it, in-process: its frames drawn by uiview at `size`,
+/// the text typed in it owned here, and a press, typed text and Enter sent to it as the desktop
+/// sends a window's (`run`: its answer to an event, a frame); what it asked of the desktop.
+struct Prog {
+    title: &'static str,
+    size: (f32, f32),
+    run: Box<dyn FnMut(&Event) -> Frame>,
+    nodes: Vec<Node>,
+    texts: uiview::Texts,
+    view: uiview::View,
+    origin: (f32, f32),
+    asked: Shared<Vec<Request>>,
+}
+
+impl Prog {
+    #[rustfmt::skip]
+    fn open(title: &'static str, size: (f32, f32), asked: &Shared<Vec<Request>>,
+        run: impl FnMut(&Event) -> Frame + 'static) -> Box<dyn App> {
+        let (texts, view) = (uiview::Texts::default(), uiview::View::default());
+        Box::new(Prog { title, size, run: Box::new(run), nodes: Vec::new(), texts, view,
+            origin: (0.0, 0.0), asked: asked.clone() })
+    }
+}
+
+impl App for Prog {
+    fn title(&self) -> String {
+        self.title.into()
+    }
+    fn preferred_size(&self) -> Option<(f32, f32)> {
+        Some(self.size)
+    }
+    fn compact(&self) -> bool {
+        true
+    }
+    fn draw(&mut self, ui: &mut Ui<'_>) {
+        self.origin = (ui.rect().x, ui.rect().y);
+        uiview::draw(ui, &self.nodes, &mut self.texts, &mut self.view);
+    }
+    fn event(&mut self, ev: AppEvent, _: &mut Cx<'_>) -> bool {
+        let (focus, t) = (self.texts.focus, &mut self.texts);
+        let input = t.inputs.iter().any(|i| i.0 == focus);
+        let ev = match ev {
+            AppEvent::Resized { w, h } => Event::Resize { w: w as u16, h: h as u16 },
+            AppEvent::Click(ui::WidgetId(id)) => Event::Click { id },
+            AppEvent::PointerDown { x, y, id } => {
+                return t.press(id.map_or(0, |w| w.0), x + self.origin.0, y + self.origin.1);
+            }
+            AppEvent::Key { key: ui::Key::Enter, mods } if input && !mods.ctrl && !mods.meta => {
+                Event::Submit { id: focus }
+            }
+            AppEvent::Text(s) if t.insert(&s, false) => {
+                let input = t.inputs.iter().find(|i| i.0 == focus).map(|i| (i.2, i.1.clone()));
+                let area = t.areas.iter().find(|a| a.0 == focus);
+                let area = area.map(|a| (a.1.version, a.1.text.clone()));
+                let Some((version, text)) = input.or(area) else { return false };
+                Event::Change { id: focus, version, text }
+            }
+            _ => return false,
+        };
+        let frame = (self.run)(&ev);
+        self.texts.adopt(&frame.nodes, &[]);
+        for r in frame.requests {
+            match r {
+                Request::Focus { id } if id == 0 || self.texts.has(id) => self.texts.focus = id,
+                r => self.asked.borrow_mut().push(r),
+            }
+        }
+        self.nodes = frame.nodes;
+        true
+    }
 }
 
 impl Desk {
@@ -997,3 +1074,5 @@ fn a_task_steps_aside_for_the_window_it_leaves_the_person_in_in_plain_words() {
     let f: Vec<Vec<Request>> = a.frames().into_iter().map(|f| f.requests).collect();
     assert!(f.len() == 2 && f[0] == [yields] && f[1].ends_with(&[Request::Reset]));
 }
+
+mod sends;

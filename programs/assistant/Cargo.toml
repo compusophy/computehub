@@ -16,12 +16,14 @@ name = "assistant"
 path = "src/main.rs"
 
 # Its chats, file tools and wire; and, for their ids, the apps whose presses send off the device
-# or end a program: Activity's End, Feedback's Send (the system program's), Studio's (the coder's).
+# or end a program: Activity's End and Pool's Link, Share and Ask, Feedback's Send (the system
+# program's), Studio's (the coder's), the Loom's Give it, Share and Join.
 [dependencies]
 compusophy-activity.workspace = true
 compusophy-chats.workspace = true
 compusophy-coder.workspace = true
 compusophy-files.workspace = true
+compusophy-loom.workspace = true
 compusophy-system.workspace = true
 compusophy-uiwire.workspace = true
 
