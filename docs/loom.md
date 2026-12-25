@@ -655,16 +655,18 @@ bits). Two things were found on the way:
   out least lately), where it gave each offer its turn, and keeps eight offers waiting
   for one address, no more (an IPv6 address is its first 64 bits). One who leaves many
   offers then has one turn in a round, as one who leaves one. Left: one with many
-  addresses has many turns. And what a device already linked to another's device finds
-  of it while that link is still opening it passes over and reads again, where it left
-  it for as long as it waited: with every device offering, that would have kept a pair
-  that links one way only apart for three minutes (the test of such a pair said so).
-- Three links at most, and four were seen in the tests of this (six devices at once): a
-  device with two strangers, its own offer waiting and another's being answered took the
-  answer to the one as the link of the other opened. Links opening count now: it takes no
-  answer, and answers no offer, that would begin a fourth, in whichever order the
-  function's words come back; and with three open or opening it asks nothing, so an
-  answer it could not take stays unread (no try, to whoever gave it).
+  addresses has many turns. And an offer of a device to which a link is still opening
+  is passed over and read again, where it was left for as long as it waited: with every
+  device offering, that would have kept a pair that links one way only apart for three
+  minutes (the test of such a pair said so).
+- Three links at most, and four were seen in tests: of seven devices that joined at
+  once one held four after 64 s, as the rules were; with every device offering, one of
+  six did after 50 s. A device with two strangers, its own offer waiting and another's
+  being answered took the answer to the one as the link of the other opened. Links
+  opening count now: it takes no answer, and answers no offer, that would begin a
+  fourth, in whichever order the function's words come back; and with three open or
+  opening it asks nothing, so an answer it could not take stays unread (no try, to
+  whoever gave it).
 
 Two reviews before the rules shipped, by a reader with no part in the writing. Neither
 found a way to make a device offer or answer with its switch off, to pass anything but
