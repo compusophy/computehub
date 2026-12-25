@@ -1064,14 +1064,21 @@ the wrong way, by the counts' row alone, where a live writer's reading fell 31%.
 
 **The floats.** A figure is set beside other devices', so the weave uses only IEEE's basic
 operations, a square root, a floor, and a logarithm and exponential of its own (`fx`), in
-loops of a fixed order; rows are made from integer counts and go in their names' order. The
-same rows and bytes give the same bits natively and in every browser (wasm has no fused
-multiply-add, and Rust makes none). caps.sh fails the build on any std float function whose
-last bits the platform's library decides (every one std has, called as a method, by `f64::`
-or by `<f64>::`; it first tries itself on a line of each), a fused multiply-add or other
-intrinsic, shared mutable state, a hash map, a clock or any dependency in the crate. The
-weave and labx's own arithmetic (the platform's ln and exp) read a test stream 2e-14 bits
-apart on a byte at most.
+loops of a fixed order; the rows of the counts and of the ways of looking are made from
+integer counts, and rows go in their names' order. The same rows and bytes give the same
+bits natively and in every browser (wasm has no fused multiply-add, and Rust makes none).
+caps.sh fails the build on any std float function whose last bits the platform's library
+decides (every one std has, called as a method, by `f64::` or by `<f64>::`; it first tries
+itself on a line of each), a fused multiply-add or other intrinsic, shared mutable state, a
+hash map, a clock or any dependency in the crate. The weave and labx's own arithmetic (the
+platform's ln and exp) read a test stream 2e-14 bits apart on a byte at most. Two things
+this does not reach. A network's row (a device's own node only: the open node keeps none,
+and a stranger's network is never taken) comes from its forward pass, which uses the
+platform's exp and tanh, so a device's own figure with a network kept may differ in its
+last bits natively and in a browser: only the open figure is promised alike on every
+device. And which cards a node keeps is the plain mix's, with the platform's log2, as are
+the gift verdicts, unchanged: at an exact tie two devices could keep differently, and then
+read different figures; holding the same, they read the same.
 
 **The clock.** A reading is long, so it is made only when asked: while a window has said
 within 45 s that it shows the loom, once the open node has text to judge by, the pool asks
