@@ -448,6 +448,32 @@ fn a_figure_is_made_only_when_asked() {
     assert!(passes(&m) == (4, 2) && d.contains(" s"));
     let e = answer("0 24", &mut m);
     assert_eq!((word(&e, 'r'), open(&e), passes(&m)), (word(&d, 'r'), open(&c), (4, 2)));
+    // Once the node keeps a card it did not read with, the figure last read is of other cards:
+    // none is said until it reads again.
+    let names = |m: &Option<Member>| {
+        let mut n: Vec<u64> =
+            m.as_ref().map(|m| m.node.kept.iter().map(|k| k.name).collect()).unwrap_or_default();
+        n.sort_unstable();
+        n
+    };
+    let before = names(&m);
+    let mut line = 25;
+    for look in FOUND.iter().skip(4) {
+        let way = sent(look);
+        for text in [format!(" o{}", hex(&way.bytes())), String::new()] {
+            let out = answer(&format!("0 {line}{text}"), &mut m);
+            line += 1;
+            if names(&m) != before {
+                assert_eq!(word(&out, 'r'), "r0,0", "{out:.300}");
+            }
+        }
+        if names(&m) != before {
+            break;
+        }
+    }
+    assert_ne!(names(&m), before, "the node kept no card it was sent");
+    let g = answer(&format!("0 {line} v"), &mut m);
+    assert!(word(&g, 'r') != "r0,0", "{g:.300}");
 }
 
 /// `cargo test --release -p compusophy-loom -- --ignored --nocapture how_long_a_reading`: what

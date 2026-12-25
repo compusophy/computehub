@@ -1592,7 +1592,11 @@ it holds changed (`Node::key`, all of it public). Never at a node's event: a car
 device's own text must not show as a longer line after it, the pause the open loom's first
 review closed. What still shows is how busy a device is, which this page already accepts:
 a reading's length follows how many cards a node keeps before it is full, its networks and
-its window, as every try's cost already does.
+its window, as every try's cost already does. A figure read before the node's cards last
+changed is of other cards, and is not said: a page loaded anew showed for half a minute a
+figure read before its profile's cards came back (2.343 bits a byte, the counts' row alone,
+beside a mix at 1.705), as though the weave read worse than the mix; until the node reads
+again the window shows the plain mix's figure.
 
 **Measured** (`lab`'s `weaves web/tape/seed.txt`, the PC, natively; the node labx measured:
 the page's seed, 240 tries by the dice 7, twelve cards). The window: the weave 1.3762 bits a

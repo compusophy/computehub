@@ -86,6 +86,8 @@ pub struct Member {
     /// a line that brings it no text of its own, so that it judges them by all it holds.
     later: Vec<Card>,
     read: (u64, usize),
+    /// The cards the node kept when it last read, by name in order: the figure is of them.
+    read_cards: Vec<u64>,
     open_read: (u64, usize, u64),
     open_key: Option<u64>,
     /// The readings each node made, for tests.
@@ -139,7 +141,8 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
         (node.looks, open.looks) = (true, true);
         #[rustfmt::skip]
         let member = Member { node, open, since: 0, told: 0, shown: 0, later: Vec::new(),
-            read: (0, 0), open_read: (0, 0, 0), open_key: None, #[cfg(test)] passes: (0, 0) };
+            read: (0, 0), read_cards: Vec::new(), open_read: (0, 0, 0), open_key: None,
+            #[cfg(test)] passes: (0, 0) };
         member
     });
     if let Some(who) = who {
@@ -237,8 +240,13 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
     let figures = words.contains(&"v");
     let begin = said('s').next();
     let reading = (figures || begin.is_some()).then(|| m.node.reading());
+    let cards = |node: &Node| -> Vec<u64> {
+        let mut names: Vec<u64> = node.kept.iter().map(|k| k.name).collect();
+        names.sort_unstable();
+        names
+    };
     if let Some(r) = &reading {
-        m.read = (r.bits.round() as u64, r.bytes);
+        (m.read, m.read_cards) = ((r.bits.round() as u64, r.bytes), cards(&m.node));
         m.passed(false);
     }
     let key = figures.then(|| m.open.key()).filter(|k| m.open_key != Some(*k));
@@ -276,7 +284,11 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
     for (maker, bits) in &m.node.ledger {
         let _ = write!(out, " l{},{}", bits.round() as u64, hex(maker.as_bytes()));
     }
-    let _ = write!(out, " r{},{}", m.read.0, m.read.1);
+    // A figure read before the node's cards last changed is of other cards (on a page loaded
+    // anew, of none: the profile's come back a line later): none is said until it reads again,
+    // and the window shows the plain mix's meanwhile.
+    let read = if cards(&m.node) == m.read_cards { m.read } else { (0, 0) };
+    let _ = write!(out, " r{},{}", read.0, read.1);
     let (bits, judged) = m.open.bits();
     let counts = m.open.counts_bits();
     let (read, bytes, digest) = m.open_read;
