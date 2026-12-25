@@ -1066,10 +1066,12 @@ the wrong way, by the counts' row alone, where a live writer's reading fell 31%.
 operations, a square root, a floor, and a logarithm and exponential of its own (`fx`), in
 loops of a fixed order; rows are made from integer counts and go in their names' order. The
 same rows and bytes give the same bits natively and in every browser (wasm has no fused
-multiply-add, and Rust makes none). caps.sh fails the build on a std transcendental call, a
-fused multiply-add, shared mutable state, a hash map, a clock or any dependency in the
-crate. The weave and labx's own arithmetic (the platform's ln and exp) read a test stream
-2e-14 bits apart on a byte at most.
+multiply-add, and Rust makes none). caps.sh fails the build on any std float function whose
+last bits the platform's library decides (every one std has, called as a method, by `f64::`
+or by `<f64>::`; it first tries itself on a line of each), a fused multiply-add or other
+intrinsic, shared mutable state, a hash map, a clock or any dependency in the crate. The
+weave and labx's own arithmetic (the platform's ln and exp) read a test stream 2e-14 bits
+apart on a byte at most.
 
 **The clock.** A reading is long, so it is made only when asked: while a window has said
 within 45 s that it shows the loom, once the open node has text to judge by, the pool asks

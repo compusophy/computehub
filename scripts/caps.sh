@@ -304,18 +304,41 @@ done
 
 # 8. The weave's floats are its own (programs/weave): a node's figure is set beside other
 #    devices', so the same rows and bytes must give the same bits on every device. No std
-#    transcendental function (it has its own logarithm and exponential, fx), no fused
-#    multiply-add, no shared mutable state, no hash-ordered collection, no clock, and no
-#    dependency at all. A square root and a floor are IEEE's own, and allowed. Whole-line
-#    `//` comments and the tests (tests.rs) are not scanned.
+#    float function whose last bits the platform's library decides: every one std has (the
+#    logarithms, exponentials and powers, the cube root and hypotenuse, the trigonometric
+#    and hyperbolic functions and their inverses), whether called as a method, by `f64::` or
+#    by `<f64>::` (the weave has its own logarithm and exponential, fx). No fused multiply-
+#    add or other platform intrinsic, no shared mutable state, no hash-ordered collection,
+#    no clock, and no dependency at all. A square root, a floor, a maximum and the like are
+#    rounded by IEEE alone, and allowed. Whole-line `//` comments and the tests (tests.rs)
+#    are not scanned. The gate is first tried on a line of each kind it refuses, every one
+#    of which it must refuse, and on lines the weave writes, none of which it may.
 if [ -d programs/weave/src ]; then
-  hits=$(find programs/weave/src -name '*.rs' ! -name tests.rs -print0 | sort -z | xargs -0 awk '
-    /^[ \t]*\/\// { next }
-    /\.(ln|exp|exp2|exp_m1|ln_1p|log2|log10|powf|powi|tanh|sin|cos)\(/ ||
-    /(f32|f64)::(ln|exp|exp2|exp_m1|ln_1p|log2|log10|powf|powi|tanh|sin|cos)([^A-Za-z0-9_]|$)/ ||
-    /mul_add|static mut|thread_local!|OnceLock|LazyLock|Atomic|HashMap|HashSet|Instant|SystemTime/ {
-      print FILENAME ":" FNR ": " $0
-    }')
+  floats='ln|log|log2|log10|ln_1p|exp|exp2|exp_m1|powf|powi|cbrt|hypot|sin|cos|tan|sin_cos'
+  floats="$floats|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|gamma|ln_gamma|erf|erfc"
+  refused='/\.('"$floats"')[ \t]*\(/ || /(f32|f64)[ \t]*>?[ \t]*::[ \t]*('"$floats"')([^A-Za-z0-9_]|$)/ || /mul_add|algebraic_|arch::|target_feature|static mut|thread_local!|OnceLock|LazyLock|Atomic|HashMap|HashSet|Instant|SystemTime/'
+  comment='/^[ \t]*\/\// { next }'
+  must=('x.ln()' 'x.log(2.0)' 'x.log2()' 'x.log10()' 'x.ln_1p()' 'x.exp()' 'x.exp2()'
+    'x.exp_m1()' 'x.powf(y)' 'x.powi(2)' 'x.cbrt()' 'x.hypot(y)' 'x.sin()' 'x.cos()' 'x.tan()'
+    'let (s, c) = x.sin_cos();' 'x.asin()' 'x.acos()' 'x.atan()' 'y.atan2(x)' 'x.sinh()'
+    'x.cosh()' 'x.tanh()' 'x.asinh()' 'x.acosh()' 'x.atanh()' 'f64::exp(x)' 'f32::ln(x)'
+    '<f64>::exp(x)' '< f32 >::ln(x)' 'xs.map(f64::log2)' 'let root = <f64>::cbrt;'
+    'x.mul_add(y, z)' 'core::arch::wasm32::f64x2_relaxed_madd(a, b, c)'
+    'static mut N: u8 = 0;' 'thread_local! {}' 'OnceLock::new()' 'LazyLock::new(f)'
+    'AtomicU64::new(0)' 'HashMap::new()' 'HashSet::new()' 'Instant::now()'
+    'SystemTime::now()')
+  may=('x.sqrt()' 'x.floor()' 'x.max(y).clamp(-1.0, 8.0)' 'x.is_finite()' 'x.to_bits()'
+    'f64::from_bits(0x3fe6_2e42_fee0_0000)' 'f64::from(*p)' 'fx::ln(f64::from(*p) + f)'
+    'q = fx::exp(s - top);' 'logits.len()' '// x.ln(), in a comment')
+  missed=$(printf '%s\n' "${must[@]}" | awk "$comment"' !('"$refused"') { print }')
+  wrong=$(printf '%s\n' "${may[@]}" | awk "$comment $refused"' { print }')
+  if [ -n "$missed$wrong" ]; then
+    echo "FAIL: the weave's float gate lets by, or refuses, what it must not:"
+    printf '%s\n' "$missed" "$wrong" | grep .
+    fail=1
+  fi
+  hits=$(find programs/weave/src -name '*.rs' ! -name tests.rs -print0 | sort -z |
+    xargs -0 awk "$comment $refused"' { print FILENAME ":" FNR ": " $0 }')
   if [ -n "$hits" ]; then
     echo "FAIL: the weave's floats are its own (programs/weave):"
     echo "$hits"
