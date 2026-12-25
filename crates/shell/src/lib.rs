@@ -120,6 +120,10 @@ pub struct Shell {
     /// buttons it holds, and the one the pointer is over.
     raw_press: Option<(WinId, u8)>,
     raw_hover: Option<WinId>,
+    /// The keys such an app holds down: its window, each key's `code` and `key`.
+    raw_keys: Vec<(WinId, String, String)>,
+    /// The one told that the pointer is locked to it, until it is told the pointer was let go.
+    raw_lock: Option<WinId>,
     /// A finger's press into content, delivered when it lifts as a tap.
     down: Option<(WinId, AppEvent)>,
     grab: Option<host::grab::Grab>,
@@ -168,7 +172,8 @@ impl Shell {
         let dock = home::dock::Dock::new(prefs.dock.as_deref());
         let grid = home::grid::Grid::new(prefs.home.as_deref(), prefs.folders.as_deref());
         let mut shell = Shell { host, pending: Vec::new(), size, pointer: None, hover: None,
-            armed: None, hush: None, app_hover: None, app_press: None, raw_press: None, raw_hover: None, down: None, grab: None,
+            armed: None, hush: None, app_hover: None, app_press: None, raw_press: None, raw_hover: None,
+            raw_keys: Vec::new(), raw_lock: None, down: None, grab: None,
             last_title: None,
             ime: None, focus: None, cursor: Cursor::Default, clock: None, dock, tiles: Vec::new(),
             marks: Vec::new(), grid, reduced: false, menu: None, touch: None, fling: None,
@@ -328,8 +333,11 @@ impl Shell {
         }
         match input {
             Input::Key { key, mods } => self.key(key, mods, &mut out),
+            // (An open menu takes every key, and so what the keys type: the page lets a typing
+            // key through to its text field while an app that takes text has the keys.)
             Input::Text(s) => {
-                if let Some(win) = self.key_target().filter(|_| !s.is_empty()) {
+                let typed = !s.is_empty() && self.menu.is_none();
+                if let Some(win) = self.key_target().filter(|_| typed) {
                     self.host.deliver(win, AppEvent::Text(s), &mut out);
                     out.consumed = true;
                 }
@@ -393,9 +401,18 @@ impl Shell {
         }
     }
 
-    /// Draws the desktop into `list` (again if the glyph atlas was reset, or
-    /// an app told its new size asks to redraw); whether an animation runs.
+    /// Draws the desktop into `list` (again if the glyph atlas was cleared under it, or an app
+    /// told its new size asks to redraw); whether an animation runs. All of it is one frame of
+    /// the atlas ([`TextSystem::begin_frame`]), or part of the frame it is drawn in: a desktop
+    /// held in a window, or one the welcome is drawn over.
     pub fn draw(&mut self, list: &mut DrawList) -> bool {
+        self.host.text.begin_frame();
+        let animating = self.draw_frame(list);
+        self.host.text.end_frame();
+        animating
+    }
+
+    fn draw_frame(&mut self, list: &mut DrawList) -> bool {
         let mut out = Response::default();
         self.instant = false;
         self.hold(&mut out);
@@ -407,6 +424,9 @@ impl Shell {
         let theme = self.host.theme.at(now);
         for _ in 0..2 {
             for _ in 0..2 {
+                // Cleared under this pass (by a glyph of its own, or of a desktop a window
+                // holds, drawn in a loop of its own), the atlas has left what it drew stale.
+                let cleared = self.host.text.pass();
                 list.clear();
                 let screen = RectF::new(0.0, 0.0, self.size.0, self.size.1);
                 theme.draw_backdrop(list, screen, self.grain_seed() as f32);
@@ -420,7 +440,7 @@ impl Shell {
                 self.draw_folder(list, &theme);
                 self.draw_menu(list, &theme);
                 self.draw_tooltip(list, &theme, now);
-                if !self.host.text.take_atlas_reset() {
+                if self.host.text.atlas_generation() == cleared {
                     break;
                 }
             }
@@ -461,6 +481,7 @@ impl Shell {
             self.grid.rise = i.map(|i| self.dock_tile(i)).or(self.grid.rise);
         }
         self.place_overlay(out);
+        self.raw_release(out);
         if self.host.wm().focused().is_some() {
             self.bare.clear();
         }

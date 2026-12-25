@@ -92,7 +92,7 @@ pub(crate) fn apply(s: &Rc<Shared>, effects: Vec<Effect>) {
                 });
             }
             Effect::Derive { id, pin, salt, iterations } => derive(s, id, &pin, &salt, iterations),
-            Effect::Link { id, cert, offer } => crate::link::link(s, id, &cert, offer),
+            Effect::Link { id, cert, kept, offer } => crate::link::link(s, id, &cert, kept, offer),
             Effect::Accept { id, answer } => crate::link::accept(s, id, &answer),
             Effect::LinkSend { id, data } => crate::link::send(s, id, &data),
             Effect::Unlink(id) => crate::link::close(s, id),

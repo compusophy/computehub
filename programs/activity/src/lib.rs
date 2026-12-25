@@ -724,6 +724,7 @@ fn count(n: usize, one: &str, more: &str) -> String {
 }
 
 mod links;
-mod pool;
+// Public for its node ids: by them the overlay knows the presses that send off the device.
+pub mod pool;
 #[cfg(test)]
 mod tests;

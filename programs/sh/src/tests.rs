@@ -209,7 +209,7 @@ $ edit notes.txt
 $ edit counter.app
 [open studio:~/counter.app]
 $ apps
-studio  assistant  terminal  files  editor  activity  pool  circles  loom  settings  feedback  about  welcome  monitor  computer  wyrm  wandfall  battlestation
+studio  assistant  terminal  files  editor  activity  pool  circles  loom  fractal  settings  feedback  about  welcome  monitor  computer  wyrm  wandfall  battlestation  clock  grandfather  shop
 /apps/demo.app
 ~/counter.app
 $ uname -a
@@ -242,6 +242,41 @@ $ exit
     sh.run("cat /tmp/ask > /tmp/copy", &mut w);
     assert_eq!(sh.out, "^[]1729;open;studio\x07");
     assert_eq!(w.fs.read("/tmp/copy"), Ok(&b"\x1b]1729;open;studio\x07"[..]));
+}
+
+#[test]
+fn a_job_whose_input_is_not_there_leaves_its_output_file_as_it_was() {
+    let (mut sh, mut w) = (Shell::default(), world());
+    let out = [Vfs::HOME, "/out"].concat();
+    w.fs.write(&out, b"keep").unwrap();
+    // A name mistyped, or a directory, wherever on the line the `<` is.
+    for line in ["hi < nope > out", "hi < /bin > out", "hi < nope >> out", "hi > out < nope"] {
+        sh.run(line, &mut w);
+        assert_eq!((w.fs.read(&out), sh.status), (Ok(&b"keep"[..]), 1), "{line}");
+    }
+    assert!(w.jobs.is_empty(), "nothing ran");
+    // The input is the redirect said to fail, and a file that cannot be made is not tried.
+    sh.out.clear();
+    sh.run("hi < nope > /nope/x", &mut w);
+    assert_eq!(sh.out, "sh: nope: no such file or directory\n");
+    // With its input there the file is made, emptied, before the program runs.
+    sh.run("hi < notes.txt > out", &mut w);
+    assert_eq!((w.fs.read(&out), w.jobs.len()), (Ok(&b""[..]), 1));
+}
+
+#[test]
+fn open_knows_the_apps_their_programs_say_to_open() {
+    // Run in a terminal, `clock` (as `grandfather` and `shop`) and `fractal` say how to open
+    // their window: `open clock (or grandfather, shop)`, `open fractal`; the desktop opens each
+    // by that name, as it does the rest.
+    for app in ["clock", "grandfather", "shop", "fractal", "circles", "loom", "terminal"] {
+        let (mut sh, mut w) = (Shell::default(), world());
+        sh.run(&["open ", app].concat(), &mut w);
+        assert_eq!((&sh.out[..], sh.status), (&["\x1b]1729;open;", app, "\x07"].concat()[..], 0));
+        sh.out.clear();
+        sh.run("apps", &mut w);
+        assert!(sh.out.split_whitespace().any(|a| a == app), "apps lists {app}");
+    }
 }
 
 #[test]
@@ -413,7 +448,7 @@ fn a_line_ends_with_a_status_and_sh_runs_scripts() {
 fn the_line_editor_takes_a_terminals_keys() {
     let (mut sh, mut w) = (Shell::default(), world());
     let typed = |sh: &mut Shell, w: &mut World, keys: &str| {
-        sh.feed(keys.as_bytes(), w);
+        sh.feed(keys.as_bytes(), false, w);
         plain(&std::mem::take(&mut sh.out))
     };
     // Arrows, Home, Delete and Backspace edit the line; Enter runs it, then a prompt.
@@ -433,13 +468,13 @@ fn the_line_editor_takes_a_terminals_keys() {
     // A job's status marks the prompt, which starts a row wherever the job left the cursor:
     // a row of spaces wraps past what it wrote, then goes.
     w.status = Ok(3);
-    sh.feed(b"hi\r", &mut w);
+    sh.feed(b"hi\r", false, &mut w);
     let after = [&" ".repeat(80), "\r\x1b[K\x1b[31m3 \x1b[1;32mguest"].concat();
     assert!(sh.out.starts_with(&after), "{:?}", sh.out);
     w.status = Err(6);
     assert!(typed(&mut sh, &mut w, "hi\r").contains("sh: hi: too many programs are running\n"));
     // An ask shows nothing: no line follows it.
-    sh.feed(b"theme dawn\r", &mut w);
+    sh.feed(b"theme dawn\r", false, &mut w);
     assert!(std::mem::take(&mut sh.out).contains("Dawn\x07\x1b[31m"));
     // Ctrl+D on an empty line ends the shell; on a line, nothing.
     typed(&mut sh, &mut w, "a\x04\x7f");
@@ -448,14 +483,250 @@ fn the_line_editor_takes_a_terminals_keys() {
     assert!(sh.quit);
 }
 
+/// Feeds the Terminal's screen `out` as `main` writes it on its raw console: a CR before each LF.
+fn feed(t: &mut term::Term, out: &str) {
+    t.feed(out.replace('\n', "\r\n").as_bytes());
+}
+
+/// The rows of `t` that hold text, as text.
+fn rows(t: &term::Term) -> Vec<String> {
+    let text = |r| t.row(r).iter().filter(|c| c.width > 0).map(|c| c.ch).collect::<String>();
+    (0..t.rows()).map(text).map(|s| s.trim_end().to_string()).filter(|s| !s.is_empty()).collect()
+}
+
+/// What the Terminal is asked by `out`, shown on its screen.
+fn asked(out: &str) -> Vec<(String, String)> {
+    let mut t = term::Term::new(80, 24);
+    feed(&mut t, out);
+    t.take_asks()
+}
+
+#[test]
+fn what_a_command_shows_asks_the_terminal_for_nothing_however_the_escape_is_spelled() {
+    let (mut sh, mut w) = (Shell::default(), world());
+    let mut shown = |w: &mut World, line: &str| {
+        sh.out.clear();
+        sh.run(line, w);
+        sh.out.clone()
+    };
+    // An ask as the Terminal's parser reads one: as the shell writes it; with a control inside
+    // its number, which the parser drops; with a DEL or a line break after its ESC, which the
+    // parser passes over; after an ESC that starts nothing; ended by ST.
+    let asks: [&[u8]; 6] = [
+        b"\x1b]1729;open;studio\x07",
+        b"\x1b]1\x01729;open;studio\x07",
+        b"\x1b\x7f]1729;open;/apps/demo.app\x07",
+        b"\x1b\n]1729;open;studio\x07",
+        b"text\x1b]17\n29;theme;Dawn\x07more",
+        b"\x1b\x1b]1729;open;studio\x1b\\",
+    ];
+    for ask in asks {
+        assert_eq!(asked(&String::from_utf8_lossy(ask)).len(), 1, "an ask: {ask:?}");
+        w.fs.write("/tmp/x", ask).unwrap();
+        for line in ["cat /tmp/x", "cat -n /tmp/x", "cat /tmp/x /tmp/x"] {
+            let out = shown(&mut w, line);
+            assert_eq!(asked(&out), [], "{line} of {ask:?} showed {out:?}");
+        }
+        // To a file the bytes go as they are.
+        shown(&mut w, "cat /tmp/x > /tmp/copy");
+        assert_eq!(w.fs.read("/tmp/copy"), Ok(ask));
+    }
+    // An ask in two files, cut inside its number and after its ESC.
+    for (a, b) in [("\x1b]17", "29;open;studio\x07"), ("\x1b", "]1729;open;studio\x07")] {
+        w.fs.write("/tmp/a", a.as_bytes()).and(w.fs.write("/tmp/b", b.as_bytes())).unwrap();
+        assert_eq!(asked(&[a, b].concat()).len(), 1);
+        assert_eq!(asked(&shown(&mut w, "cat /tmp/a /tmp/b")), []);
+    }
+    // No other string starts either (a DCS, an APC), nor a reset; colors stay, as they are.
+    let text = "\x1bP1$r\x1b\\ \x1b_x\x1b\\ \x1bc \x1b[1;31mred\x1b[m \x1b";
+    w.fs.write("/tmp/x", text.as_bytes()).unwrap();
+    let out = shown(&mut w, "cat /tmp/x");
+    assert_eq!(out, "^[P1$r^[\\ ^[_x^[\\ ^[c \x1b[1;31mred\x1b[m ^[");
+    // Nor does a name a command prints (a file's may hold any character but `/` and NUL).
+    w.fs.mkdir("/tmp/d").and(w.fs.write("/tmp/d/\x1b]1729;open;studio\x07", b"")).unwrap();
+    for line in ["echo /tmp/d/*", "ls /tmp/d", "ls -l /tmp/d", "ls /tmp/d/*"] {
+        let out = shown(&mut w, line);
+        assert!(out.contains("]1729;open;studio") && asked(&out).is_empty(), "{line}: {out:?}");
+    }
+    // What the shell itself asks still goes.
+    assert_eq!(asked(&shown(&mut w, "open studio")), [("open".into(), "studio".into())]);
+}
+
+#[test]
+fn a_names_controls_show_as_question_marks_in_listings_errors_and_the_prompt() {
+    // A name may hold any character but `/` and NUL: here one that asks the Terminal, as a
+    // file, a directory, an app and an option; and one that goes back over its own line.
+    const ASK: &str = "\x1b]1729;open;studio\x07";
+    const SHOWN: &str = "?]1729;open;studio?";
+    let (mut sh, mut w) = (Shell::default(), world());
+    for dir in ["/tmp/c", "/tmp/d", "/tmp/e", "/tmp/g", &["/tmp/e/", ASK].concat()] {
+        w.fs.mkdir(dir).unwrap();
+    }
+    let app = [Vfs::HOME, "/", ASK, ".app"].concat();
+    let files =
+        ["/tmp/c/a\rb\x08\tc\x7f\u{9b}d", &["/tmp/d/", ASK].concat(), &["/tmp/g/--", ASK].concat()];
+    for file in files.into_iter().chain([&app[..], &["/tmp/e/", ASK, "/f"].concat()]) {
+        w.fs.write(file, b"").unwrap();
+    }
+    let lines = [
+        ("ls /tmp/c", "a?b??c??d\n".to_string()),
+        ("ls /tmp/d", [SHOWN, "\n"].concat()),
+        ("ls -l /tmp/d", ["-  0  ", SHOWN, "\n"].concat()),
+        ("ls /tmp/d/*", ["/tmp/d/", SHOWN, "\n"].concat()),
+        ("ls /tmp/e", ["\x1b[1;34m", SHOWN, "\x1b[m\n"].concat()),
+        ("ls /tmp/e/* /tmp/d", ["/tmp/d:\n", SHOWN, "\n\n/tmp/e/", SHOWN, ":\nf\n"].concat()),
+        ("cat /tmp/e/*", ["cat: /tmp/e/", SHOWN, ": is a directory\n"].concat()),
+        ("rm /tmp/e/*", ["rm: /tmp/e/", SHOWN, ": is a directory\n"].concat()),
+        ("mv a b /tmp/d/*", ["mv: /tmp/d/", SHOWN, ": not a directory\n"].concat()),
+        ("open /tmp/d/*", ["open: /tmp/d/", SHOWN, ": no such app (see 'apps')\n"].concat()),
+        ("theme /tmp/d/*", ["theme: /tmp/d/", SHOWN, ": no such theme (see 'theme')\n"].concat()),
+        ("exit /tmp/d/*", ["exit: /tmp/d/", SHOWN, ": not a status (0 to 255)\n"].concat()),
+        ("/tmp/d/*", ["sh: /tmp/d/", SHOWN, ": cannot execute\n"].concat()),
+        ("/tmp/e/*", ["/tmp/e/", SHOWN, ": command not found\n"].concat()),
+        ("cd /tmp/g; ls *", ["ls: unknown option --", SHOWN, "\n"].concat()),
+        ("cd /tmp/e/*; pwd", ["/tmp/e/", SHOWN, "\n"].concat()),
+    ];
+    for (line, want) in lines {
+        sh.out.clear();
+        sh.run(line, &mut w);
+        assert_eq!((line, &sh.out[..], asked(&sh.out)), (line, &want[..], vec![]));
+    }
+    // The prompt, drawn at every key, says the directory the same way, and counts its columns
+    // so: the caret after the 17 of `guest@compusophy:`, the directory's 26 and the 2 of `$ `.
+    sh.out.clear();
+    sh.feed(b"x\x7f", false, &mut w);
+    assert!(sh.out.contains(&["\x1b[1;34m/tmp/e/", SHOWN, "\x1b[m$ "].concat()), "{:?}", sh.out);
+    assert!(sh.out.ends_with("\r\x1b[45C") && asked(&sh.out).is_empty(), "{:?}", sh.out);
+    // The apps' list, and a script that is none.
+    sh.out.clear();
+    sh.run("apps", &mut w);
+    let listed = [Vfs::HOME, "/", SHOWN, ".app\n"].concat();
+    assert!(sh.out.contains(&listed) && asked(&sh.out).is_empty(), "{:?}", sh.out);
+    let said = sh.script(&[["/tmp/d/", ASK, "x"].concat()], &mut w);
+    let want = ["sh: /tmp/d/", SHOWN, "x: no such file or directory\n"].concat();
+    assert_eq!(said, Err((want, 127)));
+    let said = sh.script(&[["-", ASK].concat()], &mut w);
+    assert_eq!(said, Err((["sh: unknown option -", SHOWN, "\n"].concat(), 2)));
+    // To a file or a pipe a name goes as it is: what reads it gets the file's name.
+    sh.run("pwd > /tmp/p; ls /tmp/d > /tmp/l; ls /tmp/d | hi", &mut w);
+    assert_eq!(w.fs.read("/tmp/p"), Ok(["/tmp/e/", ASK, "\n"].concat().as_bytes()));
+    assert_eq!(w.fs.read("/tmp/l"), Ok([ASK, "\n"].concat().as_bytes()));
+    let piped = Job::decode(w.jobs.last().unwrap()).map(|j| j.data.to_vec());
+    assert_eq!(piped, Some([ASK, "\n"].concat().into_bytes()));
+}
+
+#[test]
+fn the_line_editor_counts_columns_as_the_terminal_does() {
+    const PROMPT: &str = "guest@compusophy:~$ ";
+    let chars = ['\u{2705}', '\u{1f680}', '\u{1f3fd}', '\u{20e3}', 'a', '\u{4e16}'];
+    assert_eq!(chars.map(char_width), [2, 2, 0, 0, 1, 2]);
+    // The caret after a rocket: the prompt's 20 columns and its 2.
+    let mut sh = Shell::default();
+    (sh.line, sh.pos) = (vec!['\u{1f680}'], 1);
+    sh.render();
+    assert!(sh.out.ends_with("\r\x1b[22C"), "{:?}", sh.out);
+    // On the Terminal's screen: typed, then Left three times, the cursor is where the screen
+    // itself ends when it prints the prompt and the line up to the caret. Emoji that are wide
+    // by default, a skin tone, a keycap, signs outside the emoji blocks, full-width forms.
+    let lines = [
+        "echo \u{2705} \u{274c} done",
+        "echo \u{1f680}\u{1f697} \u{1fa77} go",
+        "echo \u{1f44d}\u{1f3fd} ok",
+        "echo 1\u{fe0f}\u{20e3} \u{231a} \u{26a1} \u{2b50}",
+        "echo \u{4e16}\u{754c} \u{ff46}\u{ff55}\u{ff4c}\u{ff4c}",
+    ];
+    let printed = |text: &str| {
+        let mut t = term::Term::new(80, 24);
+        t.feed([PROMPT, text].concat().as_bytes());
+        t
+    };
+    for line in lines {
+        let (mut sh, mut w, mut t) = (Shell::default(), world(), term::Term::new(80, 24));
+        sh.render();
+        sh.feed([line, "\x1b[D\x1b[D\x1b[D"].concat().as_bytes(), false, &mut w);
+        feed(&mut t, &sh.out);
+        let upto: String = line.chars().take(line.chars().count() - 3).collect();
+        assert_eq!(t.cursor(), printed(&upto).cursor(), "{line}");
+        assert_eq!(rows(&t), rows(&printed(line)));
+    }
+    // 31 rockets: 30 fill the first row (20 + 60 columns) and one starts the next. Each key
+    // after that draws both rows again, and leaves no copy of the first behind.
+    let (mut sh, mut w, mut t) = (Shell::default(), world(), term::Term::new(80, 24));
+    sh.render();
+    for key in std::iter::repeat_n("\u{1f680}", 31).chain(["x", "\x1b[D", "y"]) {
+        feed(&mut t, &std::mem::take(&mut sh.out));
+        sh.feed(key.as_bytes(), false, &mut w);
+    }
+    feed(&mut t, &sh.out);
+    assert_eq!(rows(&t), [[PROMPT, &"\u{1f680}".repeat(30)].concat(), "\u{1f680}yx".into()]);
+    assert_eq!(t.cursor(), (1, 3));
+    // A wide character that would cross the edge starts the next row, as on the screen.
+    let (mut sh, mut w, mut t) = (Shell::default(), world(), term::Term::new(80, 24));
+    sh.feed([&"a".repeat(59), "\u{1f680}b"].concat().as_bytes(), false, &mut w);
+    feed(&mut t, &sh.out);
+    assert_eq!(rows(&t), [[PROMPT, &"a".repeat(59)].concat(), "\u{1f680}b".into()]);
+    assert_eq!(t.cursor(), (1, 3));
+}
+
+#[test]
+fn a_key_the_end_of_a_read_cuts_waits_for_its_rest() {
+    /// As `main` reads its console: 4096 bytes at a time, and more may wait behind a read that
+    /// filled its buffer.
+    fn read(sh: &mut Shell, w: &mut World, bytes: &[u8]) {
+        bytes.chunks(4096).for_each(|part| sh.feed(part, part.len() == 4096, w));
+    }
+    let (mut sh, mut w) = (Shell::default(), world());
+    let last = |sh: &Shell| sh.history.last().cloned().unwrap_or_default();
+    // A paste longer than a read, with a character across the two.
+    let paste = ["echo ", &"a".repeat(4090), "\u{e9}b\r"].concat();
+    assert_eq!(&paste.as_bytes()[4095..4097], "\u{e9}".as_bytes(), "the read ends inside it");
+    read(&mut sh, &mut w, paste.as_bytes());
+    assert_eq!(last(&sh), paste.trim_end());
+    // A character of two, three or four bytes, cut at each place, whatever the read's size.
+    for c in ["\u{e9}", "\u{4e16}", "\u{1f680}"] {
+        for at in 1..c.len() {
+            let line = ["echo ", c, " ", &at.to_string()].concat();
+            let (a, b) = line.as_bytes().split_at(5 + at);
+            [a, b, b"\r"].into_iter().for_each(|part| sh.feed(part, false, &mut w));
+            assert_eq!(last(&sh), line);
+        }
+    }
+    // A key pressed while a long paste still waits: its escape sequence across two reads, after
+    // the ESC or the `[`, is the arrow, and types no letter.
+    for fill in [4089, 4088] {
+        let keys = ["echo ", &"a".repeat(fill), "c\x1b[Db\r"].concat();
+        read(&mut sh, &mut w, keys.as_bytes());
+        assert_eq!(last(&sh), ["echo ", &"a".repeat(fill), "bc"].concat());
+    }
+    // The Escape key is an ESC alone, ending a read that left nothing behind: no key, and it
+    // takes none of what is typed next.
+    sh.feed(b"echo \x1b", false, &mut w);
+    sh.feed(b"[D\r", false, &mut w);
+    assert_eq!(last(&sh), "echo [D");
+    // Nor does a first byte whose rest never comes, or a sequence too long to be a key's.
+    sh.feed(b"\xe4", false, &mut w);
+    sh.feed(b"echo x\r", false, &mut w);
+    assert_eq!(last(&sh), "echo x");
+    sh.feed(["\x1b[", &"1".repeat(KEY_MAX)].concat().as_bytes(), true, &mut w);
+    assert!(sh.tail.is_empty());
+    sh.feed(b"echo y\r", false, &mut w);
+    assert_eq!(last(&sh), "echo y");
+}
+
 #[test]
 fn keys_decode_from_the_bytes_a_terminal_sends() {
     #[rustfmt::skip]
-    let cases: [(&[u8], (Key, usize)); 12] = [
+    let cases: [(&[u8], (Key, usize)); 21] = [
         (b"\x1bOA", (Key::Up, 3)), (b"\x1b[1;5C", (Key::Right, 6)), (b"\x1b[7~", (Key::Home, 4)),
         (b"\x1b[4~x", (Key::End, 4)), (b"\x1b[3~", (Key::Delete, 4)), (b"\x1b[5~", (Key::None, 4)),
-        ("é!".as_bytes(), (Key::Char('é'), 2)), (b"\xc3", (Key::None, 1)), (b"\x1b[", (Key::None, 2)),
+        ("é!".as_bytes(), (Key::Char('é'), 2)), ("🚀".as_bytes(), (Key::Char('🚀'), 4)),
         (b"\x1bx", (Key::None, 2)), (b"\r\n", (Key::Enter, 2)), (b"\t", (Key::None, 1)),
+        // Cut short by the end of the bytes: all of them, to wait for the rest.
+        (b"\x1b", (Key::Cut, 1)), (b"\x1b[", (Key::Cut, 2)), (b"\x1bO", (Key::Cut, 2)),
+        (b"\x1b[1;", (Key::Cut, 4)), (b"\xc3", (Key::Cut, 1)), (b"\xf0\x9f\x9a", (Key::Cut, 3)),
+        // No character: the byte alone, so the key after it is read.
+        (b"\xc3A", (Key::None, 1)), (b"\xf0A", (Key::None, 1)), (b"\x80", (Key::None, 1)),
+        (b"\xc0", (Key::None, 1)),
     ];
     for (bytes, want) in cases {
         assert_eq!(key(bytes), want, "{bytes:?}");

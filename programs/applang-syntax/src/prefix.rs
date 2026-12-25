@@ -109,7 +109,7 @@ fn step(mode: &mut Mode, open: &mut Vec<u8>, start: &mut usize, (b, pos): (u8, u
         b'a'..=b'z' | b'A'..=b'Z' | b'_' => Mode::Ident,
         b'.' | b'&' | b'|' => Mode::Half(b),
         b'=' | b'!' | b'<' | b'>' | b'+' | b'-' => Mode::Op(b),
-        b'*' | b'%' | b';' | b',' | b':' => Mode::Code,
+        b'*' | b'%' | b';' | b',' | b':' | b'?' => Mode::Code,
         b'(' | b'[' | b'{' => {
             open.push(b);
             Mode::Code

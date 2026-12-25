@@ -175,10 +175,11 @@ impl Proc {
     /// The process `start` describes. Env: `HOME`, `USER=guest`, `PWD`, `PATH` and, with a tty,
     /// `TERM=xterm-256color`, `COLUMNS`, `LINES`; each `K=V` of `start.env` replaces its key or is
     /// appended. fds 0 to 2 are the console, but stdin from a file (an OPEN: it must be one) or a
-    /// pipe, and stdout to a file (OPEN CREAT, TRUNC unless appending), a pipe or nothing; then
-    /// the preopens. EINVAL for an env entry without key or `=`, or a NUL in any string; E2BIG
-    /// past [`wire::MAX_START`]; EISDIR for a stdin that is a directory; a failed OPEN's or
-    /// LIST's errno.
+    /// pipe, and stdout to a file (OPEN CREAT, TRUNC unless appending), a pipe or nothing; a
+    /// file in /dev is its device, made here and never asked of the kernel, which has no /dev;
+    /// then the preopens. EINVAL for an env entry without key or `=`, or a NUL in any string;
+    /// E2BIG past [`wire::MAX_START`]; EISDIR for a stdin or stdout that is a directory; ENOENT
+    /// for no such device; a failed OPEN's or LIST's errno.
     pub fn new(start: &wire::Start, h: &mut dyn Host) -> Result<Proc, u16> {
         let home = Vfs::HOME;
         let mut env = vec![["HOME=", home].concat(), "USER=guest".into()];
@@ -197,16 +198,23 @@ impl Proc {
         }
         let (args, env) = (cstrs(&start.argv)?, cstrs(&env)?);
         let mut fds: Vec<_> = (0..3).map(|_| Some(Fd::new(Kind::Console, "/dev/tty"))).collect();
+        // A redirect's file: a device is made here, as path_open makes it; else `oflags` are sent.
+        let mut file = |path: &str, oflags: u8| match dev(path) {
+            Some(Ok(Kind::Dir)) => Err(EISDIR),
+            Some(kind) => kind,
+            None if open(h, oflags, path)?.0 == 3 => Err(EISDIR),
+            None => Ok(Kind::File),
+        };
         match &start.stdin {
-            wire::Stdin::File(path) if open(h, 0, path)?.0 == 3 => return Err(EISDIR),
-            wire::Stdin::File(path) => fds[0] = Some(Fd::new(Kind::File, path)),
+            wire::Stdin::File(path) => fds[0] = Some(Fd::new(file(path, 0)?, path)),
             wire::Stdin::Pipe => fds[0] = Some(Fd::new(Kind::Pipe, "")),
             wire::Stdin::Console => {}
         }
         match &start.stdout {
             wire::Stdout::File { path, append } => {
-                open(h, O_CREAT | if *append { 0 } else { wire::O_TRUNC }, path)?;
-                fds[1] = Some(Fd { append: *append, ..Fd::new(Kind::File, path) });
+                let kind = file(path, O_CREAT | if *append { 0 } else { wire::O_TRUNC })?;
+                let append = *append && kind == Kind::File;
+                fds[1] = Some(Fd { append, ..Fd::new(kind, path) });
             }
             wire::Stdout::Pipe => fds[1] = Some(Fd::new(Kind::Pipe, "")),
             wire::Stdout::Null => fds[1] = Some(Fd::new(Kind::Null, "/dev/null")),
@@ -381,6 +389,8 @@ impl Proc {
         m.write(a[8] as u32, &(slot as u32).to_le_bytes())?;
         let kind = match dev(&path) {
             Some(Ok(_)) if o & (O_CREAT | wire::O_EXCL) == O_CREAT | wire::O_EXCL => Err(EEXIST),
+            // As the kernel's OPEN says of a directory.
+            Some(Ok(Kind::Dir)) if o & (O_CREAT | wire::O_TRUNC) != 0 => Err(EISDIR),
             Some(Ok(k)) if o & wire::O_DIRECTORY != 0 && k != Kind::Dir => Err(ENOTDIR),
             Some(kind) => kind,
             None => open(h, o, &path).map(|(t, _)| if t == 3 { Kind::Dir } else { Kind::File }),

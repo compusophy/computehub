@@ -11,6 +11,10 @@
 //! fuel and the SHA-256 of its result; every [`CHECK`]th chunk another tab answered is replayed
 //! here and the hashes compared, so a result can be checked as well as addressed.
 //!
+//! A tab's workers run one program at a time, and take chunks of no other: its own job's while
+//! that needs them. A linked tab's job of another program waits until then, and one this tab
+//! was helping when it starts its own is helped no more.
+//!
 //! A worker is a process of the job's program, `work` its argument, on a console of its own: it
 //! says `ready` once it reads lines without echoing them, then answers each line
 //! `<index> <input>` with one line `<index> <fuel> <sha256> <result>`.
@@ -112,11 +116,15 @@ enum Kind {
     Help,
 }
 
+/// A chunk a worker is at: its job's id and its index there, what it is to this tab, and for a
+/// chunk helped the link of the tab that gave it (0 else): every tab numbers its jobs from 1,
+/// so a job's id alone does not say whose it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Task {
     job: u32,
     index: u32,
     kind: Kind,
+    owner: u32,
 }
 
 /// A worker: its pid, whether it reads lines yet, its chunk and that chunk's line, output short
@@ -302,8 +310,19 @@ impl Pool {
         }
     }
 
+    /// This tab's own job while it needs the workers: for its chunks, then for its checks.
+    fn own(&self) -> Option<&Job> {
+        self.job.as_ref().filter(|j| j.ended.is_none() || !j.checks.is_empty())
+    }
+
+    /// Whether a test of this device is under way: it measures the device alone.
+    fn testing(&self) -> bool {
+        self.test.as_ref().is_some_and(|t| !t.over)
+    }
+
     /// The window `window` starts a job of `/bin/<name>` on `inputs`, ending the last (and a test
-    /// under way).
+    /// under way). The workers are this job's from now: a job of another program that this tab
+    /// helped is helped no more (the workers run one program at a time).
     pub fn start(&mut self, window: u32, name: &str, inputs: Vec<String>, now: u64) {
         if let Some(t) = self.test.as_mut().filter(|t| !t.over) {
             t.finish("A job started: test again", &mut self.out);
@@ -311,6 +330,7 @@ impl Pool {
         if let Some(old) = self.job.take().filter(|j| j.ended.is_none()) {
             self.end(&old);
         }
+        self.end_help(|h| h.name != name, now);
         self.last_job += 1;
         let n = inputs.len();
         self.job = Some(Job {
@@ -359,9 +379,9 @@ impl Pool {
 
     /// Whether a job runs here or is helped, or a test runs: the colony gives way.
     pub(crate) fn busy(&self) -> bool {
-        self.job.as_ref().is_some_and(|j| j.ended.is_none() || !j.checks.is_empty())
+        self.own().is_some()
             || self.help.as_ref().is_some_and(|h| h.ended.is_none())
-            || self.test.as_ref().is_some_and(|t| !t.over)
+            || self.testing()
     }
 
     /// How many workers work now: on a chunk, or a colony's members, which always do.
@@ -454,7 +474,7 @@ impl Pool {
                     }
                 }
                 (Kind::Check, Some(j), _) if j.id == t.job => j.checks.push_front(t.index),
-                (Kind::Help, _, Some(h)) if h.job == t.job => {
+                (Kind::Help, _, Some(h)) if (h.owner, h.job) == (t.owner, t.job) => {
                     h.leased.push_front((t.index, w.input))
                 }
                 _ => {}
@@ -506,8 +526,11 @@ impl Pool {
                     j.mismatched += u32::from(j.hashes[t.index as usize] != hash(out));
                 }
             }
+            // (Its answer is for the tab that gave it: a job helped since, of another tab
+            // and the same id, takes none of it.)
             Kind::Help => {
-                if let Some(h) = self.help.as_mut().filter(|h| h.job == t.job) {
+                let gave = |h: &&mut Help| (h.owner, h.job) == (t.owner, t.job);
+                if let Some(h) = self.help.as_mut().filter(gave) {
                     (h.done, h.last) = (h.done + 1, now);
                     let done = Msg::Done { job: t.job, index: t.index, out: out.into() };
                     self.out.push(Act::Send(h.owner, done));
@@ -527,6 +550,11 @@ impl Pool {
             j.checked += 1;
             j.mismatched += u32::from(j.hashes[index as usize] != h);
             return;
+        }
+        if *st == State::Waiting {
+            // Back in the queue (its worker or link went) and answered all the same: it waits
+            // no more, or it would be given out again and its next answer counted as another.
+            j.queue.retain(|&q| q != index);
         }
         (*st, j.done) = (State::Done, j.done + 1);
         j.hashes[index as usize] = h.into();
@@ -556,6 +584,13 @@ impl Pool {
     /// Gives each idle, ready worker a chunk: this tab's queue, its checks, another tab's
     /// chunks, then (the queue empty) the one out longest elsewhere.
     pub fn assign(&mut self, now: u64) {
+        // This tab's own job done with the workers (or the test of this device over), they
+        // turn to the job it helps, if that one waited for them.
+        let waits = self.help.as_ref().filter(|h| h.ended.is_none() && h.name != self.program);
+        let free = self.own().is_none() && !self.testing();
+        if let Some(name) = waits.filter(|_| free).map(|h| h.name.clone()) {
+            self.want_workers(&name);
+        }
         if self.members() {
             return;
         }
@@ -579,44 +614,51 @@ impl Pool {
         self.ask(now);
     }
 
+    /// The next chunk for a worker, of the program the workers run and of no other: a worker
+    /// answers a line of another program's too, and that answer would count.
     fn next(&mut self, now: u64) -> Option<(Task, String)> {
-        if let Some(j) = self.job.as_mut().filter(|j| j.ended.is_none() || !j.checks.is_empty()) {
+        let program = self.program.as_str();
+        let needs = |j: &&mut Job| j.ended.is_none() || !j.checks.is_empty();
+        if let Some(j) = self.job.as_mut().filter(needs).filter(|j| j.name == program) {
             let job = j.id;
             if let Some(i) = j.queue.pop_front() {
                 j.state[i as usize] = State::Out(0, now);
                 return Some((
-                    Task { job, index: i, kind: Kind::Own },
+                    Task { job, index: i, kind: Kind::Own, owner: 0 },
                     j.inputs[i as usize].clone(),
                 ));
             }
             if let Some(i) = j.checks.pop_front() {
                 return Some((
-                    Task { job, index: i, kind: Kind::Check },
+                    Task { job, index: i, kind: Kind::Check, owner: 0 },
                     j.inputs[i as usize].clone(),
                 ));
             }
         }
-        if let Some(h) = &mut self.help {
+        if let Some(h) = self.help.as_mut().filter(|h| h.name == program) {
             if let Some((i, line)) = h.leased.pop_front() {
-                return Some((Task { job: h.job, index: i, kind: Kind::Help }, line));
+                let task = Task { job: h.job, index: i, kind: Kind::Help, owner: h.owner };
+                return Some((task, line));
             }
         }
-        let j = self.job.as_mut().filter(|j| j.ended.is_none())?;
+        let j = self.job.as_mut().filter(|j| j.ended.is_none() && j.name == program)?;
         let oldest = (0..j.state.len()).filter_map(|i| match j.state[i] {
             State::Out(l, t) if l != 0 => Some((t, i)),
             _ => None,
         });
         let (_, i) = oldest.min()?;
         (j.state[i], j.steals) = (State::Out(0, now), j.steals + 1);
-        Some((Task { job: j.id, index: i as u32, kind: Kind::Own }, j.inputs[i].clone()))
+        let task = Task { job: j.id, index: i as u32, kind: Kind::Own, owner: 0 };
+        Some((task, j.inputs[i].clone()))
     }
 
-    /// Helping: asks the job's tab for chunks when it has few, unless an ask is out.
+    /// Helping: asks the job's tab for chunks when it has few, unless an ask is out, or the
+    /// workers run another program (this tab's own job has them first).
     fn ask(&mut self, now: u64) {
         let idle = self.workers.iter().filter(|w| w.task.is_none()).count();
         let half = self.workers.len() / 2;
         let help = self.help.as_mut().filter(|h| h.ended.is_none() && !h.asked && h.next <= now);
-        let Some(h) = help else { return };
+        let Some(h) = help.filter(|h| h.name == self.program) else { return };
         let n = (idle + half).saturating_sub(h.leased.len()).min(usize::from(u16::MAX));
         if n > 0 && !self.workers.is_empty() {
             h.asked = true;
@@ -734,7 +776,13 @@ impl Pool {
                     ended,
                 };
                 self.help = Some(h);
-                self.want_workers(&program);
+                // This tab's own job keeps its workers while it needs them: stopped for a job
+                // of another program, their chunks were out for good. And a test under way has
+                // the cores to itself: workers beside it would be timed with it. That job
+                // waits its turn (`assign`).
+                if !self.testing() && self.own().is_none_or(|j| j.name == program) {
+                    self.want_workers(&program);
+                }
                 self.ask(now);
             }
             Msg::Want { job, n } => {
@@ -889,8 +937,10 @@ impl Pool {
                 id: i.id.clone(),
             });
         }
-        // A job helped now, else this tab's own, else the last helped (its record).
-        let helping = self.help.as_ref().is_some_and(|h| h.ended.is_none());
+        // A job helped now (not one that waits for the workers), else this tab's own, else the
+        // last helped (its record).
+        let helping =
+            self.help.as_ref().is_some_and(|h| h.ended.is_none() && h.name == self.program);
         let job = match (self.job.as_ref().filter(|_| !helping), &self.help) {
             (Some(j), _) => {
                 let mut per = vec![0; devices.len()];

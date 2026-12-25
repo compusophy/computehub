@@ -93,6 +93,7 @@ dependencies = [
  "compusophy-files",
  "compusophy-gfx",
  "compusophy-host",
+ "compusophy-loom",
  "compusophy-system",
  "compusophy-ui",
  "compusophy-uiview",
@@ -367,6 +368,7 @@ name = "compusophy-sh"
 version = "0.1.0"
 dependencies = [
  "compusophy-kernel",
+ "compusophy-term",
  "compusophy-vfs",
 ]
 

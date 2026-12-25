@@ -293,6 +293,29 @@ fn makes_through_the_coder_then_saves_runs_and_records() {
 }
 
 #[test]
+fn the_corpus_keeps_its_newest_half_once_it_is_long_as_the_makes_do() {
+    // Past 256 KiB, the corpus of clean makes is cut back to its newest lines, whole, before
+    // the make's own is added: it grew a program (and, for a change, the one before it) a make
+    // for as long as the home was kept, which is one string in the browser's storage.
+    let old: String = (0..4000).map(|i| format!("{{\"n\":{i:093}}}\n")).collect();
+    let mut w = Win::new(&[], with(&[(CORPUS, &old)]));
+    let f = w.last(&[WIDE]);
+    let (_, id, _) = w.make(&f, "a counter");
+    w.answer(id, &app(COUNTER));
+    let (corpus, most) = (w.disk[CORPUS].clone(), coder::receipt::MAX_MAKES);
+    assert!(old.len() == 400_000 && corpus.len() <= most, "{}", corpus.len());
+    let (kept, made) = corpus.rsplit_once("\n{\"prompt\":\"a counter\",").expect("its line last");
+    let by = format!(",\"attempts\":1,\"model\":{}}}\n", quote(DEFAULT_MODEL));
+    assert!(made.ends_with(&by) && kept.len() > most / 3, "{} {made:.40}", kept.len());
+    assert!(old.ends_with(&[kept, "\n"].concat()) && kept.starts_with("{\"n\":"), "{kept:.20}");
+    // Short of that it only grows.
+    let f = w.last(&[click(NEW)]);
+    let id = w.make(&f, "another").1;
+    w.answer(id, &app(COUNTER));
+    assert!(w.disk[CORPUS].starts_with(corpus.as_str()) && w.disk[CORPUS].len() > corpus.len());
+}
+
+#[test]
 fn problems_go_back_as_fixes_once_testing_shows() {
     let mut w = Win::new(&[], Mem::new());
     let f = w.last(&[WIDE]);

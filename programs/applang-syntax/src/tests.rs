@@ -394,3 +394,24 @@ fn canvases_draw_only_where_a_canvas_calls_and_fail_coded() {
     let slot = |e: &Expr| if let Expr::Var(v) = e { v.slot } else { panic!() };
     assert_eq!([slot(y), slot(x), slot(i)], [Slot::Local(2), Slot::Local(1), Slot::Local(0)]);
 }
+
+#[test]
+fn a_program_with_a_conditional_can_be_written_a_byte_at_a_time() {
+    // `c ? a : b` is the language's: a writer held to what the lexer takes as it goes must be
+    // let through its `?`, and what is written parses at every byte on the way.
+    use super::prefix::{Lex, parses};
+    // (Its state and the rest, put together: neither is a program by itself, so the lab's
+    // corpus, which takes every whole program a test holds, is as it was.)
+    let rest = "button \"+\" { n += 1; }\nlabel n > 0 ? \"some\" : n == 0 ? \"none\" : \"?\";";
+    let src = &["state n = 0;\n", rest].concat();
+    assert!(compile(src).is_ok());
+    let (mut lex, mut scratch) = (Lex::default(), Vec::new());
+    for (i, b) in src.bytes().enumerate() {
+        assert!(lex.allows(&[b], &mut scratch) && lex.feed(&[b]), "byte {i}: {:?}", &src[..=i]);
+        assert!(parses(&src[..=i], &lex, false), "{:?}", &src[..=i]);
+    }
+    assert!(lex.can_end() && parses(src, &lex, true));
+    // A `?` with nothing to choose from is the parser's to refuse, not the lexer's.
+    let mut lex = Lex::default();
+    assert!(lex.feed(b"label ? 1;") && !parses("label ? 1;", &lex, true));
+}

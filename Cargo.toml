@@ -134,7 +134,9 @@ compusophy-teach = { path = "programs/teach", version = "0.1.0" }
 # The browser boundary. Only `platform`, `os` and `cpu` may use these
 # (scripts/caps.sh).
 # wasm-bindgen is pinned to the exact version of the wasm-bindgen CLI that
-# scripts/build-web.sh runs; the two must match byte for byte.
+# scripts/build-web.sh runs; the two must match byte for byte. Vercel's build
+# fetches that CLI's release and checks it against a SHA-256 pinned in
+# scripts/vercel-build.sh: a new version needs its pin there, or it stops.
 wasm-bindgen = "=0.2.121"
 js-sys = "0.3"
 web-sys = "0.3"

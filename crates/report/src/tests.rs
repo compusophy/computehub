@@ -52,6 +52,11 @@ fn a_report_is_json_with_a_context_block_and_nothing_else() {
     assert_eq!(names.map(app), ["studio", "files", "app", "app", "app", "about"]);
     Reports::default().pref(&mut Ctl::default(), "dock", "studio,/d/x.app,files");
     assert_eq!(notes(1), "pref dock studio,app,files\n");
+    // So are the folders' apps, a line each: an app that is a file, moved into a folder, is
+    // kept there by its path.
+    let folders = "0 about\n2 /d/taxes-2026.app\n1 wyrm\n";
+    Reports::default().pref(&mut Ctl::default(), "folders", folders);
+    assert_eq!(notes(1), "pref folders 0 about 2 app 1 wyrm \n");
     // JSON: quotes, backslashes, newlines and control chars escaped; the rest as is.
     let json = report("feedback", "Bug: \"it\" \\ broke", "a\nb\u{1}\u{2014}", "");
     let raw = r#"{"kind":"feedback","title":"Bug: \"it\" \\ broke","body":"a\nb\u0001—","sig":""}"#;
@@ -63,9 +68,19 @@ fn a_report_is_json_with_a_context_block_and_nothing_else() {
     assert_eq!(title(&"é".repeat(80)), "é".repeat(80));
     assert_eq!((sig("error", "x"), sig("error", "x").len()), (sig("error", "x"), 8));
     assert!(sig("error", "x") != sig("panic", "x") && sig("error", "x") != sig("error", "y"));
-    // Huge feedback is cut so the report stays under the inbox's limit.
+    // Huge feedback is cut so the report stays under the inbox's limit, by what JSON makes of
+    // it: a control char is six bytes there, a quote, a backslash or a line break two.
     let huge = super::body(&"é".repeat(40_000), Some(&phone()));
     assert!(huge.len() < 30 << 10, "{}", huge.len());
+    for c in ['\u{1}', '\t', '"', '\\', '\n', 'é'] {
+        let mut written = String::new();
+        super::json(&mut written, &c.to_string());
+        assert_eq!(written.len() - 2, json_len(c), "{c:?}");
+        let text = ["x", &c.to_string().repeat(40_000), "x"].concat();
+        let sent = report("feedback", "t", &super::body(&text, Some(&phone())), "");
+        assert!(sent.len() < 30 << 10, "{c:?}: {}", sent.len());
+        assert!(sent.len() > BODY_MAX / 2, "{c:?}: as much of it as fits");
+    }
 }
 
 #[test]

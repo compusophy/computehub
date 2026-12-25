@@ -286,6 +286,10 @@ fn a_yes_is_yes_words_alone_never_a_question_nor_a_no_thanks() {
         "yes, click it",
         "yes, press it",
         "yes, end it",
+        "yes, give it",
+        "ok, link it",
+        "sure, share it",
+        "yes, join",
         "of course",
         "fine",
         "Good.",
@@ -295,6 +299,8 @@ fn a_yes_is_yes_words_alone_never_a_question_nor_a_no_thanks() {
         "yes I am sure",
         "it's fine",
         "looks good",
+        "yes it is",
+        "it is ok",
     ];
     for y in yeses {
         assert!(yes(y), "{y}");
@@ -314,6 +320,9 @@ fn a_yes_is_yes_words_alone_never_a_question_nor_a_no_thanks() {
         "yeah nah",
         "ok, later",
         "end it",
+        "give it",
+        "link it",
+        "ok, give me a moment",
         "yes, and one about the dock",
         "ok hold on",
         "no thanks",
@@ -338,6 +347,14 @@ fn a_yes_is_yes_words_alone_never_a_question_nor_a_no_thanks() {
         "send it to me",
         "let's not",
         "stop",
+        // A question asked without its mark, as on a phone: its word order says so.
+        "is it ok",
+        "is that ok",
+        "is this okay",
+        "is that right",
+        "ok, is that right",
+        "and is it ok",
+        "is now ok",
     ];
     for n in nos {
         assert!(!yes(n), "{n}");

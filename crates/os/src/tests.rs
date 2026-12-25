@@ -504,6 +504,137 @@ fn home_and_the_meters_keep_to_the_one_shot_timer() {
 }
 
 #[test]
+fn a_terminal_behind_its_shell_hears_every_byte_it_wrote() {
+    // The Terminal (2) reads its events so far, then waits; its shell (3) writes 2 MiB, a ring
+    // at a time, where a megabyte of events is all the Terminal may have waiting.
+    let (mut desk, mut part, mut events, mut held) = (desktop(true), vec![], vec![], vec![]);
+    let mut step = |pid: u32, msg: Vec<u8>| {
+        let (mut read, fx) = (false, send(&mut desk, Event::Proc { pid, msg }).1);
+        for f in fx {
+            match f {
+                Fx::Reply { pid: 2, data, .. } => {
+                    part.extend_from_slice(&data);
+                    let event = uiwire::Event::decode(&part);
+                    (read, _) = (true, event.is_some().then(|| part.clear()));
+                    events.extend(event);
+                }
+                Fx::Word { pid: 3, index: kernel::wire::HOLD, value } => held.push(value),
+                _ => {}
+            }
+        }
+        read
+    };
+    let events_read = || vec![kernel::wire::EVENTS, 0xff, 0xff, 0xff, 0xff];
+    while step(2, events_read()) {}
+    let rings = 64..96u8;
+    rings.clone().for_each(|n| _ = step(3, Msg::ConsWrite { data: &[n; 65_536] }.encode()));
+    while step(2, events_read()) {}
+    let output = |e: &uiwire::Event| match e {
+        uiwire::Event::Output { data } => data.clone(),
+        _ => Vec::new(),
+    };
+    let heard: Vec<u8> = events.iter().flat_map(output).collect();
+    let wrote: Vec<u8> = rings.flat_map(|n| [n; 65_536]).collect();
+    assert_eq!((heard.len(), heard == wrote), (wrote.len(), true), "all of it, in order");
+    // The shell was told to wait while its console held too much, and to write on after.
+    assert_eq!(held, [1, 0]);
+}
+
+/// The glyphs in `list`, and how often the atlas of `desk` was cleared so far.
+fn glyphs(desk: &mut Desktop, list: &DrawList) -> (Vec<gfx::Instance>, u64) {
+    let glyphs = list.instances().iter().filter(|i| i.kind == 4.0).copied().collect();
+    let text = text_of(&mut desk.shell, &mut desk.parts).expect("a text system");
+    (glyphs, text.atlas_mut().generation())
+}
+
+/// Leaves the atlas of `desk` no room: the next glyph that is not on it clears it.
+fn fill(desk: &mut Desktop) {
+    let atlas = text_of(&mut desk.shell, &mut desk.parts).expect("a text system").atlas_mut();
+    for side in [256, 64, 16, 4, 1] {
+        while atlas.alloc(side, side).is_some() {}
+    }
+}
+
+#[test]
+fn a_frame_in_which_the_atlas_was_cleared_is_drawn_again_whole() {
+    // A Monitor over a Terminal, their windows open (the clock past their rise): the desktop
+    // the Monitor holds draws with the desktop's own text system, in a loop of its own.
+    let mut desk = desktop(true);
+    screen(&mut desk, vec![uiwire::Request::Open { name: "monitor".into() }]);
+    assert!(shell(&desk).open_apps().contains(&"monitor"));
+    let drawn = |desk: &mut Desktop, now: f64| {
+        let (shell, mut list) = (desk.shell.as_mut().expect("made"), DrawList::new());
+        shell.set_now(now);
+        shell.draw(&mut list);
+        glyphs(desk, &list)
+    };
+    let (rising, (shown, cleared)) = (drawn(&mut desk, 0.0), drawn(&mut desk, 60_000.0));
+    // The atlas full, the bold face comes: the first title in it, the Terminal's under the
+    // Monitor, clears the atlas, after the home screen's glyphs were drawn from it.
+    fill(&mut desk);
+    let text = text_of(&mut desk.shell, &mut desk.parts).expect("a text system");
+    text.set_font(FontId::SansBold, SEMI.to_vec()).unwrap();
+    let (frame, again) = (drawn(&mut desk, 60_000.0), drawn(&mut desk, 60_000.0));
+    assert_eq!((frame.1, again.1), (cleared + 1, cleared + 1), "cleared once, in the first");
+    // Every glyph of the frame it was cleared in sits where the next frame, which makes none,
+    // finds it: none points at what was cleared.
+    assert!(shown.len() > rising.0.len() + 100 && frame.0.len() == shown.len());
+    assert!(frame.0 == again.0, "a glyph of the frame points at what was cleared");
+    // The same when what clears it is drawn after the desktop: the card that files went
+    // unkept, over it.
+    let mut desk = desktop(false);
+    let painted = |desk: &mut Desktop| {
+        desk.paint(1.0, &Ctl::default());
+        let list = std::mem::take(&mut desk.list);
+        glyphs(desk, &list)
+    };
+    let (shown, cleared) = painted(&mut desk);
+    fill(&mut desk);
+    desk.logon = Some(Logon::unkept((1280.0, 800.0), ""));
+    let (frame, again) = (painted(&mut desk), painted(&mut desk));
+    assert_eq!((frame.1, again.1), (cleared + 1, cleared + 1), "cleared once, by the card");
+    assert!(shown.len() > 20 && frame.0.len() > shown.len() && frame.0 == again.0);
+}
+
+#[test]
+fn a_reset_erases_every_key_the_device_keeps_the_mesh_pins_among_them() {
+    // The reset (asked here by the Terminal's window, one of the OS's own): every key goes, then
+    // the page reloads to the welcome; the desktop is gone at once, so nothing is kept after it.
+    let mut desk = desktop(true);
+    let fx = screen(&mut desk, vec![uiwire::Request::Reset]);
+    let at = |want: &Fx| fx.iter().position(|f| f == want);
+    let (erase, reload) = (at(&Fx::Erase(ALL.into())), at(&Fx::Reload));
+    assert!(erase.is_some() && erase < reload && desk.shell.is_none(), "{fx:?}");
+    // Each profile's mesh pins (as the relay names them: under the profile's own keys) are
+    // among them. A profile whose pins are gone no longer knows its key, so its links'
+    // certificate, kept where no erase reaches, is made anew: the device is not who it was.
+    let pins = [&logon::own("compusophy.mesh"), ".pins"].concat();
+    let other = logon::profiles::key(3, "mesh.pins");
+    let mut ctl = Ctl::default();
+    [&pins, &other].into_iter().for_each(|k| ctl.storage_set(k, "key sha-256 AB"));
+    ctl.storage_erase(ALL);
+    assert_eq!((ctl.storage_get(&pins), ctl.storage_get(&other)), (None, None));
+    assert!(logon::profiles::PER_PROFILE.contains(&"mesh.pins"), "and with a profile erased");
+}
+
+#[test]
+fn a_game_that_stopped_asks_for_no_more_frames() {
+    use platform::cart::State::{Failed, Loading, Ready};
+    // Loading or running, a game draws on its own clock: its window shows each new frame.
+    assert_eq!([Loading, Ready].map(|live| game::next_frame(Some(live), false)), [Some(0); 2]);
+    // One that stopped with an error still runs, as far as the page knows (only its `error()`
+    // says otherwise), and its window shows why, a note that does not change: asking for a
+    // frame at every frame kept the whole desktop drawing at the display's rate for as long as
+    // the window stayed open. An idle desktop draws no frame.
+    assert_eq!(game::next_frame(Some(Ready), true), None);
+    let gone = [Some(Failed("no such module".into())), None];
+    assert_eq!(gone.map(|live| game::next_frame(live, true)), [None; 2]);
+    assert_eq!(game::next_frame(None, false), None);
+    // Natively no cartridge runs: a game's window, drawn or not, asks for none.
+    assert_eq!(ui::App::frame_in(&game::Game::new(&game::GAMES[0]), 0.0), None);
+}
+
+#[test]
 fn a_monitor_holds_a_desktop_whose_programs_run_in_a_pid_range_of_its_own() {
     use ui::{App as _, AppEvent as E, Request as R};
     let ai = ai::Ai::default();
@@ -519,7 +650,7 @@ fn a_monitor_holds_a_desktop_whose_programs_run_in_a_pid_range_of_its_own() {
         cx.take_requests()
     };
     monitor::note(true, None);
-    let (mut a, mut b) = (monitor::Monitor::new(&ai, 1), monitor::Monitor::new(&ai, 1));
+    let (mut a, mut b) = (monitor::Monitor::new(1), monitor::Monitor::new(1));
     assert!(!a.has_kernel() && !a.runs(monitor::FIRST + 1));
     asks(&mut a, Some(E::Resized { w: 900.0, h: 600.0 }));
     asks(&mut b, Some(E::Resized { w: 900.0, h: 600.0 }));
@@ -539,4 +670,59 @@ fn a_monitor_holds_a_desktop_whose_programs_run_in_a_pid_range_of_its_own() {
     // Closed, it ends what runs in it.
     let ended = asks(&mut a, None);
     assert!(ended.contains(&R::Kernel(K::Kill { pid })), "{ended:?}");
+}
+
+#[test]
+fn a_monitors_desktop_asks_nothing_of_the_pages_ai_hub() {
+    use ui::{AppEvent as E, Request as R};
+    use uiwire::Request as Ask;
+    // The page's hub, its Activity (process 7) watching the meters.
+    let ai = ai::Ai::default();
+    ai.0.borrow_mut().watch = Some(7);
+    let (mut vfs, mut page) = (Vfs::new(), kernel::Kernel::new());
+    monitor::note(true, None);
+    let mut held = registry(ai.clone(), 0)("monitor").expect("a Monitor");
+    let mut asks = |m: &mut Box<dyn ui::App>, k: &mut kernel::Kernel, ev: E| {
+        let mut cx = ui::Cx::new(&mut vfs, k, 0.0);
+        m.event(ev, &mut cx);
+        cx.take_requests()
+    };
+    asks(&mut held, &mut page, E::Resized { w: 900.0, h: 600.0 });
+    // Its desktop opens a Terminal, one of the OS's own windows (they may ask what Activity's
+    // and Pool's do), whose program asks to watch the meters, of the mesh, and of the AI.
+    let alt = Mods { alt: true, ..Mods::default() };
+    let spawned = asks(&mut held, &mut page, E::Key { key: Key::Enter, mods: alt });
+    let pid = spawned.iter().find_map(|r| match r {
+        R::Kernel(K::Spawn { pid, .. }) => Some(*pid),
+        _ => None,
+    });
+    let pid = pid.expect("its Terminal's program");
+    assert!(pid > monitor::FIRST, "in its own kernel's range");
+    let colony = Ask::Colony { what: "loom public on".into() };
+    let job = Ask::Job { name: "fractal".into(), chunks: vec!["0 tile".into()] };
+    let ask = Ask::Ai { id: 1, body: "{}".into() };
+    let requests = vec![Ask::Watch { on: true }, colony, job, ask];
+    let frame = uiwire::Frame { requests, ..Default::default() }.encode();
+    let draw = E::Proc { pid, msg: [&[kernel::wire::DRAW][..], &frame].concat() };
+    asks(&mut held, &mut page, draw);
+    // A guest's: none of it reaches the page's hub. Activity still has the meters (the held
+    // window took them, and they went to a process the page does not run), and the pool of
+    // the profile signed in is asked nothing (it was let loose, and given a job, from inside).
+    ai.pump(&mut Ctl::default(), &mut page);
+    assert_eq!(ai.0.borrow().watch, Some(7));
+    assert!(ai.0.borrow().mesh.is_empty(), "{:?}", ai.0.borrow().mesh);
+    // And the program that asked for the AI hears at once that there is none there (it waited
+    // for an answer that never came).
+    let mut heard = Vec::new();
+    for _ in 0..16 {
+        let read = E::Proc { pid, msg: vec![kernel::wire::EVENTS, 0, 0, 1, 0] };
+        heard.extend(asks(&mut held, &mut page, read).into_iter().filter_map(|r| match r {
+            R::Kernel(K::Reply { pid: p, errno: 0, data }) if p == pid => {
+                uiwire::Event::decode(&data)
+            }
+            _ => None,
+        }));
+    }
+    let end = uiwire::Event::AiEnd { id: 1, status: 0, error: ai::HELD.into() };
+    assert!(heard.contains(&end), "{heard:?}");
 }

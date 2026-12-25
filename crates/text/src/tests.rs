@@ -87,14 +87,14 @@ fn metrics_and_glyphs_land_on_device_pixels() {
 #[test]
 fn atlas_cells_and_fallbacks() {
     let (mut t, mut list, mut resets) = (ts(), DrawList::new(), 0);
-    // Big glyphs at many sizes: far more than 1024 x 1024 holds.
+    // Big glyphs at many sizes: far more than 1024 x 1024 holds. In no frame, the atlas is
+    // cleared whenever it is full, and the glyph that found it so is placed at once.
     for size in (100..=400).step_by(5) {
         let style = TextStyle::new(FontId::SansBold, size as f32, WHITE);
+        let (cleared, drawn) = (t.atlas_generation(), list.len());
         t.draw_text(&mut list, 0.0, 400.0, "MWQ@", style);
-        if t.take_atlas_reset() {
-            resets += 1;
-            assert!(!t.take_atlas_reset());
-        }
+        resets += t.atlas_generation() - cleared;
+        assert_eq!(list.len(), drawn + 4, "at {size}");
     }
     assert!(resets >= 1 && resets == t.atlas_mut().generation(), "{resets} resets");
     // After a reset, new glyphs get fresh, in-bounds slots.
@@ -108,7 +108,7 @@ fn atlas_cells_and_fallbacks() {
     t.draw_text(&mut list, 0.0, 900.0, "\u{23e5}", sans(900.0));
     t.set_dpr(2.0);
     t.draw_text(&mut list, 0.0, 900.0, "i", sans(501.0));
-    assert!(list.is_empty() && !t.take_atlas_reset());
+    assert!(list.is_empty() && t.atlas_generation() == resets);
     t.draw_text(&mut list, 0.0, 900.0, "\u{23e5}i", sans(400.0));
     assert_eq!(list.len(), 2);
     let (mut t, mut list) = (ts(), DrawList::new());
@@ -232,10 +232,10 @@ fn vectors_are_cached_and_drawn_on_device_pixels() {
     // Too small or too big draws nothing; two shapes too big to share the atlas clear it.
     t.draw_vector(&mut list, RectF::new(0.0, 0.0, 0.2, 9.0), 7, square, WHITE);
     t.draw_vector(&mut list, RectF::new(0.0, 0.0, 600.0, 600.0), 7, square, WHITE);
-    assert!(list.len() == 2 && !t.take_atlas_reset());
+    assert!(list.len() == 2 && t.atlas_generation() == 0);
     t.draw_vector(&mut list, RectF::new(0.0, 0.0, 450.0, 450.0), 8, square, WHITE);
     t.draw_vector(&mut list, RectF::new(0.0, 0.0, 450.0, 450.0), 9, square, WHITE);
-    assert!(t.take_atlas_reset() && SQUARES.load(Ordering::Relaxed) == 3);
+    assert!(t.atlas_generation() == 1 && SQUARES.load(Ordering::Relaxed) == 3);
     // The cleared atlas lost the small one: it comes back in a fresh slot.
     t.draw_vector(&mut list, r, 7, square, WHITE);
     assert_eq!((list.len(), SQUARES.load(Ordering::Relaxed)), (5, 4));
@@ -260,6 +260,106 @@ fn vectors_are_cached_and_drawn_on_device_pixels() {
     let w: Vec<f32> = g.iter().map(|g| g.rect[2] * 2.0).collect();
     assert_eq!((w, made.get()), (vec![25.0; 4], 2));
     assert!(g.iter().all(|g| on_grid(g.rect[0], 2.0) && on_grid(g.rect[1], 2.0)));
+}
+
+/// The whole box, solid; and its outer tenth all round, a ring whose middle is empty.
+fn block(o: &mut Vec<Vec<Point>>) {
+    let p = |x, y| Point { x, y, on: true };
+    o.push(vec![p(0.0, 0.0), p(1000.0, 0.0), p(1000.0, 1000.0), p(0.0, 1000.0)]);
+}
+fn ring(o: &mut Vec<Vec<Point>>) {
+    let p = |x, y| Point { x, y, on: true };
+    block(o);
+    o.push(vec![p(100.0, 100.0), p(100.0, 900.0), p(900.0, 900.0), p(900.0, 100.0)]);
+}
+
+/// A frame as a shell draws one: `draw` in passes until the atlas was not cleared under one,
+/// two at most. How many it took.
+fn frame(
+    t: &mut TextSystem,
+    list: &mut DrawList,
+    draw: &dyn Fn(&mut TextSystem, &mut DrawList),
+) -> usize {
+    t.begin_frame();
+    let mut passes = 0;
+    for _ in 0..2 {
+        let cleared = t.pass();
+        list.clear();
+        draw(t, list);
+        passes += 1;
+        if t.atlas_generation() == cleared {
+            break;
+        }
+    }
+    t.end_frame();
+    passes
+}
+
+#[test]
+fn a_frame_clears_the_atlas_once_and_draws_no_glyph_from_anothers_pixels() {
+    let (mut t, mut list) = (ts(), DrawList::new());
+    t.set_dpr(2.0);
+    let (r, grey) = (RectF::new(0.0, 0.0, 450.0, 450.0), Rgba(1, 1, 1, 255));
+    // Each glyph of the list by its color, with the atlas as it is now under its middle and
+    // under its left edge: 255 and 255 for the block, 0 and 255 for the ring.
+    let seen = |t: &mut TextSystem, list: &DrawList| -> Vec<(Rgba, u8, u8)> {
+        let px = t.atlas_mut().pixels();
+        let at = |x: f32, y: f32| px[y as usize * 1024 + x as usize];
+        let one = |g: &Instance| {
+            let [u, v, w, h] = g.uv;
+            (g.color, at(u + w / 2.0, v + h / 2.0), at(u + w / 20.0, v + h / 2.0))
+        };
+        glyphs(list).iter().map(one).collect()
+    };
+    // Two shapes 900 px a side cannot share the atlas. The frame that meets the second clears
+    // the atlas once and is drawn again into it, empty, in its own order: the block has its
+    // place, the ring none, and is left out (it was placed at once, over the block's pixels,
+    // which the block went on to be drawn from). Every frame the same, at one clear each.
+    let both = |t: &mut TextSystem, list: &mut DrawList| {
+        t.draw_text(list, 0.0, 40.0, "ab", SANS14);
+        t.draw_vector(list, r, 8, block, WHITE);
+        t.draw_vector(list, r, 9, ring, grey);
+        t.draw_text(list, 0.0, 80.0, "c", SANS14);
+    };
+    for n in 1..=3 {
+        assert_eq!((frame(&mut t, &mut list, &both), t.atlas_generation()), (2, n), "frame {n}");
+        let shown = seen(&mut t, &list);
+        assert_eq!((shown.len(), shown[2]), (4, (WHITE, 255, 255)), "frame {n}: a, b, block, c");
+    }
+    // The block gone, the ring has room once the atlas is cleared for it: the frame it comes
+    // in, since what found no room is not remembered as a glyph that draws nothing.
+    let ring_only = |t: &mut TextSystem, list: &mut DrawList| t.draw_vector(list, r, 9, ring, grey);
+    assert_eq!((frame(&mut t, &mut list, &ring_only), t.atlas_generation()), (2, 4));
+    assert_eq!(seen(&mut t, &list), [(grey, 0, 255)]);
+    assert_eq!((frame(&mut t, &mut list, &ring_only), t.atlas_generation()), (1, 4), "and stays");
+    // Between the clear and the next pass the atlas takes nothing: what is asked for then is
+    // left out of a pass that is drawn again anyway, and the next pass has an empty atlas.
+    t.begin_frame();
+    let (cleared, n) = (t.pass(), list.len());
+    t.draw_vector(&mut list, r, 8, block, WHITE);
+    t.draw_text(&mut list, 0.0, 40.0, "ab", SANS14);
+    assert_eq!((list.len(), t.atlas_generation()), (n, cleared + 1));
+    // A pass inside the pass (a desktop in a window draws in a loop of its own) draws again
+    // for that clear, and the outer pass still sees it: the count is not taken by reading it.
+    t.begin_frame();
+    let inner = t.pass();
+    t.draw_vector(&mut list, r, 8, block, WHITE);
+    assert_eq!((list.len(), t.atlas_generation()), (n + 1, inner));
+    t.end_frame();
+    assert!(t.atlas_generation() != cleared, "the outer pass is to be drawn again");
+    // In the frame its clear is spent: the ring is left out, in this pass and the next.
+    let left_out = [0; 2].map(|_| {
+        let cleared = t.pass();
+        t.draw_vector(&mut list, r, 9, ring, grey);
+        (list.len(), t.atlas_generation() == cleared)
+    });
+    assert_eq!(left_out, [(n + 1, true); 2]);
+    t.end_frame();
+    // Ending more frames than began is nothing; in no frame the atlas is cleared as before.
+    t.end_frame();
+    t.draw_vector(&mut list, r, 9, ring, grey);
+    assert_eq!((list.len(), t.atlas_generation()), (n + 2, cleared + 2));
+    assert_eq!(seen(&mut t, &list).last(), Some(&(grey, 0, 255)));
 }
 
 #[test]
@@ -324,7 +424,7 @@ fn measures_draws_and_wraps() {
     assert!(g.windows(2).all(|w| w[0].rect[0] < w[1].rect[0]));
     let h = g[0].rect;
     assert!((h[1] + h[3] - 30.0).abs() <= 1.0 && h[1] < 21.0, "{h:?}");
-    assert!(!t.take_atlas_reset() && t.atlas_mut().take_dirty().is_some());
+    assert!(t.atlas_generation() == 0 && t.atlas_mut().take_dirty().is_some());
     let w = t.measure("hello world", SANS14);
     assert_eq!(t.wrap("hello world", SANS14, w), ["hello world"]);
     assert_eq!(t.wrap("hello world", SANS14, w - 1.0), ["hello", "world"]);

@@ -4,7 +4,9 @@
 //! - **Eyes.** [`Host::scene`] draws each shown window again at rest into a recording list and
 //!   keeps its hits, the text it shows (clipped) and its widgets' marks, with the wm's facts, the
 //!   theme and the home screen's apps; the whole at most [`SCENE`] bytes as sent, so an answer
-//!   always reaches the overlay. An idle desktop pays nothing for it.
+//!   always reaches the overlay. A text field's value is kept as long as a report may be, and
+//!   one cut ends in an ellipsis: the overlay shows the person what a field would send, whole or
+//!   not at all. An idle desktop pays nothing for it.
 //! - **Hands.** An [`Act`] goes the way a person's pointer and keys go: a click raises the window,
 //!   tells it its focus, then presses and releases the widget's middle (`PointerDown`, then
 //!   `Click` for a button); a tap names a grid's square, which its program hears as a pointer's
@@ -45,13 +47,16 @@ pub const ASSISTANT: &str = "assistant";
 pub const SETTLE_MS: f64 = 1500.0;
 pub const FLASH_MS: f64 = 600.0;
 /// What a window's scene keeps at most: hits (and marks), runs, bytes of text; a title's, a
-/// mark's value's and a board's (a grid's squares' colors a row a line, even 4,096 in one column,
-/// and texts; a canvas's shapes); and the whole scene's, as sent.
+/// mark's value's, a text field's (as much as a report may hold, Feedback's 8,000 bytes, so
+/// that what a field would send can be shown whole to the person asked) and a board's (a
+/// grid's squares' colors a row a line, even 4,096 in one column, and texts; a canvas's
+/// shapes); and the whole scene's, as sent.
 const HITS: usize = 300;
 const RUNS: usize = 400;
 const TEXT: usize = 16 << 10;
 const NAME: usize = 256;
 const VALUE: usize = 512;
+const FIELD: usize = 8000;
 const GRID: usize = 12 << 10;
 pub const SCENE: usize = 64 << 10;
 
@@ -385,8 +390,11 @@ impl Host {
             let fit = |_: &&ui::Hit| take(&mut room, 13);
             w.hits = hits.iter().take(HITS).take_while(fit).map(hit).collect();
             let mark = |m: gfx::Mark| {
-                let board = matches!(m.role, ui::sem::GRID | ui::sem::CANVAS);
-                let max = if board { GRID } else { VALUE };
+                let max = match m.role {
+                    ui::sem::GRID | ui::sem::CANVAS => GRID,
+                    ui::sem::TEXTBOX => FIELD,
+                    _ => VALUE,
+                };
                 let (id, role, flags, value) = (m.id, m.role, m.flags, clip(m.value, max));
                 scene::Mark { id, role, flags, value }
             };

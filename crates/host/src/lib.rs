@@ -34,8 +34,8 @@ use ui::{AiStatus, AppEvent, AppIcon, Cx, Key, Mods, Request, TextSystem, Theme,
 use vfs::Vfs;
 use wm::{Cmd, Outcome, Rect, Snap, State, WinId, Wm};
 
-/// The screen before a keyboard shortened it; each free window then, its rect then, and where
-/// the last squeeze left it.
+/// The screen before a keyboard shortened it; each window then, its normal rect then, and where
+/// the last squeeze left that.
 type Kept = ((f32, f32), Vec<(WinId, Rect, Rect)>);
 
 /// Makes the app for a window by name (`"terminal"`, a `.app` path, ...).
@@ -243,6 +243,9 @@ pub struct Host {
     forced: Vec<(WinId, Option<Snap>, Rect)>,
     /// What a keyboard squeezed, to put back when it goes.
     kept: Option<Kept>,
+    /// The window that last asked for the pointer's lock ([`ui::Request::Lock`]): the lock, once
+    /// the page gives it, is its own, whatever has the keys by then.
+    pub lock: Option<WinId>,
     /// The overlay's acts and status, and what the shell shows of it.
     pub agent: agent::Agent,
 }
@@ -255,7 +258,7 @@ impl Host {
         let (ai, forced) = (AiStatus::default(), Vec::new());
         Host { generation: vfs.generation(), kernel: Kernel::new(), wm, text, vfs, registry, wins,
             now_ms, theme, themes, fonts, focus, icons, ai, grain: true, forced,
-            agent: Default::default(), kept: None }
+            agent: Default::default(), kept: None, lock: None }
     }
 
     pub fn wm(&self) -> &Wm {
@@ -311,37 +314,34 @@ impl Host {
     }
 
     /// The screen went from `from` to `to`, its work area now `area`. A keyboard that shortens
-    /// the page (the width kept, while the person is `typing`) squeezes the free windows only
-    /// until the page is that tall again: they come back then, but for those the person moved or
-    /// resized meanwhile, which stay where they put them.
+    /// the page (the width kept, while the person is `typing`) squeezes the windows only until
+    /// the page is that tall again: each then has the normal rect it had (a free one is there
+    /// again; a maximized, snapped or minimized one returns there), but for those the person
+    /// moved or resized meanwhile, which stay as they put them.
     pub fn resize(&mut self, (from, to): ((f32, f32), (f32, f32)), area: Rect, typing: bool) {
-        let free = |p: &wm::Placement| p.state == State::Normal && p.snap.is_none();
+        let normal = |wm: &Wm, win: WinId| wm.normal_rect(win).unwrap_or_default();
         if self.kept.is_none() && typing && to.0 == from.0 && to.1 < from.1 {
-            let wins = self.wm.layout().into_iter().filter(free).map(|p| (p.win, p.rect, p.rect));
+            let wins = self.wm.windows().into_iter().map(|(win, _)| {
+                let rect = normal(&self.wm, win);
+                (win, rect, rect)
+            });
             self.kept = Some((from, wins.collect()));
         }
-        // Each kept window must still be free and where the last squeeze left it.
-        let layout = self.wm.layout();
-        let left = |&(win, _, at): &(WinId, Rect, Rect)| {
-            layout.iter().any(|p| p.win == win && free(p) && p.rect == at)
-        };
+        // Each kept window's normal rect must still be where the last squeeze left it.
         if let Some((_, wins)) = &mut self.kept {
-            wins.retain(left);
+            wins.retain(|&(win, _, at)| self.wm.normal_rect(win) == Some(at));
         }
         self.apply(Cmd::SetArea(area));
         let Some((full, mut wins)) = self.kept.take() else { return };
         if to.0 != full.0 || to.1 < full.1 {
-            // Still short, it waits (noting where each window is now); a new width (a phone
+            // Still short, it waits (noting where each window's is now); a new width (a phone
             // turned) forgets them.
-            let layout = self.wm.layout();
-            for w in &mut wins {
-                w.2 = layout.iter().find(|p| p.win == w.0).map_or(w.2, |p| p.rect);
-            }
+            wins.iter_mut().for_each(|w| w.2 = normal(&self.wm, w.0));
             self.kept = (to.0 == full.0).then_some((full, wins));
             return;
         }
         for (win, rect, _) in wins {
-            self.apply(Cmd::Resize { win, rect });
+            self.apply(Cmd::SetNormal { win, rect });
         }
     }
 
@@ -474,7 +474,12 @@ impl Host {
                 // A desktop in a window: its kernel's processes are the page's too (asked in
                 // turn with this kernel's, and never lost with a Response thrown away).
                 Request::Kernel(k) => self.kernel.relay(k),
-                Request::Lock(on) => out.effects.push(Effect::Lock(on)),
+                Request::Lock(on) => {
+                    if on {
+                        self.lock = Some(win);
+                    }
+                    out.effects.push(Effect::Lock(on));
+                }
                 Request::Size(w, h) => {
                     let (r, size) = (rect.unwrap_or_default(), window_size((w.into(), h.into())));
                     let rect = size.map(|(w, h)| Rect::new(r.x, r.y, w, h));

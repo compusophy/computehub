@@ -1,16 +1,17 @@
 //! `sh` (see the library) on its console: raw while it edits a line, cooked while a job runs,
 //! files through `std::fs` (which WASI serves from the desktop's VFS; each path from the
 //! directory it started in, [`sh::from_start`]), jobs through /dev/job. It starts in its job's
-//! working directory. `sh -c line` runs the line, `sh file` each line of the file, and with no
-//! console (`sh < script`, a pipe) each line of its input is a command; then nothing is edited,
-//! and the exit status is the last line's (or `exit n`'s). On its console it is `exit n`'s,
-//! else 0 (at `exit`, Ctrl+D on an empty line or the end of its input), so its Terminal closes
-//! unless `exit` gives another.
+//! working directory. `sh -c line` runs the line, `sh file` each line of the file, and with an
+//! input that is not its console (`sh < script`, a pipe, though it runs on a terminal's console
+//! as every job does; or no console) each line of its input is a command; then nothing is
+//! edited, and the exit status is the last line's (or `exit n`'s). On its console it is
+//! `exit n`'s, else 0 (at `exit`, Ctrl+D on an empty line or the end of its input), so its
+//! Terminal closes unless `exit` gives another.
 
 #![forbid(unsafe_code)]
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, IsTerminal, Read, Write};
 use std::process::ExitCode;
 
 use sh::{Entry, Shell, Sys, Why};
@@ -133,6 +134,21 @@ fn show(s: &str, tty: bool) {
     let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
 }
 
+/// Whether it edits lines: only if its input is its console (`stdin_tty`) and that console takes
+/// the raw mode (`raw`, asked only then). The mode alone does not say: a job runs on its shell's
+/// console, which takes a mode from any process on it, a pipe's or a file's reader too.
+fn interactive(stdin_tty: bool, raw: impl FnOnce() -> bool) -> bool {
+    stdin_tty && raw()
+}
+
+/// The script on `input`, to its end, read as `sh file` reads one: a byte that is no UTF-8 costs
+/// a character, never the script.
+fn read_all(mut input: impl Read) -> String {
+    let mut text = Vec::new();
+    let _ = input.read_to_end(&mut text);
+    String::from_utf8_lossy(&text).into_owned()
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let ctl = OpenOptions::new().write(true).open("/dev/consctl").ok();
@@ -150,12 +166,8 @@ fn main() -> ExitCode {
     }
     let script = match sh.script(&args, &mut os) {
         // The console, raw while a line is edited.
-        Ok(None) if os.raw(true) => None,
-        Ok(None) => {
-            let mut text = String::new();
-            let _ = io::stdin().read_to_string(&mut text);
-            Some(text)
-        }
+        Ok(None) if interactive(io::stdin().is_terminal(), || os.raw(true)) => None,
+        Ok(None) => Some(read_all(io::stdin())),
         Ok(script) => script,
         Err((why, status)) => {
             show(&why, false);
@@ -185,8 +197,37 @@ fn main() -> ExitCode {
         if let Some((cols, rows)) = Os::size() {
             (sh.cols, sh.rows) = (cols, rows);
         }
-        sh.feed(&buf[..n], &mut os);
+        // A read that filled the buffer may have left more behind it.
+        sh.feed(&buf[..n], n == buf.len(), &mut os);
         show(&std::mem::take(&mut sh.out), true);
     }
     ExitCode::from(sh.exited.unwrap_or(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{interactive, read_all};
+
+    /// A job started from a terminal shares its console, which takes the raw mode from any
+    /// process on it: `echo nope | sh` and `sh < file` are scripts all the same, and their
+    /// console is left as it was.
+    #[test]
+    fn only_a_shell_whose_input_is_its_console_edits_lines() {
+        assert!(interactive(true, || true));
+        assert!(!interactive(true, || false), "a console that takes no mode");
+        let mut asked = false;
+        assert!(!interactive(false, || {
+            asked = true;
+            true
+        }));
+        assert!(!asked, "a pipe's or a file's reader never sets the console raw");
+    }
+
+    /// A script on the input is read as `sh file` reads one: a byte that is no UTF-8 costs a
+    /// character, never the script (which then ran nothing and ended with 0).
+    #[test]
+    fn a_script_on_the_input_keeps_its_lines_past_a_byte_that_is_no_text() {
+        assert_eq!(read_all(&b"echo a\xff\nexit 3\n"[..]), "echo a\u{fffd}\nexit 3\n");
+        assert_eq!(read_all(&b""[..]), "");
+    }
 }

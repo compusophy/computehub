@@ -8,7 +8,7 @@
 //! the site's server functions: `/api/ai` streams a mock model's answer
 //! ([`sse`]; to a request with tools, a scripted agent's next step, [`agent`], or the
 //! Terminal's coding agent's, [`coding`]);
-//! `/api/feedback` prints the body to stdout, prefixed with
+//! `/api/feedback` prints the body to stdout (its control chars escaped), prefixed with
 //! `feedback: `, and answers 201 with `{"url":"local"}`; `/api/signal` keeps
 //! pairing codes in memory as the real one does ([`signal`]), so two tabs on
 //! one machine can pair. `GET /suites/<name>.jsonl` serves the repository's
@@ -95,7 +95,7 @@ fn handle(mut stream: TcpStream, root: &Path, extra: &str) -> io::Result<()> {
             return stream.flush();
         }
         if target == "/api/feedback" {
-            println!("feedback: {body}");
+            println!("feedback: {}", shown(&body));
             let (json, close) = (r#"{"url":"local"}"#, "Connection: close");
             let head = "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\n";
             let n = json.len();
@@ -132,6 +132,20 @@ fn handle(mut stream: TcpStream, root: &Path, extra: &str) -> io::Result<()> {
     )?;
     stream.write_all(if head { &[] } else { &body })?;
     stream.flush()
+}
+
+/// `text` as the terminal the server runs in may show it: each control char as its escape
+/// (`\u{1b}`), the rest as it is. Any page open in a browser can post here, and an escape
+/// sequence printed as it came acts on the terminal.
+fn shown(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c.is_control() {
+            true => out.extend(c.escape_unicode()),
+            false => out.push(c),
+        }
+    }
+    out
 }
 
 /// `/api/signal`'s answer to `body` (see api/signal.mjs): `host` keeps an offer under a new
@@ -470,4 +484,19 @@ fn feedback_is_printed_and_acknowledged() {
     client.read_to_string(&mut got).unwrap();
     assert!(got.starts_with("HTTP/1.1 201 Created\r\n"), "{got}");
     assert!(got.contains("Content-Length: 15\r\n") && got.ends_with("\r\n\r\n{\"url\":\"local\"}"));
+}
+
+#[test]
+fn what_a_page_posts_never_reaches_the_terminal_as_it_came() {
+    // Any page open in a browser can post here (the server checks no origin, and a plain-text
+    // POST needs no preflight): a body of escape sequences, printed as it came, retitled the
+    // terminal, cleared or rewrote its lines, in some wrote the clipboard. No control char is
+    // printed, each shows as its escape; what a person typed reads as it was.
+    let posted = "\u{1b}]0;x\u{7}\u{1b}[2J\u{9b}1A\r\u{8}\u{7f}\ttab\nline";
+    let said = shown(posted);
+    assert!(!said.chars().any(char::is_control), "{said:?}");
+    let escaped = r"\u{1b}]0;x\u{7}\u{1b}[2J\u{9b}1A\u{d}\u{8}\u{7f}\u{9}tab\u{a}line";
+    assert_eq!(said, escaped);
+    let typed = "{\"kind\":\"feedback\",\"body\":\"It froze \\u2014 twice. caf\u{e9} \u{1f600}\"}";
+    assert_eq!(shown(typed), typed);
 }

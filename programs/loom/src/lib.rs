@@ -25,7 +25,8 @@
 //! as its own text, learns from it, and never judges by it.
 //!
 //! All of that is plain Rust that asks nothing of an operating system: no clock, no file, no
-//! chance but a seed. In the browser the pool program runs a node on a core ([`member`]) and
+//! chance but a seed (and where a table of counts places a sight, drawn so that no look can
+//! choose it, which changes nothing a node says). In the browser the pool program runs a node on a core ([`member`]) and
 //! carries its cards between tabs, and [`view`] is its window.
 
 #![forbid(unsafe_code)]

@@ -7,7 +7,9 @@
 //! out through the window ([`Cx::kernel_out`]) and their messages come back to it
 //! ([`AppEvent::Proc`]), and to it those of the desktops it holds ([`App::runs`]). Inside, a
 //! Monitor holds a desktop again, [`MAX_DEPTH`] deep. The held desktop is a guest's: nothing of
-//! it is kept, and it has no fetches (the terminal's symbol fonts), no AI and no telemetry.
+//! it is kept, and it has no fetches (the terminal's symbol fonts), no AI and no telemetry. Its
+//! windows are given an AI hub of its own, never the page's: what they ask of it (the AI, the
+//! meters, the mesh) ends there, a program that asks for the AI told so at once.
 
 use std::cell::Cell;
 
@@ -42,6 +44,7 @@ pub fn note(isolated: bool, time: Option<LocalTime>) {
 
 /// A desktop in a window: see the module docs.
 pub struct Monitor {
+    /// Its desktop's own AI hub, which no page pumps ([`crate::ai::Ai::refuse`]).
     ai: crate::ai::Ai,
     depth: u8,
     shell: Option<Shell>,
@@ -65,9 +68,9 @@ pub struct Monitor {
 
 impl Monitor {
     /// A Monitor at `depth` (the page's desktop holds those at 1).
-    pub fn new(ai: &crate::ai::Ai, depth: u8) -> Monitor {
+    pub fn new(depth: u8) -> Monitor {
         Monitor {
-            ai: ai.clone(),
+            ai: crate::ai::Ai::default(),
             depth,
             shell: None,
             base: 0,
@@ -117,6 +120,10 @@ impl Monitor {
     /// What the held desktop answered: its kernel's asks of the page go out through the window
     /// (the rest it may not ask), and whether to redraw.
     fn answer(&mut self, r: Response, cx: &mut Cx<'_>) -> bool {
+        // What its windows asked of the AI hub ends here, before the page could hear of it.
+        if let Some(shell) = &mut self.shell {
+            self.ai.refuse(shell.kernel_mut());
+        }
         let pending = self.shell.as_mut().map(Shell::take_effects).unwrap_or_default();
         for k in self.outbox.drain(..) {
             cx.kernel_out(k);

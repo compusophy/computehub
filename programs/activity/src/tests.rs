@@ -274,6 +274,47 @@ fn a_pool_snapshot_close_on_the_last_still_brings_each_devices_model_and_speed()
 }
 
 #[test]
+fn two_linked_devices_of_one_name_each_have_their_own_traffic() {
+    use uiwire::pool::{Device, Snap};
+    // Three PCs with the same browser are each "Windows · Chrome", this one too: they differ
+    // by their keys.
+    let (mut page, mut asked) = (PoolPage::default(), Vec::new());
+    let named = |id: &str, rx| {
+        let (name, id) = ("Windows \u{b7} Chrome".into(), id.into());
+        Device { name, id, rx, ..Device::default() }
+    };
+    let snap = |at, heard: &[(&str, u64)]| {
+        let me = std::iter::once(named("cccccccc", 0));
+        let devices = me.chain(heard.iter().map(|d| named(d.0, d.1))).collect();
+        Event::Pool { data: Snap { at, devices, ..Snap::default() }.encode() }
+    };
+    page.event(&snap(1000, &[("aaaaaaaa", 4000), ("bbbbbbbb", 10_000)]), &mut asked);
+    page.event(&snap(2000, &[("aaaaaaaa", 5000), ("bbbbbbbb", 15_000)]), &mut asked);
+    // A minute each: 1 KB a second heard from the one, 5 KB from the other. Kept by name
+    // they were one, and their bytes taken against the first device of that name, this one,
+    // which counts none: both rates in one graph, 5 KB and 15 KB a second, and each card
+    // saying "Heard 15 KB/s".
+    let heard = |page: &PoolPage| page.links.iter().map(|l| l.1.0.clone()).collect::<Vec<_>>();
+    assert_eq!(heard(&page), [vec![1000], vec![5000]]);
+    let shown = format!("{:?}", page.nodes(true));
+    assert!(shown.contains("Heard 1 KB/s") && shown.contains("Heard 5 KB/s"), "{shown}");
+    // The first goes: its minute with it, the other's stays its own and goes on.
+    page.event(&snap(3000, &[("bbbbbbbb", 17_000)]), &mut asked);
+    assert_eq!(heard(&page), [vec![5000, 2000]]);
+    // A stranger has no key to tell it by: its name, which the pool gives it, is its own.
+    let (mut page, mut asked) = (PoolPage::default(), Vec::new());
+    let strangers = |at, rx: [u64; 2]| {
+        let device = |n: &str, rx| Device { name: n.into(), rx, ..Device::default() };
+        let devices = vec![device("me", 0), device("Public device 1", rx[0])];
+        let devices = [devices, vec![device("Public device 2", rx[1])]].concat();
+        Event::Pool { data: Snap { at, devices, ..Snap::default() }.encode() }
+    };
+    page.event(&strangers(1000, [0, 0]), &mut asked);
+    page.event(&strangers(2000, [300, 400]), &mut asked);
+    assert_eq!(heard(&page), [vec![300], vec![400]]);
+}
+
+#[test]
 fn a_linked_devices_buttons_ask_the_pool_by_its_key() {
     use uiwire::pool::{Bond, OFF, OFFLINE, ONLINE, Snap};
     let mut l = Links::default();

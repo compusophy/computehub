@@ -487,7 +487,7 @@ impl Logon {
     /// A key: Escape goes back a step; in the menu, the arrows and Enter; on the circles (or
     /// Start), the arrows and Tab move the focus (on past them to the record) and Enter or
     /// Space does what has it; Enter gives a name, Backspace takes a char back. Whether it was
-    /// the welcome's.
+    /// the welcome's: Tab always is.
     fn key(
         &mut self,
         key: Key,
@@ -504,7 +504,7 @@ impl Logon {
                     act.into_iter().for_each(|a| self.menu_act(id, a, get));
                 }
                 Key::Escape => self.menu = None,
-                k => return menu.key(k),
+                k => return menu.key(k) || k == Key::Tab,
             }
             return true;
         }
@@ -534,6 +534,10 @@ impl Logon {
             }
             (Key::Enter, State::Confirm(_)) => self.act(Target::Remove, now, get, outs),
             (Key::Enter, State::Unkept) => outs.push(Out::Close),
+            // Tab is the welcome's wherever it has no use for it, too (as under a menu):
+            // left to the browser it takes the focus off the page, out of the field a name
+            // or a PIN is typed in, and the keys go with it.
+            (Key::Tab, _) => {}
             _ => return false,
         }
         true

@@ -252,6 +252,41 @@ fn move_and_resize_keep_the_titlebar_reachable() {
 }
 
 #[test]
+fn set_normal_says_where_a_window_returns_to_and_nothing_else() {
+    let set = |win, x, y, w, h| SetNormal { win: WinId(win), rect: r(x, y, w, h) };
+    // One maximized, one snapped and minimized, one free on top.
+    let mut wm = desk(AREA, Some((800, 600)), 3);
+    wm.all(C, &[Maximize(WinId(1)), snap(2, Snap::Left), Minimize(WinId(2))]);
+    let shown = "1^:0,0,1920,1080 3*:616,296,800,600";
+    assert_eq!(render(&wm), shown);
+    // Each keeps its mode and its place (the minimized one stays hidden): only where it
+    // returns to changes, and a second time nothing does.
+    wm.play(&[
+        (set(1, 30, 40, 600, 400), C, shown),
+        (set(1, 30, 40, 600, 400), N, ""),
+        (set(2, 50, 60, 700, 500), C, shown),
+    ]);
+    let states = [State::Maximized, State::Minimized, State::Normal];
+    assert_eq!(wm.windows(), [1, 2, 3].map(WinId).into_iter().zip(states).collect::<Vec<_>>());
+    wm.play(&[
+        (Restore(WinId(1)), C, "1:30,40,600,400 3*:616,296,800,600"),
+        (Focus(WinId(2)), C, "1:30,40,600,400 3:616,296,800,600 2@Left*:0,0,960,1080"),
+        (Restore(WinId(2)), C, "1:30,40,600,400 3:616,296,800,600 2*:50,60,700,500"),
+    ]);
+    // A free window is there at once, clamped and kept visible as a resize is; unlike a
+    // resize it frees no snapped window.
+    wm.all(C, &[Close(WinId(1))]);
+    wm.play(&[
+        (set(3, 10, 20, 500, 300), C, "3:10,20,500,300 2*:50,60,700,500"),
+        (set(3, 5000, -100, 5, 5), C, "3:1856,0,320,200 2*:50,60,700,500"),
+        (snap(3, Snap::Right), C, ""),
+        (set(3, 0, 0, 99_999, 99_999), C, "3@Right:960,0,960,1080 2*:50,60,700,500"),
+    ]);
+    assert_eq!(wm.normal_rect(WinId(3)), Some(AREA));
+    assert_eq!(wm.apply(set(9, 0, 0, 1, 1)), Err(WmError::UnknownWindow(WinId(9))));
+}
+
+#[test]
 fn maximize_restore_and_toggle() {
     let (mut wm, w) = (desk(AREA, None, 1), WinId(1));
     let normal = "1*:320,180,1280,720";
@@ -426,6 +461,7 @@ impl Rng {
             15 => SnapTo { win, snap: SNAPS[self.below(6) as usize] },
             16 => FocusNext,
             17 => FocusPrev,
+            18 => SetNormal { win, rect: self.rect() },
             _ => SetArea(self.rect()),
         }
     }
@@ -440,6 +476,7 @@ fn step(wm: &mut Wm, live: &mut Vec<WinId>, next: &mut u32, cmd: &Cmd) -> Res {
     let target = match *cmd {
         Close(w) | Focus(w) | Maximize(w) | Restore(w) | ToggleMaximize(w) | Minimize(w) => Some(w),
         Move { win, .. } | Resize { win, .. } | SnapTo { win, .. } => Some(win),
+        SetNormal { win, .. } => Some(win),
         Open { .. } | FocusNext | FocusPrev | SetArea(_) => None,
     };
     if let Some(w) = target {
@@ -453,7 +490,7 @@ fn step(wm: &mut Wm, live: &mut Vec<WinId>, next: &mut u32, cmd: &Cmd) -> Res {
         let raised = [rest.as_slice(), &[w]].concat();
         let stack = match cmd {
             Close(_) | Minimize(_) => rest,
-            Move { .. } | Resize { .. } => was.clone(),
+            Move { .. } | Resize { .. } | SetNormal { .. } => was.clone(),
             Focus(_) => raised,
             _ if hidden => raised,
             _ => was.clone(),
@@ -470,6 +507,11 @@ fn step(wm: &mut Wm, live: &mut Vec<WinId>, next: &mut u32, cmd: &Cmd) -> Res {
             ToggleMaximize(_) if !hidden => {
                 let old = max.map(|s| s == State::Maximized);
                 assert_eq!(p.map(|p| p.state != State::Maximized), old, "{cmd:?}");
+            }
+            // A normal rect set changes no window's mode, shown or hidden.
+            SetNormal { .. } => {
+                let mode = |v: &View| place(v, w).map(|p| (p.state, p.snap));
+                assert_eq!((state, hidden), (mode(&before), p.is_none()), "{cmd:?}");
             }
             // Minimized windows ignore moves and resizes; maximized ones resizes.
             Move { .. } | Resize { .. } if hidden => assert_eq!(res, N),
@@ -582,5 +624,5 @@ fn random_runs_keep_invariants_and_replay() {
             assert_eq!(re.state_hash(), hash, "replay step {i}");
         }
     }
-    assert_eq!(changers.len(), 13, "some command never changed state: {changers:?}");
+    assert_eq!(changers.len(), 14, "some command never changed state: {changers:?}");
 }

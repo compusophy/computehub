@@ -99,7 +99,8 @@ and its own work as between nodes (`node`):
 
 - **Keep:** a card, its own or one heard, only if the node's mix then reads the judged text in
   fewer bits (by 0.2% or more); in its parent's place if that reads as well. Its maker is
-  credited with the bits saved. Past what the node can hold, the card it would miss least goes.
+  credited with the bits saved. Past what the node can hold, the card it would miss least goes
+  (the card just come, if that is the one: it was then not kept, and no one is credited).
 - **Tell:** what it kept, to each neighbor that has not heard.
 - **Work:** train a card further (half the time the best known, half the time a new one) and
   offer the child to itself by the first rule. A card has to ripen: a line is dropped only
@@ -971,11 +972,12 @@ Not built yet: cards four times smaller (8 bits a weight); what it writes held t
 
 A person may switch on "Join the public loom" in the window. Their tab then meets the tabs of
 other people who chose the same, through the signalling function: it asks whether a tab waits
-(`seek`); if one does it answers that tab's offer as a paired tab would, else it leaves its own
-(`wait`) and asks for the answer, seeking again each time so two that arrive together still
-meet (and if each answered the other, both drop the same one of the two links). Three such
-links at most; it is off again when the page reloads, unless the device is let loose
-(it keeps going with every window closed): that one joins again by itself.
+(`seek`); if one does it answers that tab's offer as a paired tab would; and, one waiting or
+none, it leaves its own (`wait`) and asks for the answer, seeking again each time so two that
+arrive together still meet (and if each answered the other, both drop the same one of the two
+links). Three such links at most, open or opening; it is off again when the page reloads,
+unless the device is let loose (it keeps going with every window closed): that one joins again
+by itself.
 
 A public link is to a stranger and is nothing like a paired one (`programs/pool/src/hub/
 public.rs`):
@@ -1109,6 +1111,28 @@ bits). Two things were found on the way:
   asking for as long as it waited, by every device (test offers left by hand did it:
   a connection made and closed every 15 s). The page makes no answer to such: it is
   tried once, and left.
+- A device left an offer of its own only when it found none to answer (2026-12-24, a hunt
+  for bugs; not seen on the live site). Whoever kept the place in offers and never read
+  the answers had every device answer one, wait half a minute for a link that never
+  came, and find the next: none ever offered, so no two met for as long as he kept at
+  it, at one offer a device each half minute. A device now leaves its own offer as it
+  answers one, so whoever looks can find it; and the meeting place gives each address its
+  turn (`seek`: of the address whose offers were given out least lately, the one given
+  out least lately), where it gave each offer its turn, and keeps eight offers waiting
+  for one address, no more (an IPv6 address is its first 64 bits). One who leaves many
+  offers then has one turn in a round, as one who leaves one. Left: one with many
+  addresses has many turns. And an offer of a device to which a link is still opening
+  is passed over and read again, where it was left for as long as it waited: with every
+  device offering, that would have kept a pair that links one way only apart for three
+  minutes (the test of such a pair said so).
+- Three links at most, and four were seen in tests: of seven devices that joined at
+  once one held four after 64 s, as the rules were; with every device offering, one of
+  six did after 50 s. A device with two strangers, its own offer waiting and another's
+  being answered took the answer to the one as the link of the other opened. Links
+  opening count now: it takes no answer, and answers no offer, that would begin a
+  fourth, in whichever order the function's words come back; and with three open or
+  opening it asks nothing, so an answer it could not take stays unread (no try, to
+  whoever gave it).
 
 Two reviews before the rules shipped, by a reader with no part in the writing. Neither
 found a way to make a device offer or answer with its switch off, to pass anything but
@@ -1162,7 +1186,10 @@ at each of the two taps, and if it changed between them the person is asked agai
 given is what they were shown. A profile keeps the names of the texts it gave, so they are
 offered again whenever it is back; Given, tapped, stops the offering (who took the text
 keeps it), and a text given before whose file has changed or gone is said so in the window,
-with a Stop of its own.
+with a Stop of its own. The window reads these files first, and whole, of the 512 KB of the
+home folder the node is given: cut to the room other files left, one would be another text
+than its file's, and the text given would be said to have changed or gone. It lists every
+one given, and of the others the first 24.
 
 **Taking: the rule.** A node keeps a card only if its mix then reads its held-out text in
 fewer bits. For one text that measure says nothing: on the laptop, with a node as a tab has

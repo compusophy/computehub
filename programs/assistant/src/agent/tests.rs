@@ -108,19 +108,96 @@ struct Desk {
 }
 
 fn desk() -> Desk {
+    desk_of(771, |_| None)
+}
+
+/// [`desk`], with `h` px under its top bar, and the apps `more` opens too.
+fn desk_of(h: i32, more: impl Fn(&str) -> Option<Box<dyn App>> + 'static) -> Desk {
     let (out, heard) = (Shared::default(), Shared::default());
-    let (o, h) = (out.clone(), heard.clone());
+    let (o, hd) = (out.clone(), heard.clone());
     let registry: Registry = Box::new(move |name| match name {
-        "assistant" => Some(Box::new(Hand(o.clone(), h.clone())) as Box<dyn App>),
+        "assistant" => Some(Box::new(Hand(o.clone(), hd.clone())) as Box<dyn App>),
         "settings" => Some(Box::new(Own::default())),
-        _ => None,
+        name => more(name),
     });
-    let (wm, text) = (Wm::new(Rect::new(0, 44, 1440, 771)), TextSystem::new(SANS.to_vec()));
+    let (wm, text) = (Wm::new(Rect::new(0, 44, 1440, h)), TextSystem::new(SANS.to_vec()));
     let mut host = Host::new(wm, text.unwrap(), Vfs::new(), registry, "Mono Dark");
     host.agent.screen = (1440.0, 900.0);
     host.agent.apps = ["settings", "terminal"].map(String::from).into();
     assert!(host.open_overlay());
     Desk { host, out, heard, bodies: Vec::new(), effects: Vec::new(), flashes: 0 }
+}
+
+/// A program's window as the desktop runs it, in-process: its frames drawn by uiview at `size`,
+/// the text typed in it owned here, and a press, typed text and Enter sent to it as the desktop
+/// sends a window's (`run`: its answer to an event, a frame); what it asked of the desktop.
+struct Prog {
+    title: &'static str,
+    size: (f32, f32),
+    run: Box<dyn FnMut(&Event) -> Frame>,
+    nodes: Vec<Node>,
+    texts: uiview::Texts,
+    view: uiview::View,
+    origin: (f32, f32),
+    asked: Shared<Vec<Request>>,
+}
+
+impl Prog {
+    #[rustfmt::skip]
+    fn open(title: &'static str, size: (f32, f32), asked: &Shared<Vec<Request>>,
+        run: impl FnMut(&Event) -> Frame + 'static) -> Box<dyn App> {
+        let (texts, view) = (uiview::Texts::default(), uiview::View::default());
+        Box::new(Prog { title, size, run: Box::new(run), nodes: Vec::new(), texts, view,
+            origin: (0.0, 0.0), asked: asked.clone() })
+    }
+}
+
+impl App for Prog {
+    fn title(&self) -> String {
+        self.title.into()
+    }
+    fn preferred_size(&self) -> Option<(f32, f32)> {
+        Some(self.size)
+    }
+    fn compact(&self) -> bool {
+        true
+    }
+    fn draw(&mut self, ui: &mut Ui<'_>) {
+        self.origin = (ui.rect().x, ui.rect().y);
+        uiview::draw(ui, &self.nodes, &mut self.texts, &mut self.view);
+    }
+    fn event(&mut self, ev: AppEvent, _: &mut Cx<'_>) -> bool {
+        let (focus, t) = (self.texts.focus, &mut self.texts);
+        let input = t.inputs.iter().any(|i| i.0 == focus);
+        let ev = match ev {
+            AppEvent::Resized { w, h } => Event::Resize { w: w as u16, h: h as u16 },
+            AppEvent::Click(ui::WidgetId(id)) => Event::Click { id },
+            AppEvent::PointerDown { x, y, id } => {
+                return t.press(id.map_or(0, |w| w.0), x + self.origin.0, y + self.origin.1);
+            }
+            AppEvent::Key { key: ui::Key::Enter, mods } if input && !mods.ctrl && !mods.meta => {
+                Event::Submit { id: focus }
+            }
+            AppEvent::Text(s) if t.insert(&s, false) => {
+                let input = t.inputs.iter().find(|i| i.0 == focus).map(|i| (i.2, i.1.clone()));
+                let area = t.areas.iter().find(|a| a.0 == focus);
+                let area = area.map(|a| (a.1.version, a.1.text.clone()));
+                let Some((version, text)) = input.or(area) else { return false };
+                Event::Change { id: focus, version, text }
+            }
+            _ => return false,
+        };
+        let frame = (self.run)(&ev);
+        self.texts.adopt(&frame.nodes, &[]);
+        for r in frame.requests {
+            match r {
+                Request::Focus { id } if id == 0 || self.texts.has(id) => self.texts.focus = id,
+                r => self.asked.borrow_mut().push(r),
+            }
+        }
+        self.nodes = frame.nodes;
+        true
+    }
 }
 
 impl Desk {
@@ -260,6 +337,15 @@ fn ids(f: &Frame) -> (Option<u32>, Option<u32>) {
         })
     };
     (id(false), id(true))
+}
+
+/// The question `act` on `t`'s screen waits on, and what shows over it; none where it asks
+/// nothing (where it is refused, this fails: [`Held::No`] is asked for by name).
+fn held(t: &Task, act: &Act, doing: &str) -> Option<(String, String)> {
+    match guard(t, act, doing)? {
+        Held::Ask(q, shown) => Some((q, shown)),
+        Held::No(why) => panic!("refused: {why}"),
+    }
 }
 
 /// A task on `scene` as `a` sees it, opened over its focus, waiting on nothing.
@@ -421,6 +507,30 @@ fn the_screen_reads_as_text_whose_refs_last_the_session() {
 }
 
 #[test]
+fn a_ref_is_never_given_twice_however_long_the_session() {
+    // A long session: 4,095 widgets seen, the first of them still on the screen in w1, over
+    // w2 with two more. The table is full at the second: the numbering started over there, in
+    // the middle of the screen, so that widget and w1's were both e1, and a press of e1 meant
+    // for w2 went to w1.
+    let mut refs = Refs::default();
+    assert_eq!(refs.of(1, 1), 1);
+    (1..4095).for_each(|i| _ = refs.of(9, i));
+    let hit = |(k, &id): (usize, &u32)| Hit { id, sense: 0, rect: [10, 40 * k as i16, 300, 30] };
+    let win = |id, hits: &[u32]| Win {
+        id,
+        hits: hits.iter().enumerate().map(hit).collect(),
+        ..Win::default()
+    };
+    let scene = Scene { focus: 1, wins: vec![win(1, &[1]), win(2, &[7, 8])], ..Scene::default() };
+    let ns = |refs: &mut Refs| render(&scene, refs, 0).1.iter().map(|e| e.n).collect::<Vec<_>>();
+    assert_eq!(ns(&mut refs), [1, 4096, 4097]);
+    // Room was made by forgetting the oldest, w1's: it has a new number on the next screen, the
+    // others keep theirs, and the old number names nothing again.
+    assert_eq!(ns(&mut refs), [4098, 4096, 4097]);
+    assert_eq!([refs.get(1), refs.get(4097), refs.get(4099)], [None, Some((2, 8)), None]);
+}
+
+#[test]
 fn failures_go_back_coded_and_three_end_the_task() {
     // A ref not on the screen: the model hears why, coded, never acting; the third ends it.
     let (mut d, mut a) = (desk(), Agent::default());
@@ -554,17 +664,17 @@ fn halt_stops_answers_questions_and_what_sends_or_ends_waits_for_a_yes() {
     let not = not.chain([("activity", click(30)), ("activity", scroll), ("settings", click(30))]);
     for ((app, act), asks) in asks.map(|c| (c, true)).into_iter().chain(not.map(|c| (c, false))) {
         t.scene.wins[0].app = app.into();
-        assert_eq!(guard(&t, &act, "Pressing").is_some(), asks, "{app} {act:?}");
+        assert_eq!(held(&t, &act, "Pressing").is_some(), asks, "{app} {act:?}");
     }
-    assert!(guard(&t, &Act::Click { win: 9, id: 1 }, "Pressing").is_some());
+    assert!(held(&t, &Act::Click { win: 9, id: 1 }, "Pressing").is_some());
     // Feedback's switch off, its question says so.
     (t.scene.wins[0].app, t.scene.wins[0].marks[1].flags) = ("feedback".into(), 0);
     let off = "the report above to compusophy, off the device, without what is open. Go ahead?";
-    assert_eq!(guard(&t, &key(mods::META), "Pressing").map(|q| q.0.ends_with(off)), Some(true));
+    assert_eq!(held(&t, &key(mods::META), "Pressing").map(|q| q.0.ends_with(off)), Some(true));
     t.scene.wins[0].app = "studio".into();
     let why = "it sends Studio's report of the app (what was asked, how it ended, the program) to \
                compusophy, off the device. Go ahead?";
-    assert!(guard(&t, &click(send), "Clicking").unwrap().0.ends_with(why));
+    assert!(held(&t, &click(send), "Clicking").unwrap().0.ends_with(why));
     // A key with no window named while none has the keys is refused, never sent to whichever
     // has them when it lands.
     let (keys, none) = (Call { name: "press_key".into(), ..Call::default() }, Scene::default());
@@ -997,3 +1107,5 @@ fn a_task_steps_aside_for_the_window_it_leaves_the_person_in_in_plain_words() {
     let f: Vec<Vec<Request>> = a.frames().into_iter().map(|f| f.requests).collect();
     assert!(f.len() == 2 && f[0] == [yields] && f[1].ends_with(&[Request::Reset]));
 }
+
+mod sends;

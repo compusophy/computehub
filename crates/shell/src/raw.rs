@@ -2,10 +2,12 @@
 //! keys, the keys come to it as they came ([`Input::Raw`], made by the page's side, which leaves
 //! the desktop its Alt and Meta bindings); while the pointer is over its content, or a press
 //! began there, every move, button and wheel turn comes to it in its content's pixels, and a
-//! press there gives it the keys. A locked pointer's motion, and the lock, go to what has the
-//! keys. Menus, an open folder and the overlay come first.
+//! press there gives it the keys. The pointer's lock is the app's that asked for it, and with it
+//! a locked pointer's motion and the word that it was let go, whatever has the keys by then.
+//! Menus, an open folder and the overlay come first; when the keys leave it, the keys it held
+//! down go up for it.
 
-use host::{Cursor, Input, OVERLAY, Response, content_rect};
+use host::{Cursor, Effect, Input, OVERLAY, Response, content_rect};
 use ui::{AppEvent, Pointer, Raw};
 use wm::{Cmd, WinId};
 
@@ -42,10 +44,21 @@ impl Shell {
     pub(crate) fn raw_input(&mut self, input: &Input, out: &mut Response) -> bool {
         match *input {
             Input::Raw(ref raw) => {
-                let win = self.key_target().filter(|&w| self.raw_app(Some(w)));
+                let keys = self.key_target().filter(|&w| self.raw_app(Some(w)));
+                let win = match *raw {
+                    Raw::Locked(true) => self.raw_locked(keys, out),
+                    Raw::Locked(false) => self.raw_lock.take().or(keys),
+                    Raw::Motion { .. } => self.raw_lock.or(keys),
+                    _ => keys,
+                };
                 if let Some(win) = win {
-                    if let Raw::Key { ref code, mods, .. } = *raw {
+                    if let Raw::Key { ref code, ref key, down, mods, .. } = *raw {
                         out.consumed = !browser_key(code, mods);
+                        // What it holds down, let go for it if the keys leave it meanwhile.
+                        self.raw_keys.retain(|k| k.1 != *code);
+                        if down {
+                            self.raw_keys.push((win, code.clone(), key.clone()));
+                        }
                     }
                     self.host.deliver(win, AppEvent::Raw(raw.clone()), out);
                 }
@@ -61,6 +74,9 @@ impl Shell {
                     self.host.apply(Cmd::Focus(win));
                     out.redraw = true;
                 }
+                // As a press on any window does (`Shell::press`, which this one never
+                // reaches), it takes the keys back from the overlay, which stays.
+                self.overlay.focus = false;
                 let mask = held.map_or(0, |p| p.1) | 1 << button.min(7);
                 self.raw_press = Some((win, mask));
                 self.raw_pointer(win, (0, x, y, button), out);
@@ -102,6 +118,36 @@ impl Shell {
                 false
             }
             _ => false,
+        }
+    }
+
+    /// The page locked the pointer: for the app that asked for the lock, else for the one that
+    /// has the `keys`. It holds the lock from now (one that held it until now hears it go);
+    /// locked for no app (the one that asked has closed), the pointer is let go again, since no
+    /// one would know it is locked.
+    fn raw_locked(&mut self, keys: Option<WinId>, out: &mut Response) -> Option<WinId> {
+        let asked = self.host.lock.filter(|&w| self.host.live(w) && self.raw_app(Some(w)));
+        let to = asked.or(keys);
+        let from = to.and_then(|w| self.raw_lock.replace(w)).filter(|&w| Some(w) != to);
+        if let Some(from) = from {
+            self.host.deliver(from, AppEvent::Raw(Raw::Locked(false)), out);
+        }
+        if to.is_none() {
+            out.effects.push(Effect::Lock(false));
+        }
+        to
+    }
+
+    /// The keys left an app that takes its input whole (for another window, the overlay, a menu
+    /// or an open folder): each key it held down goes up for it, since the key's own going up
+    /// will not come to it (the page's side makes key-ups only for what takes its keys whole),
+    /// and a game would hold it for good.
+    pub(crate) fn raw_release(&mut self, out: &mut Response) {
+        let has = self.key_target().filter(|_| self.takes_raw());
+        while let Some(i) = self.raw_keys.iter().position(|k| Some(k.0) != has) {
+            let (win, code, key) = self.raw_keys.remove(i);
+            let up = Raw::Key { code, key, down: false, repeat: false, mods: 0 };
+            self.host.deliver(win, AppEvent::Raw(up), out);
         }
     }
 

@@ -12,7 +12,7 @@
 //! - The focused window in full (60 elements, 40 lines of text), the other shown windows their
 //!   elements alone (20), minimized ones their titles; the whole at most [`MAX_TEXT`] bytes.
 
-use uiwire::scene::{Hit, Mark, Scene, Win, state};
+use uiwire::scene::{Hit, Mark, Run, Scene, Win, state};
 
 /// The most bytes of screen text a request carries.
 pub const MAX_TEXT: usize = 12 << 10;
@@ -27,34 +27,42 @@ pub const CANVAS: u8 = 11;
 /// A grid's role (`ui::sem::GRID`): its value is its columns, then its squares' colors, a row a
 /// line.
 pub const GRID: u8 = 10;
-/// A switch's role and its flag while on; a text field's role, its value what it holds; a
-/// tab's.
+/// A switch's role and its flag while on; a text field's role, its value what it holds, and
+/// its flag while it has the keys; a tab's.
 pub const SWITCH: (u8, u8) = (3, 2);
 pub const TEXTBOX: u8 = 5;
+pub const FOCUSED: u8 = 4;
 pub const TAB: u8 = 2;
-/// The most refs a session keeps; past it they start over.
+/// The most refs a session keeps; past it the oldest is forgotten for each new one, and its
+/// number with it: a number is never given twice, so no two elements of a screen share one and
+/// a ref from an old screen never comes to name another widget.
 const MAX_REFS: usize = 4096;
 
-/// The session's refs: `e<n>` is entry `n - 1`, a window and the id its app gives a widget.
+/// The session's refs, each a window and the id its app gives a widget: `e<n>` is the one kept
+/// at `n - 1` less those forgotten before it (`gone`).
 #[derive(Debug, Default)]
-pub struct Refs(Vec<(u32, u32)>);
+pub struct Refs {
+    gone: usize,
+    kept: Vec<(u32, u32)>,
+}
 
 impl Refs {
     /// The ref number of widget `id` of window `win`, new if it has none.
     pub fn of(&mut self, win: u32, id: u32) -> usize {
-        if let Some(i) = self.0.iter().position(|r| *r == (win, id)) {
-            return i + 1;
+        if let Some(i) = self.kept.iter().position(|r| *r == (win, id)) {
+            return self.gone + i + 1;
         }
-        if self.0.len() >= MAX_REFS {
-            self.0.clear();
+        if self.kept.len() >= MAX_REFS {
+            self.kept.remove(0);
+            self.gone += 1;
         }
-        self.0.push((win, id));
-        self.0.len()
+        self.kept.push((win, id));
+        self.gone + self.kept.len()
     }
 
     /// The window and widget `e<n>` names.
     pub fn get(&self, n: usize) -> Option<(u32, u32)> {
-        self.0.get(n.checked_sub(1)?).copied()
+        self.kept.get(n.checked_sub(self.gone + 1)?).copied()
     }
 }
 
@@ -213,6 +221,47 @@ fn describe(role: &str, name: &str, mark: Option<&Mark>) -> String {
 fn inside(r: [i16; 4], x: i32, y: i32) -> bool {
     let [rx, ry, w, h] = r.map(i32::from);
     (rx..rx + w).contains(&x) && (ry..ry + h).contains(&y)
+}
+
+/// The text a row of `w` shows before its widget `id`, a line as the window breaks it: the
+/// lines in no widget drawn just before the widget's own text, left of it and one under
+/// another, as many as stand centered on it (a row centers what it holds). Empty when none do:
+/// the row has no text, or part of it is scrolled out of view.
+pub fn beside(w: &Win, id: u32) -> String {
+    let middle = |r: [i16; 4]| {
+        (i32::from(r[0]) + i32::from(r[2]) / 2, i32::from(r[1]) + i32::from(r[3]) / 2)
+    };
+    let holds = |h: &Hit, r: [i16; 4]| inside(h.rect, middle(r).0, middle(r).1);
+    let Some(hit) = w.hits.iter().rev().find(|h| h.id == id) else { return String::new() };
+    let Some(own) = w.runs.iter().position(|r| holds(hit, r.rect)) else { return String::new() };
+    let free = |r: [i16; 4]| !w.hits.iter().any(|h| h.sense != 2 && holds(h, r));
+    let left = |r: [i16; 4]| i32::from(r[0]) + i32::from(r[2]) <= i32::from(hit.rect[0]);
+    // Last line first; twice the widget's middle, and twice the lines' (from the top of the
+    // highest to the foot of the last), which may differ by what rounding rects to whole px
+    // leaves: a line more or fewer is off by a line's height.
+    let (mut lines, mut foot): (Vec<&Run>, Option<i32>) = (Vec::new(), None);
+    let center = 2 * i32::from(hit.rect[1]) + i32::from(hit.rect[3]);
+    let before = w.runs.get(..own).unwrap_or_default();
+    for r in before.iter().rev().take_while(|r| free(r.rect) && left(r.rect)) {
+        if lines.last().is_some_and(|below| r.rect[1] >= below.rect[1]) {
+            break;
+        }
+        lines.push(r);
+        let foot = *foot.get_or_insert(i32::from(r.rect[1]) + i32::from(r.rect[3]));
+        if (i32::from(r.rect[1]) + foot - center).abs() <= 4 {
+            let text: Vec<&str> = lines.iter().rev().map(|l| l.text.as_str()).collect();
+            return text.join("\n");
+        }
+    }
+    String::new()
+}
+
+/// Whether `value`, a text field's as the screen has it, may be cut short: it ends in the
+/// ellipsis a desktop leaves where it cut one, and is as long as the least a desktop keeps of a
+/// field's (506 bytes of a cut at 512; a desktop now keeps a report's 8,000). A whole value
+/// that long which ends so reads as cut too: what may be a part is never taken for the whole.
+pub fn cut_short(value: &str) -> bool {
+    value.len() >= 506 && value.ends_with('\u{2026}')
 }
 
 /// `to` and `more`, a space between, cut to `max` bytes.

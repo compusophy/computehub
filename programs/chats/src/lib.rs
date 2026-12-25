@@ -359,15 +359,17 @@ pub fn remember(memory: &mut Memory, prompt: &str, answer: &str, n: usize) {
 }
 
 /// Whether `answer`, to a question that waits on the person's yes, is one: yes words alone ("yes",
-/// "ok, send it", "sure, why not", "that's fine", a thumbs up), never a question ("sure?"), and
-/// never how the person is ("I'm good", "fine, thanks": a no thanks). So an answer that asks for
-/// a change, or says no, is none.
+/// "ok, send it", "sure, why not", "that's fine", a thumbs up), never a question ("sure?"; or one
+/// asked without its mark, by its word order: "is it ok", "ok, is that right"), and never how
+/// the person is ("I'm good", "fine, thanks": a no thanks). So an answer that asks for a change,
+/// or says no, is none.
 pub fn yes(answer: &str) -> bool {
     if answer.contains(['?', '\u{ff1f}']) {
         return false;
     }
     // The yes words; "good" and "fine" alone, or saying how a thing is ("sounds good", "it's
-    // fine"); the words that may go with them; and how the person may say they are.
+    // fine"); the words that may go with them (what would be done that ends or cannot be taken
+    // back is no yes by itself: "end it", "give it"); and how the person may say they are.
     const YES: &str = "yes y ya yea yeah yep yup aye ok okay k kk sure alright right great cool \
                        perfect absolutely definitely certainly course correct agreed confirm \
                        confirmed approve approved lgtm go do send write save replace type click \
@@ -375,7 +377,8 @@ pub fn yes(answer: &str) -> bool {
     const HOW: &str = "good fine";
     const IS: &str = "sounds looks seems thats its is";
     const ALSO: &str = "i im am it its thats that this them the is ahead on for now of all and \
-                        just lets thing thanks thank you me can end sounds looks seems";
+                        just lets thing thanks thank you me can end give share join link \
+                        sounds looks seems";
     const STATE: &str = "good fine ok okay alright right";
     let is = |list: &str, w: &str| list.split(' ').any(|v| v == w);
     let answer = answer.to_ascii_lowercase().replace(['\'', '\u{2019}'], "");
@@ -391,6 +394,10 @@ pub fn yes(answer: &str) -> bool {
         // "I'm good", "I am fine", "I'm all right": how the person is.
         let me = |x: &str| is("i im am", x);
         if is(STATE, w) && (me(back) || back == "all" && me(back2)) {
+            return false;
+        }
+        // "Is it ok", "and is that right": a question's order ("it is ok" is a statement's).
+        if w == "is" && (i == 0 || is("it that this", next)) {
             return false;
         }
         i += 1;

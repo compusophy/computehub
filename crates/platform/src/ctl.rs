@@ -38,7 +38,7 @@ pub enum Effect {
     Reload,
     InputMode(bool),
     Derive { id: u32, pin: Vec<u8>, salt: [u8; 16], iterations: u32 },
-    Link { id: u32, cert: String, offer: Option<String> },
+    Link { id: u32, cert: String, kept: bool, offer: Option<String> },
     Accept { id: u32, answer: String },
     LinkSend { id: u32, data: Vec<u8> },
     Unlink(u32),
@@ -169,9 +169,11 @@ impl Ctl {
         /// Makes link `id` to another tab (`crate::link`): an offer, or with `offer` the answer to
         /// it. Its description arrives as [`crate::Event::Signal`] for the other tab, then
         /// [`crate::Event::Linked`] once its channel opens, or [`crate::Event::Unlinked`].
-        /// `cert` is where the page's certificate is kept (the first link's says).
-        link(id: u32, cert: &str, offer: Option<String>) =>
-            Effect::Link { id, cert: cert.to_owned(), offer };
+        /// `cert` is where the page's certificate is kept, and `kept` whether the one there is
+        /// the asker's own to go on with: if not, a new one is made in its place (the first
+        /// link's says both).
+        link(id: u32, cert: &str, kept: bool, offer: Option<String>) =>
+            Effect::Link { id, cert: cert.to_owned(), kept, offer };
         /// The other tab's answer to link `id`'s offer.
         accept(id: u32, answer: String) => Effect::Accept { id, answer };
         /// Sends `data` on link `id` (dropped unless its channel is open), as one message.

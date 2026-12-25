@@ -88,25 +88,38 @@ impl Console {
         }
     }
 
-    /// What the shell wrote since, and its end: the Terminal (process `to`) hears them.
+    /// What the shell wrote since, and its end: the Terminal (process `to`) hears them, as much
+    /// as it has room to hear now and the rest as it reads (the window is woken then).
     pub fn io(&mut self, cx: &mut Cx<'_>, to: Option<u32>) {
-        let heard = self.heard(cx);
+        let heard = self.heard(cx, to);
         tell(cx, to, heard);
     }
 
-    fn heard(&mut self, cx: &mut Cx<'_>) -> Vec<Event> {
+    /// What the shell wrote since, no more of it than process `to` has room to hear (an event
+    /// past its room is dropped), less the room [`KEPT`]: the rest waits in the kernel, which
+    /// holds its writers back meanwhile and wakes the window as `to` reads. Then its end, once
+    /// all it wrote was heard.
+    fn heard(&mut self, cx: &mut Cx<'_>, to: Option<u32>) -> Vec<Event> {
         let Some(pid) = self.pid else { return Vec::new() };
-        let data = cx.kernel.take_output(pid);
-        let mut out = Vec::new();
+        let room = to.map_or(usize::MAX, |to| cx.kernel.event_room(to));
+        let max = room.saturating_sub(KEPT + HEAD);
+        let data = cx.kernel.take_output_max(pid, max);
+        let (all, mut out) = (data.len() < max, Vec::new());
         if !data.is_empty() {
             out.push(Event::Output { data });
         }
-        if let Some(status) = cx.kernel.reap(pid) {
+        if let Some(status) = all.then(|| cx.kernel.reap(pid)).flatten() {
             (self.pid, _) = (None, out.push(Event::Ended { status }));
         }
         out
     }
 }
+
+/// The room in the Terminal's events that output leaves free, half of it: for what its window
+/// tells it meanwhile (a key, as Ctrl+C; text pasted; a size), and the shell's end.
+const KEPT: usize = ui::kernel::MAX_FRAME / 2;
+/// What an [`Event::Output`] is longer than its data: a tag and a u32.
+const HEAD: usize = 5;
 
 /// Process `to`, if any, hears `events`.
 fn tell(cx: &mut Cx<'_>, to: Option<u32>, events: Vec<Event>) {

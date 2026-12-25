@@ -3,18 +3,22 @@ use crate::msg::{MAX, Msg};
 use crate::pool::{Act, CHECK, Info, PROBE, PROBE_BYTES, Pool, dec, num};
 
 /// A tab for the tests: its pool, its next pid, the lines fed to its workers not yet answered,
-/// what its job's window heard, and the answer each worker gives (`None`: the right one).
+/// what its job's window heard, the answer each worker gives (`None`: the right one), the
+/// program each worker started runs, and every line ever fed with its worker's program.
 struct Tab {
     pool: Pool,
     pid: u32,
     fed: Vec<(u32, String)>,
     told: Vec<(u32, u8, String)>,
     wrong: Option<u32>,
+    runs: Vec<(u32, String)>,
+    ran: Vec<(String, String)>,
 }
 
 fn tab(name: &str, cores: u16) -> Tab {
     let me = Info { name: name.into(), kind: "computer".into(), cores, ..Info::default() };
-    Tab { pool: Pool::new(me), pid: 100, fed: Vec::new(), told: Vec::new(), wrong: None }
+    let (pool, fed, told, runs, ran) = (Pool::new(me), vec![], vec![], vec![], vec![]);
+    Tab { pool, pid: 100, fed, told, wrong: None, runs, ran }
 }
 
 /// A worker's answer to `line` (`<index> <input>`): fuel 10, the hash `h<input>`, the result.
@@ -36,15 +40,20 @@ fn acts(t: &mut Tab, other: &mut Vec<Msg>) {
             match a {
                 Act::Send(1, m) => other.push(m),
                 Act::Send(..) => {}
-                Act::Spawn(_, n) => {
+                Act::Spawn(name, n) => {
                     for _ in 0..n {
                         t.pid += 1;
+                        t.runs.push((t.pid, name.clone()));
                         t.pool.spawned(Some(t.pid));
                         t.pool.output(t.pid, b"re", 0);
                         t.pool.output(t.pid, b"ady\r\n", 0);
                     }
                 }
-                Act::Feed(pid, line) => t.fed.push((pid, line)),
+                Act::Feed(pid, line) => {
+                    let program = t.runs.iter().find(|r| r.0 == pid).map(|r| r.1.clone());
+                    t.ran.push((program.unwrap_or_default(), line.clone()));
+                    t.fed.push((pid, line));
+                }
                 Act::Stop(pids) => t.fed.retain(|f| !pids.contains(&f.0)),
                 Act::Unlink(_) => {}
                 Act::Done { index, node, out, .. } => t.told.push((index, node, out)),
@@ -266,6 +275,159 @@ fn a_gone_link_or_worker_gives_its_chunks_back_and_a_new_link_hears_the_job() {
     c.pool.linked(1, false, 3);
     talk(&mut a, &mut c, 3);
     assert_eq!(c.fed.len(), 1);
+}
+
+#[test]
+fn a_chunk_answered_while_it_waits_again_is_given_out_to_no_one_and_counted_once() {
+    let (mut a, mut to_b) = (tab("A", 2), Vec::new());
+    a.pool.linked(1, false, 0);
+    a.pool.start(7, "fractal", lines(5), 0);
+    acts(&mut a, &mut to_b);
+    let job = a.pool.job.as_ref().unwrap().id;
+    // Its two workers hold chunks 0 and 1; the linked tab leases 2, 3 and 4.
+    a.pool.heard(1, Msg::Want { job, n: 3 }, 1);
+    acts(&mut a, &mut to_b);
+    let (first, second) = (a.fed[0].clone(), a.fed[1].clone());
+    // The second worker answers chunk 1, takes chunk 2 back from the linked tab and ends: chunk
+    // 2 waits again, at the queue's front. The linked tab answers it all the same.
+    a.pool.output(second.0, answer(&second.1, false).as_bytes(), 2);
+    acts(&mut a, &mut to_b);
+    assert_eq!(a.fed.last(), Some(&(second.0, "2 c2".to_string())));
+    a.pool.ended(second.0, 3);
+    assert_eq!(a.pool.snap(3, "", "").job.map(|j| (j.done, j.queued, j.requeued)), Some((1, 1, 1)));
+    a.pool.heard(1, Msg::Done { job, index: 2, out: "10 hc2 rc2".into() }, 4);
+    assert_eq!(a.pool.snap(4, "", "").job.map(|j| (j.done, j.queued)), Some((2, 0)));
+    // Answered, it waits no more. The linked tab, asking for more, is given none of it ...
+    a.pool.out.clear();
+    a.pool.heard(1, Msg::Want { job, n: 1 }, 5);
+    assert_eq!(a.pool.out, [Act::Send(1, Msg::Give { job, chunks: vec![] })]);
+    // ... and this tab's worker, idle again, takes back the chunk out longest elsewhere.
+    a.pool.output(first.0, answer(&first.1, false).as_bytes(), 6);
+    acts(&mut a, &mut to_b);
+    assert_eq!(a.fed.last(), Some(&(first.0, "3 c3".to_string())));
+    // A second answer to it is a check and no more: the job ends when every chunk is answered,
+    // not one early with chunk 4 never heard of again.
+    a.pool.heard(1, Msg::Done { job, index: 2, out: "10 hc2 rc2".into() }, 7);
+    let j = a.pool.job.as_ref().unwrap();
+    assert_eq!((j.done, j.checked, j.mismatched, j.ended), (3, 1, 0, None));
+    work(&mut a, 8);
+    a.pool.heard(1, Msg::Done { job, index: 4, out: "10 hc4 rc4".into() }, 9);
+    let j = a.pool.job.as_ref().unwrap();
+    assert_eq!((j.done, j.ended), (5, Some(9)));
+}
+
+#[test]
+fn a_tabs_workers_take_no_chunk_of_a_job_of_another_program_than_they_run() {
+    // A helps a linked tab's IQ suite: its one worker has a line of it, and one more is leased.
+    let (mut a, mut to_b) = (tab("A", 1), Vec::new());
+    a.pool.linked(1, false, 0);
+    a.pool.heard(1, Msg::Job { job: 1, name: "iq".into() }, 0);
+    acts(&mut a, &mut to_b);
+    a.pool.heard(1, Msg::Give { job: 1, chunks: vec![(0, "t0".into()), (1, "t1".into())] }, 1);
+    acts(&mut a, &mut to_b);
+    assert_eq!(a.ran, [("iq".to_string(), "0 t0".to_string())]);
+    // Its person opens Fractal: a job of this tab's own, of another program. The workers are
+    // that job's now. The suite's line that waited is fed to none of them (a fractal worker
+    // answers what is no tile `0 - `, and that went to the suite's tab as the line's answer),
+    // and no more of the suite is asked for: this tab helps it no longer.
+    to_b.clear();
+    a.pool.start(7, "fractal", lines(2), 2);
+    for now in 3..6 {
+        acts(&mut a, &mut to_b);
+        work(&mut a, now);
+    }
+    a.pool.tick(2000);
+    acts(&mut a, &mut to_b);
+    let of = |program: &str| -> Vec<&str> {
+        a.ran.iter().filter(|r| r.0 == program).map(|r| r.1.as_str()).collect()
+    };
+    assert_eq!((of("iq"), of("fractal")), (vec!["0 t0"], vec!["0 c0", "1 c1"]));
+    assert!(!to_b.iter().any(|m| matches!(m, Msg::Done { .. } | Msg::Want { .. })), "{to_b:?}");
+    let j = a.pool.job.as_ref().unwrap();
+    assert_eq!((j.done, j.ended, a.pool.program.as_str()), (2, Some(4), "fractal"));
+    assert!(!a.pool.busy(), "its own job done, and no other helped");
+}
+
+#[test]
+fn a_linked_tabs_job_of_another_program_waits_until_this_tabs_own_is_done() {
+    let (mut a, mut to_b) = (tab("A", 2), Vec::new());
+    a.pool.linked(1, false, 0);
+    a.pool.start(7, "iq", lines(2), 0);
+    acts(&mut a, &mut to_b);
+    let (first, second) = (a.fed[0].clone(), a.fed[1].clone());
+    assert_eq!((first.1.as_str(), second.1.as_str()), ("0 c0", "1 c1"));
+    // A linked tab opens Fractal while this tab's workers are at its own job's lines. They stay
+    // (stopped, their lines were out for good: the job never ended, and the device was busy
+    // with it for ever), nothing is asked of the other tab yet, a tile it sends unasked waits
+    // too, and the Pool page still shows this tab's own job.
+    to_b.clear();
+    a.pool.heard(1, Msg::Job { job: 1, name: "fractal".into() }, 0);
+    a.pool.heard(1, Msg::Give { job: 1, chunks: vec![(5, "tile".into())] }, 0);
+    assert!(a.pool.out.is_empty(), "{:?}", a.pool.out);
+    let pids: Vec<u32> = a.pool.workers.iter().map(|w| w.pid).collect();
+    assert_eq!((a.pool.program.as_str(), pids), ("iq", vec![first.0, second.0]));
+    let shown = a.pool.snap(1, "", "").job.map(|j| (j.name, j.mine, j.total));
+    assert_eq!(shown, Some(("iq".into(), true, 2)));
+    // A worker of the suite's goes idle with the suite's queue empty: the tile is not its to
+    // take (its answer to what is no line of the suite would go back as the tile's).
+    a.fed.retain(|f| f.0 != second.0);
+    a.pool.output(second.0, answer(&second.1, false).as_bytes(), 2);
+    acts(&mut a, &mut to_b);
+    assert!(a.fed.len() == 1 && a.ran.len() == 2 && to_b.is_empty(), "{:?} {to_b:?}", a.ran);
+    // Its own job done, every line answered by a worker of the suite's, the workers turn to
+    // the job that waited: the old end, new ones start, take the tile and ask for more.
+    work(&mut a, 3);
+    acts(&mut a, &mut to_b);
+    let j = a.pool.job.as_ref().unwrap();
+    assert_eq!((j.done, j.requeued, j.ended), (2, 0, Some(3)));
+    assert_eq!((a.pool.program.as_str(), a.pool.workers.len()), ("fractal", 2));
+    assert!(a.pool.workers.iter().all(|w| w.pid != first.0 && w.pid != second.0));
+    assert!(to_b.iter().any(|m| matches!(m, Msg::Want { job: 1, .. })), "{to_b:?}");
+    work(&mut a, 4);
+    acts(&mut a, &mut to_b);
+    let ran: Vec<(&str, &str)> = a.ran.iter().map(|r| (r.0.as_str(), r.1.as_str())).collect();
+    assert_eq!(ran, [("iq", "0 c0"), ("iq", "1 c1"), ("fractal", "5 tile")]);
+    assert!(to_b.contains(&Msg::Done { job: 1, index: 5, out: "10 htile rtile".into() }));
+    let shown = a.pool.snap(5, "", "").job.map(|j| (j.name, j.mine, j.done));
+    assert_eq!(shown, Some(("fractal".into(), false, 1)));
+}
+
+#[test]
+fn a_chunk_is_answered_to_the_device_that_gave_it_and_to_no_other() {
+    // C helps A's job 1: its one worker is at A's tile 5. Every device numbers its jobs from
+    // 1, so B's first job is job 1 too, and of the same program: C helps B from now, and its
+    // worker, which no one stopped, finishes A's tile.
+    let (mut c, mut to_a) = (tab("C", 1), Vec::new());
+    c.pool.linked(1, false, 0);
+    c.pool.linked(2, false, 0);
+    c.pool.heard(1, Msg::Job { job: 1, name: "fractal".into() }, 0);
+    acts(&mut c, &mut to_a);
+    c.pool.heard(1, Msg::Give { job: 1, chunks: vec![(5, "a5".into())] }, 0);
+    acts(&mut c, &mut to_a);
+    assert_eq!(c.fed, [(101, "5 a5".to_string())]);
+    c.pool.heard(2, Msg::Job { job: 1, name: "fractal".into() }, 2);
+    c.pool.out.clear();
+    // Its answer is A's tile: it went to B as B's tile 5, drawn from A's view and counted as
+    // clean. It goes to no one now (A takes the tile back as it does any left out).
+    c.pool.output(101, b"5 10 ha5 ra5\n", 3);
+    let done = |a: &Act| matches!(a, Act::Send(_, Msg::Done { .. }));
+    assert!(!c.pool.out.iter().any(done), "{:?}", c.pool.out);
+    // Nor does a worker that ends at A's tile leave it among the tiles B gave: of B's two,
+    // the one it held goes back, and A's is not fed again as B's.
+    let (mut c, mut to_a) = (tab("C", 2), Vec::new());
+    c.pool.linked(1, false, 0);
+    c.pool.linked(2, false, 0);
+    c.pool.heard(1, Msg::Job { job: 1, name: "fractal".into() }, 0);
+    acts(&mut c, &mut to_a);
+    c.pool.heard(1, Msg::Give { job: 1, chunks: vec![(5, "a5".into())] }, 0);
+    acts(&mut c, &mut to_a);
+    c.pool.heard(2, Msg::Job { job: 1, name: "fractal".into() }, 2);
+    c.pool.heard(2, Msg::Give { job: 1, chunks: vec![(7, "b7".into())] }, 2);
+    acts(&mut c, &mut to_a);
+    assert_eq!(c.fed, [(101, "5 a5".to_string()), (102, "7 b7".to_string())]);
+    let _ = (c.pool.ended(101, 3), c.pool.ended(102, 3));
+    let leased = c.pool.snap(3, "", "").job.map(|j| (j.mine, j.queued));
+    assert_eq!(leased, Some((false, 1)), "B's tile waits again, A's does not wait as B's");
 }
 
 #[test]
@@ -805,6 +967,38 @@ fn what_testing_measured_is_kept_with_the_pins_and_comes_back() {
     let kept = asked(&mut h);
     let line = "sha-256 OLD\ntested 250 900 8192 1791600000 0";
     assert!(kept.iter().any(|s| s.0 == d::PINS && s.2 == line), "{kept:?}");
+}
+
+#[test]
+fn a_linked_devices_job_waits_for_a_test_under_way_and_takes_no_core_from_it() {
+    let mut t = tab("A", 1);
+    t.pool.linked(1, false, 0);
+    t.pool.clock = 7;
+    t.pool.test(0);
+    t.pool.test.as_mut().unwrap().memory = false;
+    t.pool.spawned(Some(201));
+    says(&mut t, 201, "ready", 1);
+    says(&mut t, 201, "0 4 h ok 10", 2);
+    // A linked device opens Fractal while this one's core is being timed. No worker of the
+    // job's starts beside the test's (they did, and took its chunks: the figures came out low,
+    // were told to every link and kept as measured), and nothing is asked of that device;
+    // not then, and not when the pool next looks (the hub has it look after every act).
+    t.pool.out.clear();
+    t.pool.heard(1, Msg::Job { job: 1, name: "fractal".into() }, 3);
+    t.pool.assign(4);
+    assert!(t.pool.out.is_empty() && t.pool.workers.is_empty(), "{:?}", t.pool.out);
+    // The test goes to its end, its figures the device's alone.
+    says(&mut t, 201, "0 16 h ok 100", 120);
+    says(&mut t, 201, "0 16 h ok 100", 240);
+    let test = t.pool.test.as_ref().unwrap();
+    assert!(test.over && test.note.starts_with("Tested the CPU"), "{}", test.note);
+    assert_eq!((t.pool.me.measured.cpu1, t.pool.me.measured.cpun), (160, 160));
+    // Then the workers are the job's: one starts, and asks for chunks.
+    let mut to_b = Vec::new();
+    t.pool.assign(241);
+    acts(&mut t, &mut to_b);
+    assert_eq!((t.pool.program.as_str(), t.pool.workers.len()), ("fractal", 1));
+    assert!(to_b.contains(&Msg::Want { job: 1, n: 1 }), "{to_b:?}");
 }
 
 #[test]

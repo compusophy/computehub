@@ -5,9 +5,12 @@
 //! [`GATHER_MS`], whatever was gathered by then). Every link of the page uses one certificate,
 //! kept in IndexedDB under the key the first link names (made there once, for a year), so this
 //! tab's DTLS fingerprint stays the same across reloads and a peer can pin it; without
-//! IndexedDB each link makes its own. A link whose channel closes, or whose setup fails, is
-//! gone; one that never opens is the asker's to give up on. Plain `Reflect` calls rather than
-//! web-sys's WebRTC types: less glue in the boot download.
+//! IndexedDB each link makes its own. The first link also says whether the one kept is its
+//! asker's own to go on with: erasing what the page keeps in storage does not reach IndexedDB,
+//! so one kept there that is no longer anyone's is deleted unread, and a new one takes its
+//! place. A link whose channel closes, or whose setup fails, is gone; one that never opens is
+//! the asker's to give up on. Plain `Reflect` calls rather than web-sys's WebRTC types: less
+//! glue in the boot download.
 
 use std::rc::Rc;
 
@@ -15,7 +18,7 @@ use js_sys::{Array, Function, Object, Reflect, Uint8Array};
 use wasm_bindgen::{JsCast, JsValue};
 
 use crate::io::later;
-use crate::{Event, Handler, Shared, bytes, dispatch, handler};
+use crate::{Event, Handler, LINK_MAX, Shared, bytes, dispatch, handler};
 
 /// How long a description waits for its ICE candidates.
 pub const GATHER_MS: i32 = 4000;
@@ -31,11 +34,13 @@ pub(crate) struct Link {
     said: bool,
 }
 
-/// The page's certificate: its IndexedDB key and database, the certificate (null: none, each
-/// link makes its own) once loaded, and the links waiting for it as (id, the offer to answer).
+/// The page's certificate: its IndexedDB key, whether the one kept there is to be used again,
+/// and the database; the certificate (null: none, each link makes its own) once loaded, and the
+/// links waiting for it as (id, the offer to answer).
 #[derive(Default)]
 pub(crate) struct Cert {
     key: String,
+    kept: bool,
     db: JsValue,
     cert: Option<JsValue>,
     waiting: Vec<(u32, Option<String>)>,
@@ -86,9 +91,9 @@ fn store(s: &Shared) -> JsValue {
     call(&tx, "objectStore", &[&STORE.into()])
 }
 
-/// Makes link `id` once the certificate (kept under `key`) is loaded: an offer, or the answer to
-/// `offer`.
-pub(crate) fn link(s: &Rc<Shared>, id: u32, key: &str, offer: Option<String>) {
+/// Makes link `id` once the certificate (kept under `key`; made anew there unless `kept`) is
+/// loaded: an offer, or the answer to `offer`.
+pub(crate) fn link(s: &Rc<Shared>, id: u32, key: &str, kept: bool, offer: Option<String>) {
     if s.cert.borrow().cert.is_some() {
         return make(s, id, offer);
     }
@@ -97,7 +102,7 @@ pub(crate) fn link(s: &Rc<Shared>, id: u32, key: &str, offer: Option<String>) {
     if c.waiting.len() > 1 {
         return;
     }
-    c.key = key.into();
+    (c.key, c.kept) = (key.into(), kept);
     drop(c);
     let db = crate::mount::keyed(DB);
     let req = call(&global("indexedDB"), "open", &[&db.as_str().into(), &1.into()]);
@@ -111,6 +116,12 @@ pub(crate) fn link(s: &Rc<Shared>, id: u32, key: &str, offer: Option<String>) {
     on(s, &req, "onsuccess", 0, |s, _, e| {
         s.cert.borrow_mut().db = get(&get(e, "target"), "result");
         let key: JsValue = s.cert.borrow().key.as_str().into();
+        // One kept that is not the asker's to go on with is never read: it goes, whether or not
+        // a new one can be made in its place.
+        if !s.cert.borrow().kept {
+            _ = call(&store(s), "delete", &[&key]);
+            return make_cert(s);
+        }
         let got = Some(call(&store(s), "get", &[&key])).filter(|g| !g.is_undefined());
         let Some(got) = got else { return make_cert(s) };
         on(s, &got, "onerror", 0, |s, _, _| make_cert(s));
@@ -213,10 +224,22 @@ fn wire(s: &Rc<Shared>, id: u32, dc: &JsValue) {
     set(dc, "binaryType", &"arraybuffer".into());
     on(s, dc, "onopen", id, |s, id, _| _ = dispatch(s, Event::Linked { id }));
     on(s, dc, "onmessage", id, |s, id, e| {
-        let data = bytes(&Uint8Array::new(&get(e, "data")));
-        dispatch(s, Event::LinkData { id, data });
+        // Bytes alone, as many as a message holds: a text message comes as a string whatever
+        // `binaryType` says, and `new Uint8Array(..)` takes a string for a length to allocate (a
+        // peer's "1500000000", 1.5 GB). A string has no `byteLength`.
+        let data = get(e, "data");
+        if takes(get(&data, "byteLength").as_f64()) {
+            let data = bytes(&Uint8Array::new(&data));
+            dispatch(s, Event::LinkData { id, data });
+        }
     });
     on(s, dc, "onclose", id, |s, id, _| unlinked(s, id));
+}
+
+/// Whether a message whose data is `byte_length` bytes (none: it is no bytes, but text) is one a
+/// link hands on: [`LINK_MAX`] bytes at most.
+pub(crate) fn takes(byte_length: Option<f64>) -> bool {
+    byte_length.is_some_and(|n| (0.0..=LINK_MAX as f64).contains(&n))
 }
 
 /// Sends the link's description, once: candidates gathered, or the time for them is up.

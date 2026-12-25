@@ -882,8 +882,16 @@ impl Node {
             29 => Self::Faces { id, on: r.u8()? },
             30 => {
                 let (cols, rows, at) = (r.u16()?, r.u16()?, (r.u16()?, r.u16()?));
-                let cursor = (at.0 != u16::MAX).then_some(at);
-                Self::Screen { id, cols, rows, cursor, cells: r.bytes()?.to_vec() }
+                // No cursor is said one way: row 65535, column 0.
+                let cursor = match at {
+                    (u16::MAX, 0) => None,
+                    (u16::MAX, _) => return None,
+                    at => Some(at),
+                };
+                // As it checks: its cells its size's, no more than a screen has, its cursor
+                // on it (the host draws by its size, cell by cell).
+                let node = Self::Screen { id, cols, rows, cursor, cells: r.bytes()?.to_vec() };
+                node.valid(depth).then_some(node)?
             }
             31 => {
                 let (w, h, program, args) = (r.u16()?, r.u16()?, r.str()?, r.str()?);

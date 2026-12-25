@@ -258,6 +258,8 @@ fn paste_shortcuts_are_never_prevented() {
 fn small_helpers() {
     let dprs = [2.0, 1.25, 0.0, -1.0, f64::NAN, f64::INFINITY].map(sane_dpr);
     assert_eq!(dprs, [2.0, 1.25, 1.0, 1.0, 1.0, 1.0]);
+    // Past what glyphs are made at (500% zoom on a 2x screen says 10), the nearest it takes.
+    assert_eq!([10.0, 8.0, 0.25, 0.1, 1e30].map(sane_dpr), [8.0, 8.0, 0.25, 0.25, 8.0]);
     let hits = "?debug=debug ?x=1&debug=1=debug ?a=debug=debug debug=debug xy=y";
     let misses = "=debug ?dbg=1=debug debu=debug =d Debug=debug";
     for (table, want) in [(hits, true), (misses, false)] {
@@ -319,4 +321,17 @@ fn a_cartridge_needs_a_browser_and_answers_nothing_until_it_runs() {
     assert!(crate::cart::source(id).is_none());
     crate::cart::end(id);
     assert_eq!(crate::cart::state(id), None);
+}
+
+#[test]
+fn a_link_takes_bytes_alone_and_no_more_than_a_message_holds() {
+    // A text message's data is a string, which has no byteLength: `new Uint8Array("1500000000")`
+    // would be 1.5 GB of zeros, so it is dropped unread. So is anything over a message's bytes.
+    assert!(!crate::link::takes(None));
+    for n in [0.0, 1.0, 4096.0, LINK_MAX as f64] {
+        assert!(crate::link::takes(Some(n)), "{n}");
+    }
+    for n in [LINK_MAX as f64 + 1.0, 1.5e9, f64::INFINITY, f64::NAN, -1.0] {
+        assert!(!crate::link::takes(Some(n)), "{n}");
+    }
 }

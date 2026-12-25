@@ -3,8 +3,9 @@
 //! guest memory.
 
 use js_sys::{ArrayBuffer, Atomics, Int32Array, SharedArrayBuffer, Uint8Array, WebAssembly};
-use kernel::wire::{BELL, BUSY, COLS, CONS_BELL, EFAULT, ERRNO, HEAD, INPUT, LEN, MAX_PAYLOAD};
-use kernel::wire::{PAGES, PAYLOAD_AT, RING_AT, RING_BYTES, ROWS, RUN, SINCE, SLEEP, STATE, TAIL};
+use kernel::wire::{BELL, BUSY, COLS, CONS_BELL, EFAULT, ERRNO, HEAD, HOLD, INPUT, LEN};
+use kernel::wire::{MAX_PAYLOAD, PAGES, PAYLOAD_AT, RING_AT, RING_BYTES, ROWS, RUN, SINCE, SLEEP};
+use kernel::wire::{STATE, TAIL};
 use wasi::{Host, Mem};
 use wasm_bindgen::{JsCast, UnwrapThrowExt};
 use web_sys::{Crypto, Performance};
@@ -93,8 +94,13 @@ impl Host for Js {
     }
 
     /// Into the ring, then the doorbell: CONS_BELL unless one is in flight. Full: sleeps on TAIL.
+    /// Told to hold (HOLD: its console has more untaken than it may), it sleeps on that first,
+    /// until main, having taken some, stores 0: a program cannot outrun what shows its output.
     fn console(&mut self, mut b: &[u8]) {
         while !b.is_empty() {
+            while self.load(HOLD) != 0 {
+                self.sleep(HOLD, 1, f64::INFINITY);
+            }
             let (head, tail) = (self.load(HEAD) as u32, self.load(TAIL));
             let (at, first, n) = span(head, tail as u32, b.len());
             let put = |at: u32, b: &[u8]| self.bytes.subarray(at, at + b.len() as u32).copy_from(b);

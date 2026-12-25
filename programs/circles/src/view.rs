@@ -141,11 +141,12 @@ impl View {
             let who = rung.and_then(|r| r.finders.get(usize::from(*r.owners.get(k)?)));
             let tint = who.map_or(AWAY, |f| self.tint(&f.who));
             let [x, y, r] = c.map(|v| v * PX / SIDE);
-            // One that was not there a moment ago is filled.
+            // One that was not there a moment ago is filled: a unit smaller, and never of a
+            // size under 0, which is no frame (a radius may be far under a unit of the picture).
             let still = was.as_ref().is_none_or(|w| w.circles.contains(c));
             match still {
                 true => draw(Shape::Ring, tint, [x, y, r, (r / 12).clamp(2, 8), 0]),
-                false => draw(Shape::Circle, tint, [x, y, r - 1, 0, 0]),
+                false => draw(Shape::Circle, tint, [x, y, (r - 1).max(0), 0, 0]),
             }
         }
         let side = PX as u16;

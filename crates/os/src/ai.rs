@@ -32,6 +32,8 @@ pub const DEFAULT_MODEL: &str = MODELS[0];
 pub const CHUNK: usize = 32 << 10;
 /// The bytes of a stream kept for its receipt, its last line.
 pub const TAIL: usize = 64;
+/// What a request for the AI ends with in a desktop held in a window ([`Ai::refuse`]).
+pub const HELD: &str = "a Monitor's desktop has no AI";
 
 /// The page's AI state, shared (clones are one) by the desktop and its program windows.
 #[derive(Clone, Default)]
@@ -125,6 +127,20 @@ impl Ai {
     /// from Activity's window alone, Watch (the newest watcher wins) and End.
     pub fn ask(&self, pid: u32, r: Request) {
         self.0.borrow_mut().asks.push((pid, r));
+    }
+
+    /// The asks of a hub no page pumps: that of a desktop held in a window ([`crate::monitor`]),
+    /// a guest's, with no AI, no meters to watch and no mesh. Each request for the AI ends at
+    /// once ([`HELD`]) through that desktop's own kernel `k`; all else is dropped, and no
+    /// process stays greeted.
+    pub fn refuse(&self, k: &mut Kernel) {
+        let h = &mut *self.0.borrow_mut();
+        h.told.clear();
+        for (pid, r) in mem::take(&mut h.asks) {
+            if let Request::Ai { id, .. } = r {
+                end(k, pid, id, 0, HELD);
+            }
+        }
     }
 
     /// A stream's news ([`Heard::Chunk`], [`Heard::StreamEnd`]) for the process that asked.

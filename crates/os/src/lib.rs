@@ -10,7 +10,8 @@
 //! (`compusophy.<key>`), which apps and the shell set ([`shell::Effect::Pref`]) and the shell
 //! reads when it is made ([`shell::Prefs`]): each under the signed-in profile's key
 //! ([`logon::own`]; these are the first profile's). Sign out keeps /home and reloads; a reset
-//! (Settings', the person's own) erases every key the device keeps ([`ALL`]) and reloads.
+//! (Settings', the person's own) erases every key the device keeps ([`ALL`]) and reloads: the
+//! mesh's pins among them, without which the device's key in the mesh is made anew ([`mesh::KEY`]).
 //!
 //! Fonts: boot (Inter Regular, in the wasm); deferred (Inter SemiBold and JetBrains Mono, fetched
 //! after the first frame under the top two fetch ids, which the shell never reaches; a failure
@@ -311,6 +312,8 @@ impl Desktop {
         if reset {
             // All the device keeps (every profile's files, settings and PIN, the outbox, the
             // session) goes, to the welcome as a first visit: with no shell, nothing is kept.
+            // The links' certificate is kept where no erase reaches (IndexedDB): each profile's
+            // pins gone, none knows its key, so the next link makes a new one in its place.
             self.shell = None;
             ctl.storage_erase(ALL);
             ctl.reload();
@@ -420,29 +423,44 @@ impl Desktop {
     }
 
     /// Draws into the draw list (the desktop, then the welcome: over it while it leaves); the
-    /// clear color. The welcome goes once its flight is over.
+    /// clear color. The welcome goes once its flight is over. The two are one frame of the glyph
+    /// atlas: the welcome's glyphs come after the desktop has drawn, so if one of them clears
+    /// the atlas, both are drawn again (the desktop's glyphs point at what was cleared).
     fn paint(&mut self, dpr: f32, ctl: &Ctl) -> Rgba {
         let (now, reduced, mut base) =
             (ctl.monotonic_ms(), ctl.reduced_motion(), ui::theme("").base);
-        self.list.clear();
-        if let Some(shell) = &mut self.shell {
-            shell.set_now(now);
-            shell.set_dpr(dpr);
-            shell.set_reduced_motion(reduced);
-            shell.draw(&mut self.list);
-            base = shell.clear_color();
+        if let Some(text) = text_of(&mut self.shell, &mut self.parts) {
+            text.begin_frame();
         }
-        // Over a desktop the welcome is a layer: its flight, or the card files went unkept.
-        let (over, logon) = (self.shell.is_some(), &mut self.logon);
-        self.wish = match (logon, text_of(&mut self.shell, &mut self.parts)) {
-            (Some(l), Some(text)) if over => l.layer(&mut self.list, text, &self.record, now),
-            (Some(l), Some(text)) => {
-                text.set_dpr(dpr);
-                base = l.theme().base;
-                l.draw(&mut self.list, text, &self.record, (now, reduced))
+        for _ in 0..2 {
+            self.list.clear();
+            if let Some(shell) = &mut self.shell {
+                shell.set_now(now);
+                shell.set_dpr(dpr);
+                shell.set_reduced_motion(reduced);
+                shell.draw(&mut self.list);
+                base = shell.clear_color();
             }
-            _ => None,
-        };
+            let cleared = text_of(&mut self.shell, &mut self.parts).map(TextSystem::pass);
+            // Over a desktop the welcome is a layer: its flight, or the card files went unkept.
+            let (over, logon) = (self.shell.is_some(), &mut self.logon);
+            self.wish = match (logon, text_of(&mut self.shell, &mut self.parts)) {
+                (Some(l), Some(text)) if over => l.layer(&mut self.list, text, &self.record, now),
+                (Some(l), Some(text)) => {
+                    text.set_dpr(dpr);
+                    base = l.theme().base;
+                    l.draw(&mut self.list, text, &self.record, (now, reduced))
+                }
+                _ => None,
+            };
+            let text = text_of(&mut self.shell, &mut self.parts);
+            if text.map(|t| t.atlas_generation()) == cleared {
+                break;
+            }
+        }
+        if let Some(text) = text_of(&mut self.shell, &mut self.parts) {
+            text.end_frame();
+        }
         if self.logon.as_ref().is_some_and(|l| l.gone(now)) {
             self.logon = None;
         }
@@ -684,7 +702,7 @@ fn local(t: platform::LocalTime) -> LocalTime {
 pub(crate) fn registry(ai: ai::Ai, depth: u8) -> Registry {
     Box::new(move |name| match name {
         "monitor" if depth < monitor::MAX_DEPTH => {
-            Some(Box::new(monitor::Monitor::new(&ai, depth + 1)) as Box<dyn ui::App>)
+            Some(Box::new(monitor::Monitor::new(depth + 1)) as Box<dyn ui::App>)
         }
         "monitor" => None,
         _ => match game::GAMES.iter().find(|g| g.name == name) {

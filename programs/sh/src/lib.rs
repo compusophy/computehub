@@ -6,8 +6,10 @@
 //! output the job's input), reading a file with `<`, writing one with `>` (`>>` appends). A line's
 //! commands run in turn (`;`, `&&`, `||`), and a word with a bare `*` or `?` is the names it
 //! matches. What only the desktop does (open an app, switch the theme) the shell asks of its
-//! Terminal in an escape, `OSC 1729 ; verb ; arg BEL`. Files and jobs are reached through a
-//! [`Sys`]: the program's WASI calls, or a VFS in tests.
+//! Terminal in an escape, `OSC 1729 ; verb ; arg BEL`; what a command shows holds no escape but
+//! a CSI, and a file's name shows with a `?` for each control, so neither a file's text nor its
+//! name asks. Files and jobs are reached through a [`Sys`]: the program's WASI calls, or a VFS
+//! in tests.
 
 #![forbid(unsafe_code)]
 
@@ -16,21 +18,22 @@ use std::mem;
 pub use vfs::Entry;
 use vfs::Vfs;
 
-/// The apps `open` knows by name (`pool`: Pool's window, never the mesh's program `/bin/pool`).
+/// The apps `open` knows by name (`pool`: Pool's window, never the mesh's program `/bin/pool`):
+/// every name the desktop opens a window by, those a program run in a terminal says to open
+/// (`fractal`, `clock`) among them.
 #[rustfmt::skip]
-pub const APPS: [&str; 18] = ["studio", "assistant", "terminal", "files", "editor",
-    "activity", "pool", "circles", "loom", "settings", "feedback", "about", "welcome", "monitor",
-    "computer", "wyrm", "wandfall", "battlestation"];
+pub const APPS: [&str; 22] = ["studio", "assistant", "terminal", "files", "editor",
+    "activity", "pool", "circles", "loom", "fractal", "settings", "feedback", "about", "welcome",
+    "monitor", "computer", "wyrm", "wandfall", "battlestation", "clock", "grandfather", "shop"];
 /// The desktop's themes, in its order.
 const THEMES: [&str; 4] = ["Dusk", "Dawn", "Mono Dark", "Mono Light"];
 const GREETING: &str = "\x1b[1mcompusophyOS terminal\x1b[m \u{2014} type 'help'.\n";
 /// What `uname` prints: the system's name (`-s`, alone the default), its node's (`-n`), its
 /// release (`-r`) and its machine (`-m`); `-a` all.
 const UNAME: [&str; 4] = ["compusophyOS", "compusophy", "0.2", "wasm32"];
-/// The escape that asks the Terminal for something, and what a file shown on screen has in its
-/// place: `cat` never asks.
+/// The escape that asks the Terminal for something. Only [`Io::ask`] writes one: what a command
+/// shows has no escape in it but a CSI ([`defuse`]).
 const ASK: &str = "\x1b]1729;";
-const DEFUSED: &str = "^[]1729;";
 
 /// Why a file operation failed, as the VFS words it.
 pub type Why = &'static str;
@@ -77,7 +80,7 @@ const COMMANDS: [(&str, &str, usize, usize, &str, &str, Cmd); 20] = [
         s.each(if a.is_empty() { &["~"][..] } else { a }, io, sys, Op::Cd);
     }),
     ("pwd", "", 0, ANY, "pwd", "print the working directory",
-        |s, _, _, io, _| io.line(&[&s.cwd], "")),
+        |s, _, _, io, _| io.line(&[&io.name(&s.cwd)], "")),
     ("cat", "n", 1, ANY, "cat [-n] <file>...", "print files; -n numbers the lines",
         |s, a, f, io, sys| s.each(a, io, sys, Op::Cat(f != 0))),
     ("echo", "", 0, ANY, "echo [-n] <text>",
@@ -111,7 +114,7 @@ const COMMANDS: [(&str, &str, usize, usize, &str, &str, Cmd); 20] = [
         for dir in ["/apps", Vfs::HOME] {
             for e in sys.list(dir).unwrap_or_default() {
                 if !e.is_dir && e.name.ends_with(".app") {
-                    io.line(&[dir, "/", &e.name], "");
+                    io.line(&[dir, "/", &io.name(&e.name)], "");
                 }
             }
         }
@@ -226,16 +229,11 @@ fn width(s: &str) -> usize {
     w
 }
 
-/// The columns `c` takes, as the shell guesses the terminal does: none for controls and
-/// combining marks, two for East Asian wide characters and emoji, else one.
+/// The columns `c` takes on the Terminal's screen, by the screen's own table: none for controls
+/// and marks, two for East Asian wide characters and the emoji wide by default, else one. A
+/// table of the shell's own differed, and where it did the caret and the wrap went astray.
 fn char_width(c: char) -> usize {
-    match u32::from(c) {
-        0..0x20 | 0x7F..0xA0 | 0x300..0x370 | 0x200B..0x2010 | 0xFE00..0xFE10 => 0,
-        0x1100..0x1160 | 0x2E80..0xA4D0 | 0xAC00..0xD7A4 | 0xF900..0xFB00 | 0xFE30..0xFE50 => 2,
-        0xFF00..0xFF61 | 0xFFE0..0xFFE7 | 0x1F300..0x1F650 | 0x1F900..0x1FA00 => 2,
-        0x20000..0x3FFFE => 2,
-        _ => 1,
-    }
+    term::char_width(c).into()
 }
 
 /// What a command does to each (absolute) path it names.
@@ -272,12 +270,19 @@ enum Key {
     Eof,
     Clear,
     Kill,
+    /// A key's start: the bytes end before its rest.
+    Cut,
     None,
 }
 
+/// The most bytes of a key cut short that wait for its rest: no key a terminal sends is longer.
+const KEY_MAX: usize = 16;
+
 /// The key at the start of `b` (not empty), as a terminal sends it, and its length: arrows,
-/// Home, End and Delete in their CSI and SS3 forms, Emacs's control keys, UTF-8. Anything else
-/// is `Key::None`, a sequence cut short at the end of `b` all of it.
+/// Home, End and Delete in their CSI and SS3 forms, Emacs's control keys, UTF-8. One that `b`
+/// ends inside (an ESC with no more, or with no final byte yet; a character short of its bytes)
+/// is `Key::Cut`, all of `b`. Anything else is `Key::None`: a byte that starts no character goes
+/// alone.
 fn key(b: &[u8]) -> (Key, usize) {
     let one = |k| (k, 1);
     match *b {
@@ -296,7 +301,7 @@ fn key(b: &[u8]) -> (Key, usize) {
         [0x0E, ..] => one(Key::Down),
         [0x1B, b'[' | b'O', ref rest @ ..] => {
             let Some(n) = rest.iter().position(|c| (0x40..=0x7E).contains(c)) else {
-                return (Key::None, b.len());
+                return (Key::Cut, b.len());
             };
             let k = match (&rest[..n], rest[n]) {
                 (_, b'A') => Key::Up,
@@ -310,6 +315,7 @@ fn key(b: &[u8]) -> (Key, usize) {
             };
             (k, 3 + n)
         }
+        [0x1B] => one(Key::Cut),
         [0x1B, _, ..] => (Key::None, 2),
         [c, ..] if c < 0x20 => one(Key::None),
         [c, ..] => {
@@ -319,9 +325,14 @@ fn key(b: &[u8]) -> (Key, usize) {
                 0xF0..=0xF7 => 4,
                 _ => 1,
             };
-            let ch =
-                b.get(..n).and_then(|s| std::str::from_utf8(s).ok()).and_then(|s| s.chars().next());
-            (ch.map_or(Key::None, Key::Char), n.min(b.len()))
+            match b.get(..n).map(std::str::from_utf8) {
+                Some(Ok(s)) => (s.chars().next().map_or(Key::None, Key::Char), n),
+                // Short of its bytes, and those there are a character's so far.
+                None if std::str::from_utf8(b).is_err_and(|e| e.error_len().is_none()) => {
+                    (Key::Cut, b.len())
+                }
+                _ => one(Key::None),
+            }
         }
         [] => (Key::None, 0),
     }
@@ -358,17 +369,19 @@ pub struct Shell {
     /// (its output may have left the cursor anywhere on a row).
     mark: String,
     ran: bool,
+    /// The start of a key the last bytes ended inside, which goes before the next.
+    tail: Vec<u8>,
 }
 
 impl Default for Shell {
     /// A shell in the guest's home, 80 columns by 24 rows.
     #[rustfmt::skip]
     fn default() -> Shell {
-        let (out, line, history, draft, mark) = Default::default();
+        let (out, line, history, draft, mark, tail) = Default::default();
         let (cols, rows, cwd) = (80, 24, Vfs::HOME.into());
         let (quit, status, pos, browse, caret, ran) = (false, 0, 0, None, (0, 0), false);
         Shell { out, cols, rows, quit, status, exited: None, cwd, line, pos, history, browse,
-            draft, caret, mark, ran }
+            draft, caret, mark, ran, tail }
     }
 }
 
@@ -393,9 +406,13 @@ impl<'a> Io<'a> {
         Io { cmd, screen, file, failed: 0, lines: 0, mid: false }
     }
 
-    /// Writes to stdout.
+    /// Writes to stdout: to a file or a pipe as it is, to the screen with no escape but a CSI
+    /// ([`defuse`]), so nothing shown (a file's text, a name) asks the Terminal for anything.
     fn out(&mut self, s: &str) {
-        self.file.as_mut().unwrap_or(&mut self.screen).push_str(s);
+        match &mut self.file {
+            Some(file) => file.push_str(s),
+            None => defuse(s, &mut self.screen),
+        }
     }
 
     /// Writes `parts` separated by `sep`, then a line break, to stdout.
@@ -407,9 +424,16 @@ impl<'a> Io<'a> {
         self.out("\n");
     }
 
-    /// Writes `parts` and a line break to the screen: an error, which fails the command.
+    /// A file's `name` (or its path) as stdout takes it: as it is to a file or a pipe, whose
+    /// reader needs the name itself, and [`visible`] on the screen.
+    fn name(&self, name: &str) -> String {
+        if self.file.is_some() { name.into() } else { visible(name) }
+    }
+
+    /// Writes `parts` ([`visible`]: one may be a name) and a line break to the screen: an error,
+    /// which fails the command.
     fn err(&mut self, parts: &[&str]) {
-        push_all(&mut self.screen, parts);
+        parts.iter().for_each(|p| self.screen.push_str(&visible(p)));
         self.screen.push('\n');
         self.failed = self.failed.max(1);
     }
@@ -427,6 +451,28 @@ impl<'a> Io<'a> {
             push_all(&mut self.screen, &[ASK, verb, ";", arg, "\x07"]);
         }
     }
+}
+
+/// `name` as the screen shows it: a `?` for each control character. A file's name may hold any
+/// character but `/` and NUL, and the Terminal would take a name's escape for the shell's own: an
+/// ask, a cleared screen, hidden text, a line gone back over.
+fn visible(name: &str) -> String {
+    name.chars().map(|c| if c.is_control() { '?' } else { c }).collect()
+}
+
+/// Pushes `s` with `^[` for each ESC that no `[` follows at once: a CSI (a color, as the shell's
+/// own are) stays, and nothing else an ESC starts does, least of all an OSC, which is how the
+/// Terminal is asked. By the ESC, not by the ask's bytes: the Terminal's parser drops controls
+/// inside an OSC and passes over those between an ESC and its next byte, so an ask has spellings
+/// without end, and may come in parts.
+fn defuse(s: &str, out: &mut String) {
+    let mut rest = s;
+    while let Some((before, after)) = rest.split_once('\x1b') {
+        out.push_str(before);
+        out.push_str(if after.starts_with('[') { "\x1b" } else { "^[" });
+        rest = after;
+    }
+    out.push_str(rest);
 }
 
 /// Pushes `ESC [ n c`; nothing for 0, which would mean 1.
@@ -448,7 +494,8 @@ impl Shell {
         args: &[String],
         sys: &mut dyn Sys,
     ) -> Result<Option<String>, (String, u8)> {
-        let say = |parts: &[&str], status| Err((parts.concat() + "\n", status));
+        // An option or a path may be a file's name, as a pattern gave it: its controls as `?`.
+        let say = |parts: &[&str], status| Err((visible(&parts.concat()) + "\n", status));
         match args {
             [] => Ok(None),
             [c, line, ..] if c == "-c" => Ok(Some(line.clone())),
@@ -471,11 +518,19 @@ impl Shell {
 
     /// Takes `bytes` from the console as a terminal sends them: printable text is typed at the
     /// caret, Enter runs the line, and the editing keys edit it (as `help` lists them). The line
-    /// is drawn again once, after them all.
-    pub fn feed(&mut self, mut bytes: &[u8], sys: &mut dyn Sys) {
-        let mut edited = false;
+    /// is drawn again once, after them all. A read gives what the console holds, as much as its
+    /// buffer takes, so it may end inside a key: a character short of its bytes waits for the
+    /// next bytes, and so does an escape sequence if `more` waited behind these (the read filled
+    /// its buffer); an ESC that ends any other read is the Escape key, and nothing.
+    pub fn feed(&mut self, bytes: &[u8], more: bool, sys: &mut dyn Sys) {
+        let held = [&mem::take(&mut self.tail)[..], bytes].concat();
+        let (mut bytes, mut edited) = (&held[..], false);
         while !bytes.is_empty() && !self.quit {
             let (k, n) = key(bytes);
+            if k == Key::Cut && bytes.len() <= KEY_MAX && (more || !bytes.starts_with(b"\x1b")) {
+                self.tail = bytes.to_vec();
+                break;
+            }
             bytes = bytes.get(n.max(1)..).unwrap_or_default();
             let len = self.line.len();
             match k {
@@ -600,10 +655,11 @@ impl Shell {
         const USER: &str = "guest@compusophy:";
         const GREEN: &str = "\x1b[1;32mguest@compusophy\x1b[m:\x1b[1;34m";
         let cols = usize::from(self.cols.max(1));
-        // The directory, the home as `~`.
-        let (tilde, dir) = match self.cwd.strip_prefix(Vfs::HOME) {
+        // The directory, the home as `~`, a name's controls as `?`: it is drawn at every key.
+        let cwd = visible(&self.cwd);
+        let (tilde, dir) = match cwd.strip_prefix(Vfs::HOME) {
             Some(rest) if rest.is_empty() || rest.starts_with('/') => ("~", rest),
-            _ => ("", &self.cwd[..]),
+            _ => ("", &cwd[..]),
         };
         let prompt = [&self.mark[..], USER, tilde, dir, "$ "];
         let out = &mut self.out;
@@ -735,7 +791,8 @@ impl Shell {
     }
 
     /// Runs `stages`, each a program's argv, as one job: its input `data` (when `piped`) or the
-    /// redirect's file, its output to the other's; the status marks the prompt.
+    /// redirect's file, its output to the other's; the status marks the prompt. An input that is
+    /// no file runs nothing, and leaves the output's file as it was.
     fn exec(
         &mut self,
         stages: &[Vec<String>],
@@ -753,6 +810,16 @@ impl Shell {
         }
         let cwd = self.cwd.clone();
         let abs = |p: &str| Vfs::normalize(&cwd, p).unwrap_or_else(|_| p.into());
+        // The input first: one that is not there must not cost the output file what it held.
+        let stdin = match &input {
+            _ if piped => (2, String::new()),
+            Some(path) => match sys.kind(&abs(path)) {
+                Some(false) => (1, abs(path)),
+                Some(true) => return self.fail(1, &["sh: ", path, ": ", IS_A_DIR]),
+                None => return self.fail(1, &["sh: ", path, ": ", NOT_FOUND]),
+            },
+            None => (0, String::new()),
+        };
         let stdout = match &output {
             Some((p, append)) => {
                 let path = abs(p);
@@ -761,15 +828,6 @@ impl Shell {
                 }
                 (1 + u8::from(*append), path)
             }
-            None => (0, String::new()),
-        };
-        let stdin = match &input {
-            _ if piped => (2, String::new()),
-            Some(path) => match sys.kind(&abs(path)) {
-                Some(false) => (1, abs(path)),
-                Some(true) => return self.fail(1, &["sh: ", path, ": ", IS_A_DIR]),
-                None => return self.fail(1, &["sh: ", path, ": ", NOT_FOUND]),
-            },
             None => (0, String::new()),
         };
         let name = &stages[0][0];
@@ -792,9 +850,10 @@ impl Shell {
         }
     }
 
-    /// Says the error `parts` on a line of its own; the command line's status is `status`.
+    /// Says the error `parts` ([`visible`]: one may be a name) on a line of its own; the command
+    /// line's status is `status`.
     fn fail(&mut self, status: i32, parts: &[&str]) {
-        push_all(&mut self.out, parts);
+        parts.iter().for_each(|p| self.out.push_str(&visible(p)));
         self.out.push('\n');
         self.status = status;
     }
@@ -853,8 +912,6 @@ impl Shell {
                     }
                     text = lines;
                 }
-                // On screen, a file never asks the Terminal for anything.
-                let text = if io.file.is_none() { text.replace(ASK, DEFUSED) } else { text };
                 io.out(&text);
             }
             Op::Touch => sys.write(a, b"", true)?,
@@ -919,7 +976,7 @@ fn ls(s: &mut Shell, paths: &[&str], f: u32, io: &mut Io<'_>, sys: &mut dyn Sys)
     for (p, mut list) in dirs {
         if named.len() > 1 {
             io.out(if gap { "\n" } else { "" });
-            io.line(&[p, ":"], "");
+            io.line(&[&io.name(p), ":"], "");
             gap = true;
         }
         list.retain(|e| f & DOTS != 0 || !e.name.starts_with('.'));
@@ -934,16 +991,18 @@ fn stat(sys: &mut dyn Sys, a: &str) -> Option<Entry> {
     list.into_iter().find(|e| e.name == name)
 }
 
-/// Writes `list` as `ls` does with flags `f`: on screen the names share a line, directories in
-/// blue; to a file or a pipe (or with -1) each has its own. With -l each has a line: its kind
-/// (`d` a directory, `-` a file), its size in bytes (with -h as 1.5K, 12M), its name. The files
-/// keep no dates, owners or modes, so neither does the line.
+/// Writes `list` as `ls` does with flags `f`: on screen the names share a line (with -1 each has
+/// its own), directories in blue, a name's controls as `?`; to a file or a pipe each has a line,
+/// as it is. With -l each has a line: its kind (`d` a directory, `-` a file), its size in bytes
+/// (with -h as 1.5K, 12M), its name. The files keep no dates, owners or modes, so neither does
+/// the line.
 fn entries(list: &[Entry], f: u32, io: &mut Io<'_>) {
     const BLUE: [&str; 2] = ["\x1b[1;34m", "\x1b[m"];
     let color = io.file.is_none();
     let name = |e: &Entry| {
         let [open, close] = if e.is_dir && color { BLUE } else { ["", ""] };
-        [open, &e.name, close].concat()
+        let name = if color { visible(&e.name) } else { e.name.clone() };
+        [open, &name, close].concat()
     };
     if f & LONG != 0 {
         let sizes: Vec<String> = list.iter().map(|e| size(e.size, f & HUMAN != 0)).collect();

@@ -37,7 +37,10 @@ impl App for Probe {
     }
     fn draw(&mut self, ui: &mut Ui<'_>) {
         if self.1 == "long" {
-            return (0..300).for_each(|i| ui.mark(W(i), sem::TEXTBOX, 0, &"x".repeat(2000)));
+            // Two text fields, one a byte past what a scene keeps of one; then more than fits.
+            ui.mark(W(400), sem::TEXTBOX, 0, &"y".repeat(8000));
+            ui.mark(W(401), sem::TEXTBOX, 0, &"z".repeat(8001));
+            return (0..300).for_each(|i| ui.mark(W(i), sem::OPTION, 0, &"x".repeat(2000)));
         }
         if self.1 == "board" {
             ui.mark(W(1), sem::GRID, 0, &"0".repeat(4100));
@@ -628,12 +631,16 @@ fn the_scene_holds_each_window_its_hits_its_marks_and_the_text_that_shows() {
     assert_eq!(lens, [(4100, false), (12 << 10, true), (1700, false)]);
     assert_eq!(s.wins[0].hits[0].sense, 0, "a pad reads as a click");
     // However much the windows say, the scene stays within 64 KiB as sent (the top windows
-    // first), a mark's value within 512 bytes, cut ones saying so.
+    // first), a mark's value within 512 bytes, cut ones saying so. A text field's is kept up to
+    // 8,000 bytes, a report's most, so the person asked can be shown all a field would send;
+    // past that it is cut, and says so.
     h.open("long", None, &mut Response::default());
     let (s, room) = (h.scene(), agent::SCENE);
     let marks = &s.wins[0].marks;
-    assert!((room - 600..=room).contains(&s.encode().len()) && marks.len() > 100);
-    assert!(marks.iter().all(|m| m.value.len() == 512 && m.value.ends_with('…')));
+    assert!((room - 600..=room).contains(&s.encode().len()) && marks.len() > 80);
+    let fields: Vec<_> = marks[..2].iter().map(|m| (m.value.len(), &m.value[7996..])).collect();
+    assert_eq!(fields, [(8000, "yyyy"), (8000, "z…")]);
+    assert!(marks[2..].iter().all(|m| m.value.len() == 512 && m.value.ends_with('…')));
 }
 
 #[test]
@@ -714,6 +721,41 @@ fn a_keyboard_that_shortens_the_page_squeezes_free_windows_until_it_goes() {
     let short = h.wm().layout();
     h.resize((page(450.0), page(800.0)), area(800.0), false);
     assert_eq!(h.wm().layout(), short);
+}
+
+#[test]
+fn a_keyboard_gone_every_window_returns_to_the_size_it_had_whatever_it_was() {
+    // Welcome maximized, the terminal snapped right, a third window minimized, a fourth
+    // minimized while maximized, and the person typing in a fifth, free: every one of them has
+    // a size to return to, and the keyboard shortens them all.
+    let (mut h, _, _) = host();
+    for name in ["files", "about", "page"] {
+        h.open(name, Some((700, 500)), &mut Response::default());
+    }
+    let (maximize, minimize) = (|n| Cmd::Maximize(WinId(n)), |n| Cmd::Minimize(WinId(n)));
+    let snap = Cmd::SnapTo { win: WinId(2), snap: Snap::Right };
+    for cmd in [maximize(1), snap, minimize(3), maximize(4), minimize(4), Cmd::Focus(WinId(5))] {
+        h.apply(cmd);
+    }
+    let sizes =
+        |h: &Host| (1..=5).map(|n| h.wm().normal_rect(WinId(n)).unwrap()).collect::<Vec<_>>();
+    let (before, hash) = (sizes(&h), h.wm().state_hash());
+    let (area, page) = (|t: f32| Rect::new(0, 32, 1280, t as i32 - 116), |t| (1280.0, t));
+    // The keyboard comes, grows a bar, and goes: each is as it was (only the free one that
+    // showed was), and nothing else of any window has changed.
+    h.resize((page(800.0), page(450.0)), area(450.0), true);
+    assert!(sizes(&h).iter().zip(&before).all(|(now, was)| now.h < was.h), "{:?}", sizes(&h));
+    h.resize((page(450.0), page(420.0)), area(420.0), true);
+    h.resize((page(420.0), page(800.0)), area(800.0), true);
+    assert_eq!((sizes(&h), h.wm().state_hash()), (before.clone(), hash));
+    // One the person restored while the keyboard was up comes back too; one resized then
+    // stays as it was put.
+    h.resize((page(800.0), page(450.0)), area(450.0), true);
+    let put = Rect::new(40, 60, 500, 300);
+    let _ = (h.apply(Cmd::Restore(WinId(1))), h.apply(Cmd::Resize { win: WinId(5), rect: put }));
+    h.resize((page(450.0), page(800.0)), area(800.0), true);
+    assert_eq!(sizes(&h), [before[0], before[1], before[2], before[3], put]);
+    assert_eq!(h.rect_of(1), Some(before[0]), "restored, at its own size");
 }
 
 #[test]

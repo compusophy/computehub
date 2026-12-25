@@ -692,7 +692,9 @@ homes grow past that. Preferences and the theme are kept there too.
 
 Settings → Privacy ends with the reset, which erases it all: once the
 person types `reset`, every `compusophy.` key goes from `localStorage` and
-`sessionStorage` (each profile's /home, preferences and PIN, the outbox) and
+`sessionStorage` (each profile's /home, preferences and PIN, the outbox, what
+the mesh keeps: with it each profile's key there, so the certificate behind it,
+the one thing kept in IndexedDB, is deleted and made anew at the next link) and
 the page reloads to the welcome as a first visit. Only the person can: the host drops a reset from a
 window the Assistant put input into (whose Terminal's programs may not ask
 the AI either: `Cx::driven`), and the uiwire request is the OS's own
@@ -731,10 +733,16 @@ with the RAM lent, learning continuously). This is the foundation, as built.
 - **The link** (`platform::link`): a WebRTC data channel, encrypted (DTLS), direct where the
   network allows (one public STUN server; no relay). Its certificate is made once per profile and
   kept in IndexedDB, so a tab's fingerprint survives reloads; the other side pins it (`known`
-  in the Pool page). WebRTC exists only on a page's main thread, so this is boot code.
+  in the Pool page). It is a profile's to go on with only while the profile's pins say its key
+  (`mesh::KEY`): they go with a reset or with the profile, which cannot reach IndexedDB, and the
+  next link then deletes the one kept and makes another, so the device is no longer who it was.
+  WebRTC exists only on a page's main thread, so this is boot code.
 - **The relay** (`crates/mesh`): the boot's whole share, kept small. It does what only the page
   can (links, posts, workers, storage, the clock) and passes everything to the pool program as
-  `uiwire::relay` frames on its console.
+  `uiwire::relay` frames on its console. What a pool asked of the page ends with it (its workers,
+  its links, its posts), and the page knows a link by a number of the relay's own, given once: a
+  pool that starts again numbers its links from 1 as the last did, and hears nothing of that
+  one's.
 - **The pool** (`programs/pool`, `/bin/pool`), fetched when a tab first pairs or starts a job: the
   messages tabs send each other (`msg`), the shared chunk queue, work stealing and receipts
   (`pool`), pairing (`hub`). A job is a `/bin` program (every tab has the same `/bin`: a link
@@ -995,7 +1003,9 @@ spawn past its range failing): what it asks of the page leaves through the windo
 messages come back to the window that runs it (`App::runs`, asked down through every desktop it
 holds, so a Monitor in a Monitor routes as one). Closed, it closes every window it holds, so
 the desktops and programs inside end too. A held desktop is a guest's: nothing kept, no AI, no
-fetches, no telemetry. Monitors hold Monitors 3 deep.
+fetches, no telemetry. Its windows are given an AI hub of its own, which no page pumps: what
+they ask of it (the meters, the mesh, the AI) ends there, never at the page's, and a program
+that asks for the AI is told at once that there is none. Monitors hold Monitors 3 deep.
 
 Seen on 2026-10-10: the page's desktop held a Monitor holding a Monitor whose desktop ran the
 Clock shop (six composed levels, the clocks keeping time), its Terminal ran `ls /bin | wc -l`
@@ -1883,9 +1893,15 @@ keeping one is fitness.
   app's reports go). A call that sends a report or replaces what is kept
   (feedback always; a write over a file or outside the home), and an act
   that sends off the device or ends a program (a press of Feedback's Send
-  or Ctrl+Enter there, of Studio's Send to compusophy, of Activity's End),
+  or Ctrl+Enter there, of Studio's Send to compusophy, of Activity's End;
+  the Loom's Give it, and its Share or Join turned on, or its letting
+  loose while joined; Pool's Link, Share and Ask, by a press or by Enter
+  in their fields),
   shows the person what would go (Feedback's report as its field holds
-  it, and whether what is open goes too), the question under it naming
+  it, and whether what is open goes too; the Loom's row that names the
+  file; Pool's code, address or question; a field whole, the screen
+  keeping 8,000 bytes of one, a report's most: where it has less than
+  the field holds, the act is refused), the question under it naming
   what it does, and runs only on their yes to it, that call alone: yes
   words alone (`chats::yes`), never a question nor "I'm good", so an
   answer that asks for a change is none. Typing, a kind chosen or the

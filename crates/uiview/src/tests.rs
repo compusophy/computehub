@@ -526,15 +526,16 @@ fn sem_in(nodes: &[Node], t: &Theme, texts: &mut Texts) -> gfx::Sem {
 
 #[test]
 fn a_toggle_reads_as_a_switch_and_an_area_as_the_text_it_holds() {
-    let area = Node::Area { id: 7, value: "the dock is small".into(), placeholder: "What?".into() };
+    // (A long text, marked whole: the host bounds what the screen keeps, and says where it cut.)
+    let long = "the dock is small. ".repeat(160);
+    let area = Node::Area { id: 7, value: long.clone(), placeholder: "What?".into() };
     let nodes = [Node::Toggle { id: 3, on: true, label: "Include what is open".into() }, area];
     let mut texts = Texts::default();
     texts.adopt(&nodes, &[]);
     let marks = sem_in(&nodes, &THEMES[0], &mut texts).marks;
     let marks: Vec<_> = marks.into_iter().map(|m| (m.id, m.role, m.flags, m.value)).collect();
     let (switch, area) = ((3, ui::sem::SWITCH), (7, ui::sem::TEXTBOX));
-    let want =
-        [(switch.0, switch.1, ui::sem::CHECKED, ""), (area.0, area.1, 0, "the dock is small")];
+    let want = [(switch.0, switch.1, ui::sem::CHECKED, ""), (area.0, area.1, 0, &*long)];
     assert_eq!(marks, want.map(|m| (m.0, m.1, m.2, m.3.to_string())));
 }
 

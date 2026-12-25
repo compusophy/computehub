@@ -153,12 +153,18 @@ pub fn title(text: &str) -> String {
 }
 
 /// A report's body: `text`, then a context block: the build, and with `ctx` the device, theme,
-/// windows and the last [`SHOWN`] notes. At most [`BODY_MAX`] bytes, cut in `text`.
+/// windows and the last [`SHOWN`] notes. At most [`BODY_MAX`] bytes, cut in `text`: where JSON
+/// would write more than half of them for it (a control char is six bytes there, a quote, a
+/// backslash or a line break two), so the report stays under what the inbox reads (32 KB, past
+/// which it refuses and the report is dropped) whatever the text holds.
 pub fn body(text: &str, ctx: Option<&Context>) -> String {
-    let mut text = text.trim();
-    if text.len() > BODY_MAX / 2 {
-        let cut = (0..=BODY_MAX / 2).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0);
-        text = text.get(..cut).unwrap_or_default();
+    let (mut text, mut room) = (text.trim(), BODY_MAX / 2);
+    for (at, c) in text.char_indices() {
+        if json_len(c) > room {
+            text = text.get(..at).unwrap_or_default();
+            break;
+        }
+        room -= json_len(c);
     }
     let mut out = [text, "\n\n```text\nbuild    ", BUILD].concat();
     let Some(c) = ctx else { return out + "\n```" };
@@ -206,6 +212,15 @@ pub fn report(kind: &str, title: &str, body: &str, sig: &str) -> String {
         json(&mut out, v);
     }
     out + "}"
+}
+
+/// The bytes [`json`] writes for `c`.
+fn json_len(c: char) -> usize {
+    match c {
+        '"' | '\\' | '\n' => 2,
+        c if (c as u32) < 0x20 => 6,
+        c => c.len_utf8(),
+    }
 }
 
 /// Appends `s` as a JSON string.
@@ -348,12 +363,23 @@ impl Reports {
     }
 
     /// A preference an app set: the reports switch is stored and followed (off, the automatic
-    /// reports still held are dropped); each is noted, the dock's favorites and the home
-    /// screen's order by their [`app`].
+    /// reports still held are dropped); each is noted, the dock's favorites, the home screen's
+    /// order and the folders' apps by their [`app`] (an app that is a file is kept by its path).
     pub fn pref(&mut self, ctl: &mut Ctl, key: &str, value: &str) {
         let mut said = value.to_string();
         if key == "dock" || key == "home.order" {
             said = split(value, b',').into_iter().map(app).collect::<Vec<_>>().join(",");
+        }
+        // The folders: a line an app, the folder's number, a space, the app. (Added up by
+        // hand: joining a list of owned lines costs the boot a kilobyte.)
+        if key == "folders" {
+            said.clear();
+            for l in split(value, b'\n') {
+                let (folder, name) = l.split_at_checked(2).unwrap_or(("", l));
+                if !l.is_empty() {
+                    said = said + folder + app(name) + " ";
+                }
+            }
         }
         note(&["pref ", key, " ", &said].concat());
         if key == ui::REPORTS {

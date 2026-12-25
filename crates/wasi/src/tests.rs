@@ -563,3 +563,40 @@ fn a_job_written_to_dev_job_runs_its_pipes_and_a_read_says_its_status() {
     let dir = Start { stdin: wire::Stdin::File("/tmp".into()), ..start(None, &[]) };
     assert_eq!(Proc::new(&dir, &mut t.h).err(), Some(EISDIR));
 }
+
+#[test]
+fn a_redirect_to_a_device_is_opened_here_as_path_open_opens_it() {
+    let file = |path: &str, append| wire::Stdout::File { path: path.into(), append };
+    let from = |path: &str| wire::Stdin::File(path.into());
+    // `< /dev/null > /dev/null` and `>> /dev/null`: /dev is the worker's, the kernel has none.
+    for append in [false, true] {
+        let (stdin, stdout) = (from("/dev/null"), file("/dev/null", append));
+        let mut t = T::with(Vfs::new(), Start { stdin, stdout, ..start(None, &[]) });
+        assert_eq!(t.h.ops, [wire::LIST], "no OPEN: only the preopens' LIST /");
+        assert_eq!((t.io(FD_WRITE, 1, 3, &[]), t.io(FD_READ, 0, 9, &[])), ((0, 3), (0, 0)));
+        assert_eq!((t.ok(FD_FDSTAT_GET, &[1, 0]), t.num(0, 1), t.num(2, 2)), (0, 2, 0));
+        assert!(t.h.out.is_empty() && !t.h.fs.exists("/dev"));
+    }
+    // `< /dev/tty > /dev/tty`: the console, whatever the job's own stdin and stdout are.
+    let (stdin, stdout) = (from("/dev/tty"), file("/dev/tty", false));
+    let mut t = T::with(Vfs::new(), Start { stdin, stdout, ..start(Some((80, 24)), &[]) });
+    t.put(BUF, b"hi");
+    assert_eq!((t.io(FD_WRITE, 1, 2, &[]), t.h.out.concat()), ((0, 2), b"hi".to_vec()));
+    t.h.k.input(t.h.pid, b"ok\r");
+    assert_eq!((t.io(FD_READ, 0, 9, &[]), t.got(3)), ((0, 3), b"ok\n".to_vec()));
+    // The directory itself is none to read or write, and no device is made by naming one.
+    let s = start(None, &[]);
+    let bad = [
+        Start { stdout: file("/dev", false), ..s.clone() },
+        Start { stdout: file("/dev", true), ..s.clone() },
+        Start { stdin: from("/dev"), ..s.clone() },
+        Start { stdout: file("/dev/nope", false), ..s.clone() },
+        Start { stdin: from("/dev/nope"), ..s },
+    ];
+    let errs = bad.map(|s| Proc::new(&s, &mut t.h).err());
+    assert_eq!(errs, [EISDIR, EISDIR, EISDIR, ENOENT, ENOENT].map(Some));
+    assert!(!t.h.fs.exists("/dev"), "nothing of /dev reaches the VFS");
+    // The same from path_open, which a shell asks before it sends a job: `> /dev`.
+    let opens = [CREAT, 8, CREAT | 8, 0].map(|oflags| t.open(3, "../dev", oflags, 0));
+    assert_eq!(opens, [Err(EISDIR), Err(EISDIR), Err(EISDIR), Ok(8)]);
+}

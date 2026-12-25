@@ -97,6 +97,15 @@ impl Game {
     }
 }
 
+/// When a game's window next wants a frame, its cartridge being `live` (none: not started, or
+/// let go) and the window showing why it `stopped`, if it did: each one while it loads or runs,
+/// since it draws on its own clock and the window shows each new frame; none once it stopped
+/// (one that stops with an error still counts as running, and what the window then shows does
+/// not change).
+pub(crate) fn next_frame(live: Option<State>, stopped: bool) -> Option<u32> {
+    (!stopped && matches!(live, Some(State::Loading | State::Ready))).then_some(0)
+}
+
 impl App for Game {
     fn title(&self) -> String {
         self.kind.title.into()
@@ -124,10 +133,8 @@ impl App for Game {
         }
     }
 
-    // It draws on its own clock: while it loads or runs, the window shows each new frame.
     fn frame_in(&self, _now_ms: f64) -> Option<u32> {
-        let live = self.cart.and_then(cart::state);
-        matches!(live, Some(State::Loading | State::Ready)).then_some(0)
+        next_frame(self.cart.and_then(cart::state), self.failed.is_some())
     }
 
     fn event(&mut self, ev: AppEvent, cx: &mut Cx<'_>) -> bool {

@@ -113,6 +113,10 @@ pub enum Cmd {
     /// Set a free or snapped window's normal rect (clamped, kept visible) and
     /// free it. Maximized and minimized windows ignore it.
     Resize { win: WinId, rect: Rect },
+    /// Set any window's normal rect (clamped, kept visible) and nothing else: it keeps its
+    /// mode and its place in the stack, or stays minimized. A free window is then there; any
+    /// other returns there.
+    SetNormal { win: WinId, rect: Rect },
     /// Fill the area, remembering the normal rect. Shows the window.
     Maximize(WinId),
     /// Back to the normal rect, neither maximized nor snapped. Shows the window.
@@ -229,6 +233,11 @@ impl Wm {
             Cmd::Resize { win, rect } => {
                 let i = self.index(win)?;
                 self.stack.contains(&win) && self.wins[i].mode != Mode::Max && self.reshape(i, rect)
+            }
+            Cmd::SetNormal { win, rect } => {
+                let i = self.index(win)?;
+                let normal = fit(rect.normalized(), self.area, false);
+                mem::replace(&mut self.wins[i].normal, normal) != normal
             }
             Cmd::Maximize(win) => self.set_mode(win, Mode::Max)?,
             Cmd::Restore(win) => self.set_mode(win, Mode::Free)?,
