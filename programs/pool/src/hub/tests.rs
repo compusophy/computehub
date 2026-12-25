@@ -37,7 +37,9 @@ const KEYS: [&str; 8] = [
 /// read; how many asks of an answered code will be told it knows none (another instance);
 /// and how many ms the function's word on an offer's answer (`poll`) takes to come back,
 /// where its other words come at once (a page's posts are not answered in the order made),
-/// with those on their way: when each is due, whose it is, its post, status and body.
+/// with those on their way: when each is due, whose it is, its post, status and body; how
+/// many offers the function will still refuse as enough from one address; and each time a
+/// hub asked to be woken, when and how many ms on.
 struct Net {
     hubs: Vec<Hub>,
     codes: Vec<(String, String, Option<String>)>,
@@ -56,6 +58,8 @@ struct Net {
     blind: u32,
     slow: u32,
     late: Vec<(u32, usize, u32, u32, String)>,
+    enough: u32,
+    wakes: Vec<(usize, u32, u32)>,
 }
 
 /// Hub `h`'s description for its link `l`: its key, and where it came from.
@@ -109,6 +113,8 @@ impl Net {
             blind,
             slow,
             late,
+            enough: 0,
+            wakes: Vec::new(),
         }
     }
 
@@ -134,6 +140,10 @@ impl Net {
         let (code, sdp) = rest.split_once('\n').unwrap_or((rest, ""));
         let i = self.codes.iter().position(|c| c.0 == code);
         match (op, i) {
+            ("wait", _) if self.enough > 0 => {
+                self.enough -= 1;
+                (429, "enough waiting".into())
+            }
             ("host" | "wait", _) => {
                 let code = ["K", &self.made.to_string()].concat();
                 self.made += 1;
@@ -233,6 +243,7 @@ impl Net {
                         false => self.tell(h, p::HTTP, f.a, status, answer.into_bytes()),
                     }
                 }
+                d::WAKE => self.wakes.push((h, self.now, f.a)),
                 d::PINS => self.kept[h] = text,
                 d::TAPE => self.taped[h] = text,
                 _ => {}
@@ -1011,4 +1022,67 @@ fn a_device_keeps_the_key_heard_on_a_link_only_while_the_link_lasts() {
     assert!(keys(&net).iter().all(|n| *n == 2), "one more each, while it tries: {:?}", keys(&net));
     net.run(super::OPEN as u32);
     assert_eq!((keys(&net), net.hubs[0].pairing.is_none()), (vec![1, 1], true));
+}
+
+#[test]
+fn a_device_whose_places_are_all_taken_looks_again_a_gap_on_and_not_at_once() {
+    use super::public::{FIRST, MOST};
+    // Two strangers linked, and a third's answer to the device's offer taken, its link still
+    // opening (the other end slow, or a pair that links one way only): every place taken, so
+    // nothing is asked of the function. It asked to be woken the next millisecond, at every
+    // millisecond, until the link opened or its 30 s ran out.
+    let offer = |key: &str| ["v=0\r\na=fingerprint:sha-256 ", key, "\r\na=mid:9.9\r\n"].concat();
+    let strangers = |net: &Net| net.hubs[0].pool.peers.iter().filter(|p| p.public).count();
+    let go = |net: &mut Net, s: u32| {
+        for t in 0..s {
+            let links: Vec<u32> = net.hubs[0].pool.peers.iter().map(|p| p.link).collect();
+            for link in links {
+                net.tell(0, p::DATA, link, 0, Msg::Ping { t }.encode());
+            }
+            net.run(1000);
+        }
+    };
+    let mut net = Net::of(&["loom 1 on public\n"]);
+    net.deaf = vec![true];
+    for (code, key) in [("S1", "01"), ("S2", "02")] {
+        net.codes.push((code.into(), offer(key), None));
+        net.waiting.push(code.into());
+        go(&mut net, 20);
+        let link = net.hubs[0].public.links.iter().max().copied().unwrap();
+        net.tell(0, p::LINKED, link, 0, Vec::new());
+    }
+    let own = net.waiting.iter().find(|w| w.starts_with('K')).cloned().expect("its offer");
+    assert_eq!(net.signal(&["answer\n", &own, "\n", &offer("03")].concat()).0, 200);
+    go(&mut net, 4);
+    let opening = net.hubs[0].public.links.len();
+    assert_eq!((strangers(&net), opening), (MOST - 1, MOST), "{:?}", net.posted);
+    // For the 20 s that follow, with the third link still opening, it asks to be woken no
+    // sooner than its other clocks do (a second, or a quarter while it answers a job), never
+    // at every tick of the page.
+    net.wakes.clear();
+    go(&mut net, 20);
+    assert_eq!(strangers(&net), MOST - 1);
+    let soonest = net.wakes.iter().map(|w| w.2).min();
+    assert!(soonest >= Some(250), "woken {soonest:?} ms on, {} times", net.wakes.len());
+    assert!(net.wakes.len() <= 80, "{} wakes in 20 s", net.wakes.len());
+    assert!(net.hubs[0].public_due() >= Some(net.hubs[0].now + FIRST));
+}
+
+#[test]
+fn an_offer_refused_as_enough_from_one_address_is_made_again_a_minute_on() {
+    use super::public::ENOUGH;
+    // Nine tabs behind one router, or pages loaded nine times in three minutes: the function
+    // holds eight offers from one address. A tab refused made a new offer, and was refused,
+    // at every look (every 2 to 15 s).
+    let waits = |net: &Net| net.posted.iter().filter(|b| b.starts_with("wait\n")).count();
+    let mut net = Net::of(&["loom 1 on public\n"]);
+    net.enough = 100;
+    net.run(10_000);
+    assert_eq!(waits(&net), 1, "{:?}", net.posted);
+    net.run(ENOUGH as u32 - 15_000);
+    assert_eq!(waits(&net), 1, "offered again within the minute: {:?}", net.posted);
+    // The function has room again: a minute on, it offers, and waits.
+    net.enough = 0;
+    net.run(40_000);
+    assert!(waits(&net) >= 2 && !net.waiting.is_empty(), "{:?}", net.posted);
 }

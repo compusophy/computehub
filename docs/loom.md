@@ -1133,6 +1133,19 @@ bits). Two things were found on the way:
   fourth, in whichever order the function's words come back; and with three open or
   opening it asks nothing, so an answer it could not take stays unread (no try, to
   whoever gave it).
+- A review of those fixes (2026-12-24, by a reader with no part in them) found that a
+  device with three places taken, one link still opening, asked to be woken the next
+  millisecond at every millisecond until the link opened or its 30 s ran out: it asked
+  the function nothing, as meant, but never moved its next look on (363 wakes in 20 s in
+  the test that now holds it to its other clocks). And a device refused by the function
+  for holding enough offers from its address (eight: tabs behind one router, or pages
+  loaded again within three minutes) made a new offer at every look, each refused; it
+  now waits a minute. Left, each small: an answer this device's poll had already read
+  is closed if a place filled meanwhile, and its answerer then marks this device in
+  vain for ten minutes; a device that fills its three places leaves its last offer at
+  the function until it is forgotten (180 s), and those who answer it wait 30 s in vain;
+  and a pool ended and begun again could take a fetch's late answer for one of its own,
+  its posts' numbers begun again.
 
 Two reviews before the rules shipped, by a reader with no part in the writing. Neither
 found a way to make a device offer or answer with its switch off, to pass anything but

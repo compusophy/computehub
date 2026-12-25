@@ -50,6 +50,9 @@ pub const MOST: usize = 3;
 pub const FIRST: u64 = 2000;
 pub const SLOWEST: u64 = 15_000;
 pub const OFFER: u64 = 200_000;
+/// ms a tab waits to offer again after the function said it holds enough offers from its
+/// address.
+pub const ENOUGH: u64 = 60_000;
 /// The most messages a stranger's link may send in one second.
 pub const FLOOD: u32 = 60;
 /// The longest an offer answered in vain keeps its device's other offers from being answered
@@ -322,6 +325,12 @@ impl Hub {
                     }
                     _ => self.public_close(link),
                 }
+                // The function holds enough offers from this address already (tabs behind one
+                // router, or pages loaded again within its time): no new offer for a minute,
+                // where else one was made, and refused, at every look.
+                if status == 429 {
+                    self.public.next = self.public.next.max(now + ENOUGH);
+                }
             }
             Op::Enter(c) => {
                 let mine = self.public.join.as_ref().is_some_and(|j| j.code == c && j.link == 0);
@@ -488,10 +497,13 @@ impl Hub {
         self.pool.loom.public && self.pool.loom_given() > 0
     }
 
-    /// When the public place next wants the hub to look.
+    /// When the public place next wants the hub to look. With every place taken or being
+    /// taken nothing is asked of the function (`public_tick` returns before `next` moves),
+    /// so the hub looks again a first gap on, for the links still opening to open or time
+    /// out, never at the next millisecond over and over.
     pub(super) fn public_due(&self) -> Option<u64> {
         let on = self.joins() && self.pool.loom_wanted(self.now);
-        let at = match self.public.seeking {
+        let at = match self.public.seeking || self.taken() >= MOST {
             true => self.now + FIRST,
             false => self.public.next.max(self.now + 1),
         };

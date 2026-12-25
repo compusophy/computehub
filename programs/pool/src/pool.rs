@@ -414,8 +414,10 @@ impl Pool {
         }
         if !self.workers.is_empty() {
             self.out.push(Act::Stop(self.workers.drain(..).map(|w| w.pid).collect()));
-            self.program.clear();
         }
+        // No worker runs it now, whether or not one did: a linked device's job of the same
+        // program, come during the test, hires again when it ends.
+        self.program.clear();
         let cap = crate::test::cap(self.me.ram_mb, self.me.kind == "computer");
         self.test = Some(match all {
             true => Test::start_fill(self.me.cores, now, &mut self.out),
