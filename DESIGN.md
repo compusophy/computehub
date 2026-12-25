@@ -1347,8 +1347,8 @@ holds the idea, every measurement and what failed. In short:
   109 MB more. But beside that reader the node's twelve cards are worth 1.1%: a node that
   kept cards by it would keep almost none. So the mix keeps and a weave reads: cards are
   kept, credited and told as now, and a node reads and writes by a reader given its rows
-  and the bytes alone (`programs/weave`, being built on a branch, the smallest reader
-  first: about 8% expected on a tab's judged text).
+  and the bytes alone (`programs/weave`, the smallest reader first, shipped: 8.2% under
+  the mix on a tab's window, 10.7% on its test text).
 - **The rules** (`programs/loom`), each node's own: keep a card only if your mix then reads
   held-out text in fewer bits, and credit its maker with them; tell what you kept; work by
   training a card further and offering the child to yourself by the same rule. Cards name the
@@ -1918,6 +1918,9 @@ keeping one is fitness.
     at first. A machine too old for UEFI needs another way in.
   - In a browser the links between devices carry the same finds by the same rule, so a booted
     node and a tab are members of one colony, given one bridge between the wire and the links.
+  - The plan to build it, drawn 2026-12-24 by three designers and two judges for the loom's
+    node rather than circles: `docs/node-os.md` (one UEFI application on the firmware's own
+    drivers, a loom node and nothing else, tried first under QEMU). Not begun.
 - **More evals.** The Assistant's desktop tasks on a headless desktop, graded by the state it
   leaves, and the Terminal agent's coding tasks, graded by tests it cannot see (designed in
   `evals/README.md`). Suite 3's headless desktop is also the cohort's (Evolution, above):

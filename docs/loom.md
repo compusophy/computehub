@@ -4,7 +4,9 @@ compusophy, 2026-12-22: circle packing is over ("we're not trying to solve geome
 we're trying to make a model"); then: can the model be universal instead of trained for one
 task, as the loom's punched cards made one machine weave any pattern? This is the answer
 proposed that day, what was measured for and against it on the old laptop, and what was built.
-Nothing here ran on compusophy's PC.
+Until 2026-12-23 nothing here ran on compusophy's PC; what ran there since says so. Where the
+loom stands among what is known (75 references, each source opened by a skeptic):
+`docs/literature.md`.
 
 ## The idea
 
@@ -801,13 +803,13 @@ way of looking knows. It found more:
 credited and told by the summed mix, unchanged. It is the setting every figure above was
 measured in (each product read cards the sum had kept), it costs no tries, and it leaves alone
 what two reviews of the open loom passed. What a node reads and writes by becomes a reader of
-its own, the weave, given the node's rows and the bytes and nothing else. Its first phase is
-being built on a branch as this is written, and nothing in the loom calls it yet: a crate,
-`programs/weave`, that holds `learn` as the lab measured it, 526 numbers, nothing stored and
-nothing that grows, each figure one reading of the judged window from a fixed start, so that
-a figure stays a function of what a node holds. Expected: about 8% under the mix on a tab's
-window (`learn` from a fresh start on the window's first three chunks: 1.3695 against 1.4922),
-to be measured again in the loom's own shape before it ships. The review's own smallest step
+its own, the weave, given the node's rows and the bytes and nothing else. Its first phase
+shipped the same day ("Reading by a weave", below): a crate, `programs/weave`, that holds
+`learn` as the lab measured it, 526 numbers, nothing stored and nothing that grows, each
+figure one reading of the judged window from a fixed start, so that a figure stays a
+function of what a node holds. Expected about 8% under the mix on a tab's window (`learn`
+from a fresh start on the window's first three chunks: 1.3695 against 1.4922); measured in
+the loom's own shape, 8.19% (1.3762 against 1.4989). The review's own smallest step
 was another, `orders` alone made fit to ship: 24.0% under the mix on such a pass and 23.0% on a
 tab's judged text (1.1540 against 1.4990), at 38 to 52 MB a node, and a figure the cards no
 longer move (0.24% with them). After the first phase, each by its measured gain over what it
@@ -1570,10 +1572,16 @@ language it writes whole programs as before. Begun as no program begins, the wea
 after `))) so it goes ` a writer from the node's reading gives the bytes past 127 from 5% to
 22% of its chances, where the mix gave them 0.002%, since the surprise drives the sum of its
 weights from 1.6 to 0.16 (from the fixed start, one surprising byte turns them negative), so
-a free text has bytes that are no text's. `says` before and after is to measure it.
+a free text had bytes that are no text's. A writer now draws only a byte the cards' plain mix
+gives at least 1e-5 (`write::EXPECTED`, or the mix's likeliest where it gives none that
+much), and judges the others last, only where the language lets none of those follow: after
+that beginning eight dice each wrote plain text, where with the guard taken out the test
+fails.
 
-Left for later phases, each to be measured first on the cold window: a public start (the
-numbers LEARN ends with on held-out public text, shipped as constants); this text's and the
-tape's long contexts as rows; sse's tables after the weave; recall of what was read; what
-knows applang, kept by measurement; keeping by the weave; networks as rows on a device that
-trains them. The lab's best reader joins all of them, 32-36% under the mix.
+Left for later phases, each to be measured first on the cold window: a cheaper logarithm (fx's
+costs twice the platform's, and the weave is four fifths of a reading; one read from a table
+changes the figures' last bits, so it ships with new golden figures of its own); a public
+start (the numbers LEARN ends with on held-out public text, shipped as constants); this text's
+and the tape's long contexts as rows; sse's tables after the weave; recall of what was read;
+what knows applang, kept by measurement; keeping by the weave; networks as rows on a device
+that trains them. The lab's best reader joins all of them, 32-36% under the mix.

@@ -26,6 +26,12 @@ use crate::{VOCAB, mix};
 /// The most bytes a writer draws again in the place of one refused.
 pub const REFUSALS: usize = 24;
 
+/// The least chance the cards' plain mix gives a byte for a writer to draw it. The weave
+/// hedges where a text surprises it (after `))) so it goes ` it gave the bytes past 127 a
+/// fifth of its chances, where the mix gave them 0.002%), and would else write bytes that
+/// no card expects and no text holds.
+pub const EXPECTED: f32 = 1e-5;
+
 /// A card the node keeps, where the text being written stands: a network, its working room,
 /// and where the block its last forward pass read begins (a judging writer's, which reads a
 /// text it knows a context at a time); or a way of looking.
@@ -231,7 +237,7 @@ impl<'a> Writer<'a> {
 
     /// `byte` is the next byte, given: the bits the weave spent on it, which learns from it,
     /// and the bits the mix spent, whose weights move.
-    pub(crate) fn read(&mut self, byte: u8) -> (f64, f64) {
+    pub fn read(&mut self, byte: u8) -> (f64, f64) {
         self.weave_here();
         let woven = self.weave.came(byte);
         let mixed = self.mix(byte);
@@ -311,23 +317,29 @@ impl<'a> Writer<'a> {
     /// [`Writer::draw`], among the bytes `allowed` lets follow the text so far: a byte it
     /// refuses is drawn again without it, [`REFUSALS`] times; then every byte left is judged
     /// and the likeliest it allows is written. None, and nothing written, if it allows none:
-    /// a dead end.
+    /// a dead end. Only a byte the cards' plain mix gives at least [`EXPECTED`] (or, where it
+    /// gives none that much, its likeliest) is drawn; the others are judged last, where
+    /// `allowed` lets none of those follow.
     pub fn draw_where(
         &mut self,
         heat: f32,
         rng: &mut Rng,
         allowed: &mut dyn FnMut(&[u8], u8) -> bool,
     ) -> Option<u8> {
-        let spread = self.spread();
+        let (spread, mixed) = (self.spread(), self.mixed());
+        let least = mixed[..256].iter().fold(0.0f32, |a, b| a.max(*b)).min(EXPECTED);
+        let expected = |b: usize| mixed[b] >= least;
         let sharpen = |p: &f32| match heat <= 0.0 {
             true => f64::from(*p),
             false => f64::from(*p).powf(1.0 / f64::from(heat)),
         };
-        let mut left: Vec<f64> = spread[..256].iter().map(sharpen).collect();
+        let weighed: Vec<f64> = spread[..256].iter().map(sharpen).collect();
+        let mut left: Vec<f64> =
+            (0..256).map(|b| if expected(b) { weighed[b] } else { 0.0 }).collect();
         for _ in 0..REFUSALS {
             let all: f64 = left.iter().sum();
             if all <= 0.0 {
-                return None;
+                break;
             }
             let most = (0..256).max_by(|&a, &b| left[a].total_cmp(&left[b])).unwrap_or(0);
             let mut at = if heat <= 0.0 { 0.0 } else { rng.unit() * all };
@@ -342,10 +354,14 @@ impl<'a> Writer<'a> {
             }
             left[usize::from(byte)] = 0.0;
         }
-        // Every byte left is judged, the likeliest first.
+        // Every byte left is judged, the likeliest first; then those no card expects.
         let mut rest: Vec<usize> = (0..256).filter(|b| left[*b] > 0.0).collect();
         rest.sort_by(|a, b| left[*b].total_cmp(&left[*a]));
-        let byte = rest.into_iter().find(|b| allowed(&self.text, *b as u8))? as u8;
+        let mut unexpected: Vec<usize> =
+            (0..256).filter(|b| !expected(*b) && weighed[*b] > 0.0).collect();
+        unexpected.sort_by(|a, b| weighed[*b].total_cmp(&weighed[*a]));
+        let mut judged = rest.into_iter().chain(unexpected);
+        let byte = judged.find(|b| allowed(&self.text, *b as u8))? as u8;
         self.write(byte);
         Some(byte)
     }

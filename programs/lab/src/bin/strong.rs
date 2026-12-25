@@ -309,7 +309,7 @@ fn main() {
                 if let Some(all) = &all {
                     let gave = &all[at * BYTES..(at + 1) * BYTES];
                     model = gave.iter().fold(0.0f32, |a, b| a.max(*b));
-                    let voice = writer.spread();
+                    let voice = writer.mixed();
                     let (v, m) = logs[..2 * BYTES].split_at_mut(BYTES);
                     let log = |p: &f32| f64::from(p.max(loom::card::LEAST)).ln();
                     v.iter_mut().zip(&voice).for_each(|(l, p)| *l = log(p));
@@ -322,7 +322,7 @@ fn main() {
                     let rows = &logs[j.from * BYTES..(j.from + n) * BYTES];
                     j.pool.read(rows, place, usize::from(*byte));
                 }
-                penned.push(writer.push(*byte) as f32);
+                penned.push(writer.read(*byte).1 as f32);
                 at += 1;
             }
         }

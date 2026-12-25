@@ -834,9 +834,15 @@ fn what_a_node_writes_is_held_to_the_language_where_it_begins_as_a_program() {
         assert!(text.len() <= begin.len() + WRITE && whole(&text), "{shown}");
         assert_eq!(wrote(&mut node, begin.as_bytes(), seed), text, "the same dice, the same text");
     }
-    // Begun as no program begins, it is held to nothing, and still writes.
-    let free = wrote(&mut node, b"))) so it goes ", 6);
-    assert!(free.len() > 20 && !whole(&free));
+    // Begun as no program begins, it is held to nothing, and still writes, and what it
+    // writes is text: bytes no card expects are never drawn.
+    for seed in 6..14 {
+        let free = wrote(&mut node, b"))) so it goes ", seed);
+        let shown = String::from_utf8_lossy(&free).into_owned();
+        assert!(free.len() > 20 && !whole(&free), "{shown}");
+        let plain = |b: &u8| b.is_ascii_graphic() || b" \n\t".contains(b);
+        assert!(std::str::from_utf8(&free).is_ok() && free.iter().all(plain), "{shown:?}");
+    }
 }
 
 #[test]
