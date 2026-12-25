@@ -23,7 +23,8 @@
 //!         | u64 steps | u64 sent | u64 got | u16 m, m (u64 name | u64 parent | str maker
 //!         | u32 steps | u32 params | str method) | u16 k, k (str maker | u64 bits) | str wrote
 //!         | u16 g, g u64 gave | u32 taped | u32 tape | u16 givers | u64 open_bits
-//!         | u64 open_counts | u32 open_judged | u16 open_cards
+//!         | u64 open_counts | u32 open_judged | u16 open_cards | u64 read | u32 read_judged
+//!         | u64 open_read | u32 open_read_judged
 //! ```
 //!
 //! Device 0 is this tab, the rest each linked tab in the order it joined. Counts (`chunks`,
@@ -34,7 +35,7 @@
 use crate::{Out, Reader};
 
 /// The format's version, a snapshot's first byte.
-pub const VERSION: u8 = 16;
+pub const VERSION: u8 = 17;
 /// A linked device's [`Bond::state`]: not reached (its tab closed, or not found yet), being
 /// reached (the link opening), here, or disconnected by this device (the link kept).
 pub const OFFLINE: u8 = 0;
@@ -114,6 +115,13 @@ pub struct Loom {
     pub open_counts: u64,
     pub open_judged: u32,
     pub open_cards: u16,
+    /// The figures, as the window's clock last asked for them (0 before): the bits the
+    /// node's weave spends reading the text it judges by, and the bytes read; and the open
+    /// node's, on the text every device holds out.
+    pub read: u64,
+    pub read_judged: u32,
+    pub open_read: u64,
+    pub open_read_judged: u32,
 }
 
 /// A card a node keeps: its name, the card it grew from (0: nothing), who made it (their
@@ -307,6 +315,7 @@ impl Snap {
             l.gave.iter().for_each(|n| _ = o.u64(*n));
             o.u32(l.taped).u32(l.tape).u16(l.givers);
             o.u64(l.open_bits).u64(l.open_counts).u32(l.open_judged).u16(l.open_cards);
+            o.u64(l.read).u32(l.read_judged).u64(l.open_read).u32(l.open_read_judged);
         }
         o.0
     }
@@ -432,10 +441,12 @@ impl Loom {
         let (taped, tape, givers) = (r.u32()?, r.u32()?, r.u16()?);
         let (open_bits, open_counts) = (r.u64()?, r.u64()?);
         let (open_judged, open_cards) = (r.u32()?, r.u16()?);
+        let (read, read_judged, open_read, open_read_judged) =
+            (r.u64()?, r.u32()?, r.u64()?, r.u32()?);
         #[rustfmt::skip]
         let loom = Loom { on, free, public, share, strangers, cores, bits, counts, judged, learned,
             steps, sent, got, cards, ledger, wrote, gave, taped, tape, givers, open_bits,
-            open_counts, open_judged, open_cards };
+            open_counts, open_judged, open_cards, read, read_judged, open_read, open_read_judged };
         Some(loom)
     }
 }

@@ -1449,3 +1449,63 @@ fn a_stranger_that_sends_much_holds_up_no_other_and_is_given_a_card_once() {
     w.settle();
     assert_eq!(parts(&w), 1, "a link that was not told of it");
 }
+
+#[test]
+fn the_figures_ride_the_windows_clock() {
+    use super::{FIGURE, WATCHED};
+    // A node answers each line a second after it was fed (five seconds where it was asked
+    // for its figures: a reading is long), and a window says it shows the loom every 20 s for
+    // the first two minutes. The open node has text to judge by from the tenth answer on. With
+    // `more`, the answers also keep cards now and then.
+    let run = |more: bool, watch: bool| {
+        let mut w = World::new(1, &[]);
+        let first = if watch { "watch" } else { "free on" };
+        assert!(w.devices[0].pool.loom(7, first, w.now));
+        w.tick();
+        let mut lines = Vec::new();
+        for k in 0..240u64 {
+            if watch && k < 120 && k % 20 == 0 {
+                assert!(w.devices[0].pool.loom(7, "watch", w.now));
+            }
+            let fed = w.devices[0].fed.last().map(|f| f.1.clone()).unwrap_or_default();
+            w.now += if fed.split(' ').any(|x| x == "v") { 5000 } else { 1000 };
+            let card = format!("card {k}");
+            let head = match more && k % 7 == 0 {
+                true => keeps(5000, &[card.as_bytes()]),
+                false => "20 5000 4000 6400 30000 20".to_string(),
+            };
+            let b = if k >= 10 { "b5200,5000,6100,4300,5000,77" } else { "b0,0,0,0,0,0" };
+            w.answer(0, &format!("{head} r3900,4000 {b}"));
+            let line = w.devices[0].fed.last().expect("its next line").1.clone();
+            let steps: u64 = line.split(' ').next().and_then(|n| n.parse().ok()).unwrap_or(0);
+            lines.push((w.now, line.split(' ').any(|x| x == "v"), steps));
+        }
+        (lines, w.devices[0].pool.loom.said.clone())
+    };
+    let moments = |lines: &[(u64, bool, u64)]| -> Vec<u64> {
+        lines.iter().filter(|l| l.1).map(|l| l.0).collect()
+    };
+    let (lines, said) = run(false, true);
+    let at = moments(&lines);
+    // None until the open node has text to judge by; then at once, and once in FIGURE ms at
+    // most and no later than a line after it, while the window was there; none once it has
+    // been gone WATCHED ms.
+    assert!(lines[..10].iter().all(|l| !l.1) && lines[10].1, "{:?}", &lines[..12]);
+    assert!(at.windows(2).all(|p| p[1] - p[0] >= FIGURE && p[1] - p[0] <= FIGURE + 6000));
+    let last_watch = lines[99].0;
+    assert!(at.iter().all(|t| *t < last_watch + WATCHED + 6000), "{at:?}");
+    assert!(at.len() >= 4 && lines[200..].iter().all(|l| !l.1), "{at:?}");
+    // At the same moments whatever the answers say of cards; and never with no window.
+    assert_eq!(moments(&run(true, true).0), at);
+    assert!(run(false, false).0.iter().all(|l| !l.1));
+    // The answer to a line that asked for figures, five seconds long, leaves the slice as it
+    // was (a reading would halve it); the others fit it.
+    for (k, l) in lines.iter().enumerate().filter(|l| l.1.1) {
+        assert_eq!(lines[k + 1].2, l.2, "the line after the one at {}", l.0);
+    }
+    assert!(lines.iter().skip(2).all(|l| l.2 == 20), "{:?}", &lines[..12]);
+    // And the figures reach what the window is shown.
+    let figures = (said.read, said.read_judged, said.open_read, said.open_read_judged);
+    assert_eq!(figures, (3900, 4000, 4300, 5000));
+    assert_eq!((said.open_bits, said.open_judged, said.open_counts), (5200, 5000, 6100));
+}

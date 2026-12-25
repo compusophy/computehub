@@ -23,7 +23,8 @@ alone; a nonprofit cooperative where you call its models in proportion to the ve
 problems your compute solved. Its model is the loom (`docs/loom.md`): cards (anything
 that gives the next byte a chance: counts, small networks, an open LLM, and ways of
 looking, a few bytes or a small program (a look) that say how to look, which each device
-fills from its own text) mixed by what they have predicted; devices share predictions,
+fills from its own text) mixed by what they have predicted, and read and written by a
+weave of them (their chances multiplied, each to a weight learned as it reads); devices share predictions,
 never weights; a node keeps a card only if its own mix then reads held-out text in fewer
 bits, and strangers are told only what a second node keeps that is given public text alone
 (the open loom: one figure on every device); a weak device adds by what only it knows (its text, given on purpose to the public
@@ -124,6 +125,7 @@ programs/    wasm32-wasip1 programs (dist/bin/), app language, dev crates
   circles/   the colony's first problem: search, exact check, its window
   loom/      the colony's model: cards, the mix, a node's rules, its window
   look/      its cards that are programs: their language, machine, dice
+  weave/     how a node reads: its cards' chances woven, weights learned
   clock/     the fractal shown: a face, a grandfather clock holding one, a shop
   terminal/  the Terminal; vt/ term/: its parser, screen model
   sh/ agent/ shell: editor, commands, jobs; AI coder

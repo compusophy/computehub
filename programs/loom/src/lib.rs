@@ -8,7 +8,9 @@
 //! costs it almost nothing. A node's [`mix`] weighs every card it holds by what that card has
 //! predicted so far: cards of any size, shape and maker mix, because only their chances meet,
 //! never their weights (pooling weights made the stronger device worse, twice: see
-//! `docs/loom.md`).
+//! `docs/loom.md`). A node keeps cards by that plain mix, and reads and writes by a weave of
+//! them ([`weave`]): their chances multiplied, each raised to a weight it learns as it reads,
+//! its figure the bits that weave spends on the text it judges by ([`Node::reading`]).
 //!
 //! Nobody is in charge and nothing is agreed on. Each node judges for itself, on text no honest
 //! card was trained on ([`tape`]): it keeps a card only if its own mix then reads that text in
@@ -44,7 +46,7 @@ pub mod write;
 
 pub use card::Card;
 pub use gift::Gift;
-pub use node::{Limits, Node};
+pub use node::{Limits, Node, Reading};
 pub use tape::Tape;
 pub use write::Writer;
 

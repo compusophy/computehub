@@ -1385,8 +1385,10 @@ device holds of its own. And no card is judged by what a gift taught a way of lo
 gift rule bounds what a text tells the plain counts of the held-out text, and a text
 written for a look could have told that look everything.
 
-The loom can write: a node's mix gives every next byte a chance as it gives each byte read
-one, and a text is drawn from them (`programs/loom/src/write.rs`). Its window takes a
+The loom can write: a node's weave gives every next byte a chance as it gives each byte read
+one, and a text is drawn from them (`programs/loom/src/write.rs`). A node keeps cards by
+their plain mix and reads and writes by a weave of them (`programs/weave`: their chances
+multiplied, each raised to a weight it learns as it reads). Its window takes a
 beginning and shows what the tab's own node writes on from it, held a byte at a time to
 applang's lexer and parser where it begins as a program can, with the language's word on the
 result: lines that read like code, a third of the time a whole program by its grammar, and

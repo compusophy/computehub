@@ -99,6 +99,12 @@ const WROTE: usize = 1200;
 /// A line a profile keeps of a card its open node keeps: `open `, then the card in hex. When
 /// the page loads again both nodes judge it anew.
 pub const OPEN: &str = "open ";
+/// The ms between two lines that ask the node for its figures (`v`: a reading by its weave,
+/// and the open node's), and how long after a window last said it shows the loom they are
+/// asked for: a little over two of its words. The clock is the window's: a figure is never
+/// asked for at a node's word, and never with no window to show it.
+pub const FIGURE: u64 = 30_000;
+pub const WATCHED: u64 = 45_000;
 /// The most names remembered of the cards strangers' tabs sent.
 const MET: usize = 8192;
 
@@ -120,10 +126,16 @@ pub enum Seed {
 /// links it has not judged, and those it is judging; every name this device has held or asked
 /// for; what each link is sending, the names each was offered or offered, and when each is next
 /// offered any; the node's last answer; the bytes of cards sent and got; and the node's slice:
-/// its steps, when it began, the name it was last told is its own, and the last seed.
+/// its steps, when it began, the name it was last told is its own, and the last seed. And when
+/// a window last said it shows the loom, when the node was last asked for its figures, and
+/// whether the line it works on asked for them or for a text (its answer is then longer than
+/// a slice, and says nothing of how long one takes).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Loom {
     pub window: u32,
+    watched: Option<u64>,
+    figured: Option<u64>,
+    figuring: bool,
     until: u64,
     renew: u64,
     pub cores: Option<u16>,
@@ -355,6 +367,8 @@ impl Loom {
     pub(crate) fn rest(&mut self) {
         (self.fed, self.shared, self.steps) = (0, 0, 0);
         self.who.clear();
+        // A new node's figures come at its first line a window is there for.
+        (self.figured, self.figuring) = (None, false);
         let way = |c: &&(u64, Vec<u8>)| self.method(c.0) && c.1.len() <= PUBLIC;
         let ways: Vec<u64> = self.cards.iter().filter(way).map(|c| c.0).collect();
         self.again.extend(ways);
@@ -444,7 +458,7 @@ impl Pool {
         let (word, rest) = what.split_once(' ').unwrap_or((what, ""));
         match (word, rest) {
             ("watch", "") => {
-                self.loom.window = window;
+                (self.loom.window, self.loom.watched) = (window, Some(now));
                 self.loom_want(now);
             }
             ("cores", n) => match num(n) {
@@ -786,6 +800,15 @@ impl Pool {
         dec(&mut next, l.steps.max(1));
         next.push(' ');
         dec(&mut next, l.chance);
+        // The figures, on the window's clock: while a window shows the loom, once in
+        // FIGURE ms, once the open node has text to judge by (a public fact).
+        let watched = l.watched.is_some_and(|t| now < t + WATCHED);
+        let due = l.figured.is_none_or(|t| now >= t + FIGURE);
+        let figures = watched && due && l.said.open_judged > 0;
+        if figures {
+            next.push_str(" v");
+            l.figured = Some(now);
+        }
         // Its name, at first and whenever it changes (a link said this device's id).
         if l.who != who {
             next.push_str(" w");
@@ -803,10 +826,12 @@ impl Pool {
         // This device's side, once the node has all its text: a text to write; and a card of
         // its person's devices to judge, once it said it has text to judge by (a node with
         // none refuses every card, and the card would be lost).
+        let mut write = false;
         if own && shared {
             if let Some(begin) = l.write.take() {
                 next.push_str(" s");
                 next.push_str(&sha::hex(begin.as_bytes()));
+                write = true;
             }
             let card = if l.said.judged > 0 { l.inbox.pop_front() } else { None };
             if let Some(card) = card {
@@ -830,12 +855,14 @@ impl Pool {
         if l.public {
             next.push_str(" j");
         }
-        l.since = now;
+        (l.since, l.figuring) = (now, figures || write);
         self.out.push(Act::Feed(pid, next));
     }
 
     /// The node's answer: what it reads now, the cards it keeps (those it made come with their
-    /// bytes) and whom its ledger credits. The next slice is as many steps as fill [`SLICE`] ms.
+    /// bytes) and whom its ledger credits, and its figures. The next slice is as many steps as
+    /// fill [`SLICE`] ms, but after a line that asked for figures or a text: a reading takes
+    /// longer than a slice, and would only halve the next.
     fn loom_said(&mut self, line: &str, now: u64) {
         let l = &mut self.loom;
         let lines = |l: &Loom| -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
@@ -849,16 +876,21 @@ impl Pool {
         let mut words = line.split(' ');
         let mut n = || words.next().and_then(|w| w.parse::<u64>().ok()).unwrap_or(0);
         let (trained, bits, judged, counts, learned, steps) = (n(), n(), n(), n(), n(), n());
+        let figured = std::mem::take(&mut l.figuring);
         if trained > 0 {
             (self.chunks, self.units) = (self.chunks + 1, self.units + trained);
             let took = now.saturating_sub(l.since).max(1);
             let fit = (trained * SLICE / took).clamp(trained / 2, trained * 2);
-            l.steps = fit.clamp(1, STEPS);
+            if !figured {
+                l.steps = fit.clamp(1, STEPS);
+            }
         }
         let (mut cards, mut ledger, mut made) = (Vec::new(), Vec::new(), Vec::new());
         // The open node's: what it reads at, the names of the cards it keeps, those its dice
-        // made; and the node's word on each gift.
-        let (mut open, mut opened, mut found) = ((0, 0, 0), Vec::new(), Vec::new());
+        // made; and the node's word on each gift. And the figures: the node's reading, and the
+        // open node's (its reading's digest is for tests).
+        let (mut open, mut opened, mut found) = ((0, 0, 0, 0, 0), Vec::new(), Vec::new());
+        let mut read = (0, 0);
         let mut gifts = Vec::new();
         for w in words {
             let Some((kind, rest)) = w.split_at_checked(1) else { continue };
@@ -880,7 +912,11 @@ impl Pool {
                 }
                 "b" => {
                     let mut n = || num(part()).0.unwrap_or(0);
-                    open = (n(), n(), n());
+                    open = (n(), n(), n(), n(), n());
+                }
+                "r" => {
+                    let mut n = || num(part()).0.unwrap_or(0);
+                    read = (n(), n());
                 }
                 "o" if opened.len() < SHOWN => {
                     opened.push(u64::from_str_radix(part(), 16).unwrap_or(0));
@@ -939,10 +975,13 @@ impl Pool {
         let (sent, got) = (l.said.sent, l.said.got);
         let (open_bits, open_counts) = (open.0, open.2);
         let (open_judged, open_cards) = (open.1.min(u32::MAX.into()) as u32, opened.len() as u16);
+        let bytes = |n: u64| n.min(u32::MAX.into()) as u32;
+        let (read, read_judged) = (read.0, bytes(read.1));
+        let (open_read, open_read_judged) = (open.3, bytes(open.4));
         #[rustfmt::skip]
         let said = pool::Loom { bits, counts, judged, learned, steps, sent, got, cards, ledger,
-            wrote: l.wrote.clone(), open_bits, open_judged, open_counts, open_cards,
-            ..pool::Loom::default() };
+            wrote: l.wrote.clone(), open_bits, open_judged, open_counts, open_cards, read,
+            read_judged, open_read, open_read_judged, ..pool::Loom::default() };
         l.said = said;
         // The cards a profile keeps are other ones: its lines are to be kept anew.
         if lines(l) != before {

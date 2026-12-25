@@ -282,6 +282,7 @@ dependencies = [
  "compusophy-sha",
  "compusophy-tiny",
  "compusophy-uiwire",
+ "compusophy-weave",
 ]
 
 [[package]]
@@ -497,6 +498,10 @@ dependencies = [
  "compusophy-kernel",
  "compusophy-vfs",
 ]
+
+[[package]]
+name = "compusophy-weave"
+version = "0.1.0"
 
 [[package]]
 name = "compusophy-wm"

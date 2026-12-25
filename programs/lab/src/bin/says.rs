@@ -5,9 +5,11 @@
 //! dice), and writes: three texts of 600 bytes, each begun as a text held out for testing
 //! begins (its first line), or all begun with BEGIN. HEAT 0 writes the likeliest byte each
 //! time; 0.7 draws by chance, surer than the chances say. It prints the bits a byte the node
-//! reads the test text at, then each text, what was given first between `[` and `]`; then, as
-//! a tab's node writes (from nothing, held to applang's lexer and parser), twenty texts: how
-//! many parse whole, how many also pass the check of names and types.
+//! reads the test text at, by its cards' plain mix and by its weave (carried from text to
+//! text); then each text, written by the weave from where the node's reading of its judged
+//! text ended, what was given first between `[` and `]`; then, as a tab's node writes (from
+//! nothing, held to applang's lexer and parser), twenty texts: how many parse whole, how many
+//! also pass the check of names and types.
 //! `KEEP=n` and `SEED=n` in the environment are the node's cards and its dice.
 
 #![forbid(unsafe_code)]
@@ -40,11 +42,14 @@ fn main() {
     let cards: Vec<Vec<f32>> = node.kept.iter().map(|k| node.chances(k, &test, &counted)).collect();
     let mut all: Vec<&[f32]> = vec![&counted];
     all.extend(cards.iter().map(Vec::as_slice));
+    let woven: f64 = node.reads_of(&test).iter().map(|r| r.0).sum();
     println!(
-        "{} bytes learned, {tries} tries, {} cards: {:.4} bits a byte on the test text",
+        "{} bytes learned, {tries} tries, {} cards: {:.4} bits a byte on the test text by the \
+         mix, {:.4} by the weave",
         node.learned(),
         node.kept.len(),
-        mix::bits(&all) / tested as f64
+        mix::bits(&all) / tested as f64,
+        woven / tested as f64
     );
     // How each of three test texts begins: its first line.
     let begins: Vec<Vec<u8>> = test
@@ -58,8 +63,9 @@ fn main() {
         })
         .collect();
     let mut rng = tiny::Rng::new(env("SEED").unwrap_or(0) + 11);
+    let reading = node.reading();
     for begin in begins {
-        let mut w = node.writer();
+        let mut w = node.writer_from(&reading);
         let given: f64 = begin.iter().map(|b| w.push(*b)).sum();
         (0..600).for_each(|_| _ = w.draw(heat, &mut rng));
         let wrote = String::from_utf8_lossy(&w.text()[begin.len()..]).into_owned();

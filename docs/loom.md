@@ -326,7 +326,10 @@ a measure, not a verdict.
 **The loom writes** (`programs/loom/src/write.rs`, `lab`'s `says`). Reading gives each byte
 that came a chance; writing gives every byte that could come next one, by the same counts,
 cards and mix, and draws. The bits a writer spends on a text it is given are the bits the
-node's mix spends reading it (a test holds them to a thousandth). After 1,500 tries on the
+node's mix spends reading it (a test holds them to a thousandth). Since 2026-12-24 a node
+reads and writes by its weave (below): the bits a writer spends on a text it is given are
+the bits the node's weave spends reading it, to the last bit, and what it draws teaches the
+weave nothing. After 1,500 tries on the
 laptop (1.110 bits a byte), begun with a comment and `state `, it writes:
 
 ```text
@@ -1466,3 +1469,111 @@ Known and left:
   text changes; a gift kept since has moved the plain counts under them a little (the
   tenth the rule allows) until then.
 - A card's maker is still what the card says.
+- The figures (below) are read on the window's clock, the device's own at every asking and
+  never skipped, so a card kept for its own text shows as no pause after it. A figure whose
+  ways of looking read no gift still moves with the counts' row, which knows the gifts kept:
+  fifteen honest gifts moved a test node's weave 1.54 times as much as its counts alone
+  (3.71% against 2.41%, `a_gift_moves_the_weave_little_more_than_the_counts`), inside the
+  tenth the gift rule allows the counts, and less than they moved a writer's weave over the
+  same text, whose ways of looking read the gifts too (4.52%).
+
+## Reading by a weave (2026-12-24)
+
+A node's mix sums its cards' chances, each weighed by what it gave lately. Summed, a card
+can only add where it is right; it cannot say "not that" where the others guess. labx (a
+scratch lab, one harness, a crate a way under trial) tried ways of joining a node's own
+rows, each read from a fresh start and judged on the text a tab's node judges by (40 chunks,
+68,068 bytes), then once on its test text (32 chunks, 54,295 bytes) and on 40 programs of
+another collection (63,125 bytes), carried from text to text. Bits a byte:
+
+| reader | judged | test | fresh |
+|---|---|---|---|
+| counts alone | 2.1344 | 2.0005 | 2.0728 |
+| the loom's mix | 1.4203 | 1.3876 | 1.4102 |
+| a product of the rows, rate 0.001 | 1.3636 | 1.3382 | 1.3537 |
+| LEARN (the weave) | 1.2748 | 1.2396 | 1.2427 |
+| the lab's best, every reader (22 times the time, 109 MB more) | 0.9137 | 0.8771 | 0.8374 |
+
+A tab reads its figure cold: the first judged chunks in their names' order until 5,000
+bytes (5,470 bytes, four chunks). On the first three, from a fresh start, LEARN read 1.3695
+against the mix's 1.4922 (8.2% fewer); its plain step alone, 1.4088; everything forgotten at
+each chunk, 1.3890; without homing, 1.3801.
+
+**What shipped** (`programs/weave`, `Node::reading`). LEARN, as measured: before each byte
+the weave is given the node's counts' row and each kept card's, in their names' order. It
+makes two rows more of them (their sum, weighed by what each gave lately, and the most any
+gives), raises every row over a floor of its own to a weight it learns, multiplies them
+with a learned constant for each byte, and learns from the byte that came: the weights by a
+plain step and a second-order one drawn home to their long-run average, the floors and the
+constants down their slopes. 526 numbers with thirteen rows. It sees rows and bytes and can
+name nothing else (a crate of its own: the compiler holds that), begins from the same
+numbers at every reading and keeps nothing, so a figure is made of what the node holds now.
+
+**The mix keeps; the weave reads.** Cards are kept, credited and told by the plain mix,
+unchanged, its keep rule and ledger and gift verdicts to the last bit: every labx figure was
+measured on cards the mix kept, it costs no tries, and the open node's keep rule, which two
+reviews passed and which is all a stranger is told, stays as it was. The window's title is
+the weave's figure, and beside it what the cards' plain mix and counting alone read the
+same text at. Keeping by the weave is a later phase, measured first and reviewed for the
+open node before it ships.
+
+**Ways of looking read no gift.** The mix judges a card by counts no gift is in. The weave
+reads by the same: each kept way of looking holds what the judged text sees of its counts
+from before the gifts are folded in (`Kept::seen`, copied slot by slot, so it reads alike to
+the last bit), remade wherever the judged chances are, never by a gift kept later. A text
+written for a look (the held-out text with a space after every byte) moved the figure 2.6%
+the wrong way, by the counts' row alone, where a live writer's reading fell 31%.
+
+**The floats.** A figure is set beside other devices', so the weave uses only IEEE's basic
+operations, a square root, a floor, and a logarithm and exponential of its own (`fx`), in
+loops of a fixed order; the rows of the counts and of the ways of looking are made from
+integer counts, and rows go in their names' order. The same rows and bytes give the same
+bits natively and in every browser (wasm has no fused multiply-add, and Rust makes none).
+caps.sh fails the build on any std float function whose last bits the platform's library
+decides (every one std has, called as a method, by `f64::` or by `<f64>::`; it first tries
+itself on a line of each), a fused multiply-add or other intrinsic, shared mutable state, a
+hash map, a clock or any dependency in the crate. The weave and labx's own arithmetic (the
+platform's ln and exp) read a test stream 2e-14 bits apart on a byte at most. Two things
+this does not reach. A network's row (a device's own node only: the open node keeps none,
+and a stranger's network is never taken) comes from its forward pass, which uses the
+platform's exp and tanh, so a device's own figure with a network kept may differ in its
+last bits natively and in a browser: only the open figure is promised alike on every
+device. And which cards a node keeps is the plain mix's, with the platform's log2, as are
+the gift verdicts, unchanged: at an exact tie two devices could keep differently, and then
+read different figures; holding the same, they read the same.
+
+**The clock.** A reading is long, so it is made only when asked: while a window has said
+within 45 s that it shows the loom, once the open node has text to judge by, the pool asks
+for the figures once in 30 s (`v`), at the node's next line. The node reads at every such
+line and at every text it is asked to write, never skipped; the open node only where what
+it holds changed (`Node::key`, all of it public). Never at a node's event: a card kept for a
+device's own text must not show as a longer line after it, the pause the open loom's first
+review closed. What still shows is how busy a device is, which this page already accepts:
+a reading's length follows how many cards a node keeps before it is full, its networks and
+its window, as every try's cost already does.
+
+**Measured** (`lab`'s `weaves web/tape/seed.txt`, the PC, natively; the node labx measured:
+the page's seed, 240 tries by the dice 7, twelve cards). The window: the weave 1.3762 bits a
+byte, the mix 1.4989, 8.19% fewer. Every held-out chunk read as labx read them, one weave
+carried: judged 1.2748 against the mix's 1.4203 (10.24% fewer), test 1.2396 against 1.3876
+(10.66%), labx's figures to the fourth decimal. The window's six ways of looking that read
+all the text hold 995 KB of counts for it (100 to 230 KB each). A reading took 0.94 s (171
+us a byte: 33 for the rows, 138 for the weave) and 1.54 s with the machine busy; labx's
+LEARN took 47 us a byte, and most of the difference is the weave's own logarithm and
+exponential (17.8 and 19.3 ns against the platform's 7.9 and 7.6). Not yet seen: a reading
+as wasm (in a browser and under WASI, which decides whether the figures come every 30 s or
+every 60), and the laptop's runs of the plan's shipping gate.
+
+**Writing.** A text asked of a node is drawn from its weave, which begins where the node's
+reading ended and learns from how the text begins, never from what it draws. Held to the
+language it writes whole programs as before. Begun as no program begins, the weave hedges:
+after `))) so it goes ` a writer from the node's reading gives the bytes past 127 from 5% to
+22% of its chances, where the mix gave them 0.002%, since the surprise drives the sum of its
+weights from 1.6 to 0.16 (from the fixed start, one surprising byte turns them negative), so
+a free text has bytes that are no text's. `says` before and after is to measure it.
+
+Left for later phases, each to be measured first on the cold window: a public start (the
+numbers LEARN ends with on held-out public text, shipped as constants); this text's and the
+tape's long contexts as rows; sse's tables after the weave; recall of what was read; what
+knows applang, kept by measurement; keeping by the weave; networks as rows on a device that
+trains them. The lab's best reader joins all of them, 32-36% under the mix.
