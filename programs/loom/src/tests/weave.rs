@@ -319,13 +319,28 @@ fn writing_starts_warm_only_from_its_own_cards() {
     assert_eq!(write(&mut node.writer_from(&reading), 3), write(&mut node.writer(), 3));
     node.kept.pop();
     assert_eq!(write(&mut node.writer_from(&reading), 3), warm);
+    let held = node.kept.len();
     let gone = node.kept.remove(0);
     assert_eq!(write(&mut node.writer_from(&reading), 3), write(&mut node.writer(), 3));
     node.hold(sent(FOUND[9]));
-    assert!(
-        node.kept.len() == reading.names.len() && node.kept.iter().all(|k| k.name != gone.name)
-    );
+    assert!(node.kept.len() == held && node.kept.iter().all(|k| k.name != gone.name));
     assert_eq!(write(&mut node.writer_from(&reading), 3), write(&mut node.writer(), 3));
+    // The cards it read by again: warm again.
+    node.kept.pop();
+    node.kept.insert(0, gone);
+    assert_eq!(write(&mut node.writer_from(&reading), 3), warm);
+    // Nor from a reading of the same cards by another node, over other text, nor from its
+    // own made before it learned more: that weave learned on other rows.
+    let mut other = Node::new("b", Limits { keep: 6, ..LIMITS }, 3, 1);
+    other.looks = true;
+    (300..500).for_each(|i| other.learn(&named(i)));
+    node.kept.iter().for_each(|k| other.hold(k.card.clone()));
+    let theirs = other.reading();
+    assert_eq!(write(&mut node.writer_from(&theirs), 3), write(&mut node.writer(), 3));
+    (500..520).for_each(|i| node.learn(&named(i)));
+    assert_eq!(write(&mut node.writer_from(&reading), 3), write(&mut node.writer(), 3));
+    let now = node.reading();
+    assert_ne!(write(&mut node.writer_from(&now), 3), write(&mut node.writer(), 3));
 }
 
 #[test]

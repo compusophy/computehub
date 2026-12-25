@@ -303,9 +303,9 @@ pub fn wrote(node: &mut Node, begin: &[u8], seed: u64) -> Vec<u8> {
     written(node, &reading, begin, seed)
 }
 
-/// [`wrote`], by a weave that begins where `reading` ended, if it read by the cards `node`
-/// keeps ([`Node::writer_from`]). The beginning teaches it, as any text given; what it draws
-/// does not.
+/// [`wrote`], by a weave that begins where `reading` ended, if it was `node`'s reading of
+/// what it holds now ([`Node::writer_from`]). The beginning teaches it, as any text given;
+/// what it draws does not.
 ///
 /// Where `begin` is how an applang program can begin (nothing is), the writing is held to
 /// the language: only a byte that its lexer takes and after which its parser finds no error in

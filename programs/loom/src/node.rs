@@ -232,13 +232,14 @@ impl Kept {
 /// A node's figure ([`Node::reading`]): the bits its weave spends on the text it judges by,
 /// that text's bytes, and the digest of the bits it spent on each byte ([`Weave::digest`]: two
 /// readings with one digest spent the same on every byte); and, for a writer to begin where
-/// it ended ([`Node::writer_from`]), the cards it read by and what its weave learned.
+/// it ended ([`Node::writer_from`]), the key of what the node held ([`Node::key`]) and what
+/// its weave learned.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reading {
     pub bits: f64,
     pub bytes: usize,
     pub digest: u64,
-    pub(crate) names: Vec<u64>,
+    pub(crate) key: u64,
     pub(crate) learned: Learned,
 }
 
@@ -477,11 +478,6 @@ impl Node {
         order
     }
 
-    /// The names of the cards this node keeps, in that order.
-    pub(crate) fn names(&self) -> Vec<u64> {
-        self.order().iter().map(|&i| self.kept[i].name).collect()
-    }
-
     /// This node's figure: the bits its weave spends on the judged text, given its counts'
     /// row and then each card's, in their names' order, before each byte, and learning from
     /// each byte as it comes (see the top). The weave begins at its fixed start, the chunks
@@ -491,8 +487,8 @@ impl Node {
     pub fn reading(&mut self) -> Reading {
         self.settle();
         let node = &*self;
-        let names = node.names();
-        let mut weave = Weave::new(1 + names.len());
+        let key = node.key();
+        let mut weave = Weave::new(1 + node.kept.len());
         let mut bits = 0.0;
         for w in &node.judge {
             let mut judging = node.judging(w);
@@ -504,7 +500,7 @@ impl Node {
             weave.end();
         }
         let (digest, learned) = (weave.digest(), weave.learned());
-        Reading { bits, bytes: node.own.len(), digest, names, learned }
+        Reading { bits, bytes: node.own.len(), digest, key, learned }
     }
 
     /// For each of `windows` in turn, the bits this node's weave spends on it, carried from
@@ -532,7 +528,9 @@ impl Node {
     /// What this node's reading is made of, as one number (FNV-1a): the cards it keeps, in
     /// their names' order, each with the cards whose lent counts it holds; the names of the
     /// chunks it holds; the gifts it keeps; which of their chunks are its own too; and the
-    /// texts lent it. Two nodes with one key make the same reading.
+    /// texts lent it. Two nodes with one key make the same reading: so a writer begins where
+    /// a reading of the same key ended ([`Node::writer_from`]), and the open node's reading is
+    /// made only when its key changed ([`crate::member`]).
     pub fn key(&self) -> u64 {
         let mut parts = Vec::new();
         let order = self.order();

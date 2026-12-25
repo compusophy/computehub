@@ -106,11 +106,13 @@ impl Node {
         self.live(Weave::new(rows))
     }
 
-    /// A writer whose weave begins where `reading` ended, if that read by the cards this node
-    /// keeps now; else at its fixed start, as [`Node::writer`]'s.
+    /// A writer whose weave begins where `reading` ended, if that was this node's reading of
+    /// what it holds now (the same [`Node::key`]: not another node's, though it keep the same
+    /// cards, nor one made before this node learned, kept, let go or was given anything);
+    /// else at its fixed start, as [`Node::writer`]'s.
     pub fn writer_from(&mut self, reading: &Reading) -> Writer<'_> {
         self.settle();
-        let weave = match reading.names == self.names() {
+        let weave = match reading.key == self.key() {
             true => Weave::from(&reading.learned),
             false => Weave::new(1 + self.kept.len()),
         };
