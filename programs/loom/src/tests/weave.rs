@@ -247,6 +247,67 @@ fn a_reading_is_made_of_what_the_node_holds_now() {
 }
 
 #[test]
+fn the_key_moves_with_all_a_reading_is_made_of() {
+    use crate::card::{Body, Table};
+    use crate::way::Way;
+    // Each of these moves what a node reads by while the cards it keeps and the chunks it
+    // holds stay as they were: a text held as a gift, not as its own; a gift's chunk its own
+    // text too; a text lent it; counts lent for a card it keeps, folded into it. Each time its
+    // key moves as well: the open node is read anew only where its key moved, and a writer
+    // begins warm only from a reading of the same key.
+    let look = sent(FOUND[2]);
+    let given: Vec<u8> = (7000..7004).flat_map(named).collect();
+    let gift = Gift::new("id9 A stranger", &given).expect("a text");
+    let node = |lent: Vec<Vec<u8>>| {
+        let mut n = Node::new("n", Limits { keep: 6, ..LIMITS }, 3, 1);
+        (0..240).for_each(|i| n.learn_public(&named(i)));
+        n.lent = lent;
+        n
+    };
+    let state = |n: &mut Node| (n.reading().digest, n.key());
+    let chunks = |n: &Node| n.tape.chunks.keys().copied().collect::<Vec<u64>>();
+    let moved = |a: (u64, u64), b: (u64, u64), what: &str| {
+        assert_ne!(a.0, b.0, "{what}: the reading did not move");
+        assert_ne!(a.1, b.1, "{what}: the reading moved and the key did not");
+    };
+    // The same text as its own, and as a gift kept: the same chunks, the same card.
+    let (mut own, mut gifted) = (node(Vec::new()), node(Vec::new()));
+    own.learn(&given);
+    assert!(gifted.take_if(&gift, |_| true));
+    own.hold(look.clone());
+    gifted.hold(look.clone());
+    assert_eq!(chunks(&own), chunks(&gifted));
+    moved(state(&mut own), state(&mut gifted), "a gift, not its own text");
+    // Then that text its own too: the gift is kept, and its chunk is read as its own.
+    let before = (state(&mut gifted), chunks(&gifted), gifted.gifts.clone());
+    gifted.learn(&given);
+    assert_eq!((chunks(&gifted), gifted.gifts.clone()), (before.1, before.2));
+    moved(before.0, state(&mut gifted), "a gift's chunk its own too");
+    // A text lent it, which its ways of looking count with its own.
+    let mut lent = node(vec![(8000..8040).flat_map(named).collect()]);
+    lent.learn(&given);
+    lent.hold(look.clone());
+    assert_eq!(chunks(&lent), chunks(&own));
+    moved(state(&mut own), state(&mut lent), "a text lent");
+    // A card with counts lent, and more lent for its look by another, folded into it.
+    let way = Way::of(&look).expect("a way of looking");
+    let Body::Look(seeing) = &look.body else { unreachable!("a look") };
+    let lends = |texts: Vec<Vec<u8>>, maker: &str| {
+        let table = Table::of(&way.count(texts.iter()), usize::MAX).expect("counts");
+        let body = Body::Lent(seeing.clone(), table);
+        Card { parent: 0, maker: maker.into(), steps: 0, body }
+    };
+    let mut folding = node(Vec::new());
+    folding.learn(&given);
+    folding.hold(lends((9000..9040).map(named).collect(), "id1 B"));
+    let before = state(&mut folding);
+    let judged: Vec<Vec<u8>> = folding.tape.of(Use::Judge).map(|c| c.1.clone()).collect();
+    assert!(folding.hear(lends(judged, "id2 C")));
+    assert!(folding.kept.len() == 1 && folding.kept[0].with.len() == 1);
+    moved(before, state(&mut folding), "counts lent, folded into a card");
+}
+
+#[test]
 fn reading_and_writing_change_nothing_kept() {
     // Two nodes with one seed try the same ways of looking; one also reads and writes after
     // each try. They end alike, to the last bit of what the mix reads.
