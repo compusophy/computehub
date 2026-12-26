@@ -1681,8 +1681,9 @@ had gained. Qwen2.5-Coder-0.5B on a processor, no looks:
 | bits a byte | node | 0.5B alone | the two, summed | multiplied | fewer | of the exact gain |
 |---|---|---|---|---|---|---|
 | judged, 40 texts (68 KB) | 1.328 | 0.878 | 0.779 | 0.740 | 15.7% | 110% |
+| tested, 32 texts (54 KB) | 1.321 | 0.886 | 0.782 | 0.742 | 16.2% | 110% |
 
-All 40 read better together than by the model alone. The records take 40 bytes a byte of text,
+All 72 read better together than by the model alone. The records take 40 bytes a byte of text,
 and one token in two hundred is left to the escape. Looks are worth about half a point more
 (18.1% for 17.6% on the first five texts) for 9% more passes. The first way, by lists of tokens,
 read the same 40 at 13.7% fewer and the 32 tested texts at 14.8%.
@@ -1727,6 +1728,11 @@ reads up to four chunks of the person's own held-out text too. That text goes to
 shares the model and no other, and that tab forgets it once it is read (the model's own server
 may hold the last one until it reads something else); the records of the seed's chunks are kept,
 for the next device that asks. The node keeps no card for the model's sake and says nothing of it.
+In two linked tabs on one machine, the 0.5B on its processor: 0.748 bits a byte together on the
+5.8 KB only tested on, where the model alone spent 0.845 and the node, minutes old, 1.291, 11.5%
+fewer; on a page of prose of the person's own, where that node had learned only the seed's
+programs, 1.704 against 1.703: nothing. Turned off in the middle of that page, the switch
+stopped the model within a second.
 
 **A reader who wrote none of it** went through it before it shipped, driving the code from a crate
 of its own. No way was found for a stranger to get a text, a record or a figure, or to cause a

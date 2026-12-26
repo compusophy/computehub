@@ -635,7 +635,8 @@ fn a_tab_shares_its_model_once_checked_and_a_linked_tab_asks_it_and_hears_it_wri
     b.pool.linked(1, true, 0);
     // B shares its server: checked first, then said in its Hello.
     b.pool.serve("http://localhost:8080/");
-    assert_eq!(b.pool.shared.note, "Reaching http://localhost:8080");
+    let asks = "Reaching http://localhost:8080. If your browser asks, let this page";
+    assert_eq!(b.pool.shared.note, asks);
     serve(&mut b, STREAM, 200);
     assert!(b.pool.shared.note.is_empty() && b.pool.me.tok == 561);
     talk(&mut a, &mut b, 1);

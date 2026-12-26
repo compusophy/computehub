@@ -202,7 +202,8 @@ impl Pool {
             self.shared.note = "Only a server on this device: http://localhost and its port".into();
             return self.said_model();
         }
-        self.shared.note = ["Reaching ", url].concat();
+        // (Chrome asks, once, before a page of the web reaches a server on this device.)
+        self.shared.note = ["Reaching ", url, ". If your browser asks, let this page"].concat();
         self.shared.due = true;
         self.check();
     }
