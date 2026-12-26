@@ -64,6 +64,7 @@ fn what_the_loom_gives_shares_or_joins_waits_for_a_yes() {
             Button(view::CORES + 1, "1"),
             Switch(view::FREE, free),
             Switch(view::SHARE, share),
+            Switch(view::READ, share),
         ];
         widgets.extend(public.map(|on| Switch(view::PUBLIC, on)));
         made("loom", &widgets)
@@ -80,6 +81,12 @@ fn what_the_loom_gives_shares_or_joins_waits_for_a_yes() {
     let shares = "it shares the text this device learns from, the text files of your home \
                   folder, with the devices linked to it, off the device. Go ahead?";
     assert!(asks(&t, &click(view::SHARE)).unwrap().ends_with(shares));
+    let reads = "it has a language model read a few pages of this device's own text files: they \
+                 go to the linked device that shares it, off the device. Go ahead?";
+    assert!(asks(&t, &click(view::READ)).unwrap().ends_with(reads));
+    // (Scrolled half out of view, how it stands unseen, it asks all the same.)
+    let half = made("loom", &[Button(view::READ, "")]);
+    assert!(asks(&half, &click(view::READ)).is_some());
     let joins = "it joins the public loom: this tab links to other people's devices, which see \
                  this device's network address, and ways of looking and the texts people gave \
                  to everyone cross between them, never a file you did not give. Go ahead?";
@@ -95,7 +102,8 @@ fn what_the_loom_gives_shares_or_joins_waits_for_a_yes() {
     // Turned off they send nothing more. Let loose while joined, the device joins again at
     // every load: that asks, and so does joining while let loose, saying so.
     let t = loom(false, true, Some(true));
-    assert_eq!([view::SHARE, view::PUBLIC].map(|id| asks(&t, &click(id))), [None, None]);
+    let off = [view::SHARE, view::READ, view::PUBLIC];
+    assert_eq!(off.map(|id| asks(&t, &click(id))), [None, None, None]);
     let again = "it keeps the loom going with every window closed, so this device joins the \
                  public loom again by itself each time the page loads. Go ahead?";
     assert!(asks(&t, &click(view::FREE)).unwrap().ends_with(again));
@@ -109,7 +117,9 @@ fn what_the_loom_gives_shares_or_joins_waits_for_a_yes() {
                   itself each time the page loads. Go ahead?";
     assert!(asks(&loom(false, false, None), &click(view::FREE)).unwrap().ends_with(unseen));
     // The model is told these ask by themselves.
-    assert!(SYSTEM.contains("the Loom's Give it, Share and Join, Pool's Link, Share and Ask"));
+    let asks = "the Loom's Give it, Share, Join and Let my devices' models read, Pool's Link, \
+                Share and Ask) ask the user themselves";
+    assert!(SYSTEM.contains(asks));
 }
 
 #[test]

@@ -1224,6 +1224,14 @@ fn shown_to_a_stranger(own: bool) -> (Vec<(u64, Msg)>, String) {
             let looks = ["see first, last @tape", "see prev, word @here", "see last & 255 @tape"];
             kept(&mut w, &looks);
         }
+        // A model of its person's has read what it holds out of all that, and reads it again
+        // as another model would a while later: megabytes of lists for its node.
+        if own && (second == 40 || second == 80) {
+            let l = &mut w.devices[1].pool.loom;
+            l.common(b"");
+            l.voice.rest();
+            l.voice.all_read(&l.texts);
+        }
         // The node answers the line it was last fed.
         let d = &mut w.devices[1];
         if d.fed.len() > answered {
@@ -1265,6 +1273,7 @@ fn a_stranger_is_told_the_same_whatever_a_device_holds_of_its_own() {
     assert!(held.lines().any(|l| both(&l)), "a stranger's card waits on no text of the device's");
     assert_eq!(words(&fed, "o"), words(&held, "o"));
     assert_eq!(words(&fed, "g"), words(&held, "g"));
+    assert!(words(&fed, "m") == 0 && words(&held, "m") >= 20, "{}", words(&held, "m"));
 }
 
 #[test]

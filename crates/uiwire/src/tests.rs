@@ -819,6 +819,19 @@ fn the_meshs_snapshots_and_frames_come_back_whole() {
         read_judged: 5470,
         open_read: 7016,
         open_read_judged: 5471,
+        pair: crate::pool::Pair {
+            by: "a model on b".into(),
+            why: "Its server is gone".into(),
+            near: true,
+            own: false,
+            done: 5472,
+            all: 11_315,
+            passes: 2190,
+            ms: 77_000,
+            judged: crate::pool::Read { bytes: 5473, node: 7000, model: 4400, pair: 4000 },
+            tested: crate::pool::Read { bytes: 5845, node: 7001, model: 4401, pair: 4001 },
+            held: crate::pool::Read { bytes: 9, node: 8, model: 7, pair: 6 },
+        },
         ..Default::default()
     };
     let job = Job {

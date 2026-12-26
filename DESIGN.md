@@ -1856,17 +1856,17 @@ keeping one is fitness.
 **The plan** (2026-12-26, after compusophy's "you can code now, but we should have a coherent
 plan"). One question at a time, each step shown before the next is begun, no dependency added:
 
-1. **The pair: a weak device beside a strong model, live.** The thesis, seen by a person: a linked
-   device that runs an open model reads a text, a phone's or a laptop's node joins it, and the
-   Loom window says what the model reads alone and what the two read together (Ψ is the one over
-   the other). Measured offline it holds, and it is small where the model has seen what every
-   device has: 2.9% fewer bits than a 7B shown the seed, an eighth or more off one shown nothing.
-   - The code that joins them is written (`programs/loom/src/pair.rs`; `docs/loom.md`, "The
-     pair"), each way of reading proven a code by adding up a small world.
-   - Then the gate, offline: a real model's lists for the held-out texts, joined with a real
-     node by that code. It goes on only if the pair keeps 70% of what exact chances gave.
-   - Then the link's messages, the window, and a review by someone who wrote none of it: a
-     person's own text goes to their own devices only, and only when they say so.
+1. **The pair: a weak device beside a strong model, live.** Built (2026-12-26; `docs/loom.md`,
+   "The pair"). The thesis, seen by a person: a linked device that runs an open model reads a
+   text, a phone's or a laptop's node joins it, and the Loom window says what the model reads
+   alone and what the two read together (Ψ is the one over the other). The two spend
+   fewer bits than the better one where the model was not shown what the device knows: an eighth
+   to a sixth fewer on the seed's held-out text, 3 to 6% on prose only the device holds. Shown
+   the seed, a 7B still gains 3%; shown others of the device's own notes, nothing (step 3).
+   What crosses the link is, for each place in each token, the model's chances of a stop and of
+   each next byte, a pass a token; the way of reading is proven a code by adding up a small world,
+   and someone who wrote none of it reviewed the link before it shipped. A person's own text
+   goes to their own devices only, and only when they say so.
 2. **The two write together**, and then any number of models, each heard only where it pays.
 3. **A better node.** Beside a strong model the node's reader decides what a weak device is worth:
    the lab's best takes 6.2% off the 7B shown the seed, where a node's mix takes 2.9%.

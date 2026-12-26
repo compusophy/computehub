@@ -65,6 +65,9 @@ pub enum Act {
     Post { url: String, body: String },
     /// Get what the model's server says of itself (its `/props`): [`Pool::props`] hears it.
     Get(String),
+    /// Ask that server something else, as request `ask`: [`Pool::gathered`] hears the answer
+    /// whole ([`crate::model::read`]).
+    Gather { url: String, body: String, ask: u32 },
 }
 
 /// What a tab has to lend ([`Msg::Hello`]), and its id: the start of its pinned key, which the
@@ -107,6 +110,8 @@ pub struct Peer {
     pub heard: u64,
     /// A stranger's tab, met in the public place ([`crate::hub`]): only cards cross its link.
     pub public: bool,
+    /// A stranger's last ping: answered with the next second, once.
+    pinged: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -290,6 +295,7 @@ impl Pool {
     pub fn unlinked(&mut self, link: u32, now: u64) {
         self.peers.retain(|p| p.link != link);
         self.lost(link);
+        self.reads_lost(link);
         self.loom_unlinked(link);
         if let Some(j) = &mut self.job {
             for i in (0..j.state.len()).rev() {
@@ -738,9 +744,21 @@ impl Pool {
             Msg::Ask { ask, text } => self.write(link, ask, &text),
             Msg::Words { ask, text } => self.words(link, ask, &text),
             Msg::Answered { ask, tok, why } => self.finished(link, ask, tok, why),
+            // A text of this person's own is read for their own devices, and by them: no
+            // stranger's asks or answers here (nor do these cross its link: `Msg::public`).
+            Msg::Read { .. } | Msg::Chances { .. } | Msg::Spent { .. } if p.public => {}
+            Msg::Read { form, ask, text } => self.read(link, form, ask, text, now),
+            Msg::Chances { ask, at, part } => self.pair_chances(link, ask, at, &part, now),
+            Msg::Spent { ask, nats, passes, ms, why } => {
+                self.pair_spent(link, ask, nats, (passes, ms), &why, now);
+            }
             // The hub's own (bonds).
             Msg::Bond { .. } | Msg::Unbond => {}
             Msg::Stats { workers, busy, chunks, units } => p.stats = (workers, busy, chunks, units),
+            // A stranger's is answered on this tab's own clock: answered as it comes, a hundred
+            // a second would time all the pool does, to the millisecond (a model's answers
+            // taken in, each with thousands of chances, say that one is near).
+            Msg::Ping { t } if p.public => p.pinged = Some(t),
             Msg::Ping { t } => self.out.push(Act::Send(link, Msg::Pong { t })),
             Msg::Pong { t } => p.rtt = (now as u32).wrapping_sub(t),
             Msg::Probe { last, back, fill } => {
@@ -836,7 +854,7 @@ impl Pool {
     pub fn due(&self) -> Option<u64> {
         let tick = (!self.peers.is_empty() || !self.workers.is_empty()).then_some(self.next_tick);
         let test = self.test.as_ref().and_then(Test::due);
-        tick.into_iter().chain(test).min()
+        tick.into_iter().chain(test).chain(self.reads_due()).min()
     }
 
     /// Each second: stats to the links, a ping every other, an ask, and idle workers' end.
@@ -846,6 +864,7 @@ impl Pool {
             t.tick(now, &mut self.out);
             self.tested();
         }
+        self.tend_reads(now);
         if now < self.next_tick {
             return;
         }
@@ -856,6 +875,10 @@ impl Pool {
         for link in silent {
             self.out.push(Act::Unlink(link));
             self.unlinked(link, now);
+        }
+        for p in &mut self.peers {
+            let pong = p.pinged.take().map(|t| Act::Send(p.link, Msg::Pong { t }));
+            self.out.extend(pong);
         }
         let busy = self.working();
         let workers = self.workers.len() as u16;
@@ -923,7 +946,8 @@ impl Pool {
                 busy: p.stats.1,
                 chunks: p.stats.2,
                 units: p.stats.3,
-                rtt: p.rtt,
+                // (A stranger's tab answers a ping when its next second comes.)
+                rtt: if p.public { pool::UNKNOWN } else { p.rtt },
                 tx: p.tx,
                 rx: p.rx,
                 up: p.up,

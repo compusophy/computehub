@@ -9,6 +9,10 @@
 //! a run cut short goes on. PRIMER is a text the model is shown first. With `REST=1` it rests
 //! after each pass as long as the pass took.
 //!
+//! `served looks HOST HELD OUT [PRIMER]`: for the texts already read so, a pass more at each place
+//! inside a token where the list gave the token [`LOOKED`] or more to end, as though it had
+//! (`OUT/<file>.looks`): what the pair needs to read a byte before it is told of a stop.
+//!
 //! `served score SEED TRIES OUT CARDS`: a node as a tab has it (as `strong` makes it) reads each
 //! text there is a list for, beside the model. For lists of so many tokens, those under so small
 //! a chance left out, it says the bits a byte of the node, of the model by its lists, and of the
@@ -20,13 +24,14 @@
 
 #![forbid(unsafe_code)]
 
+use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use coder::json::{Json, quote};
-use loom::pair::{Bits, Lists, Pair, record, used};
+use loom::pair::{Bits, Lists, Pair, Place, SAID, record, used};
 use loom::tape::Use;
 use loom::{Node, mix};
 
@@ -36,11 +41,13 @@ const BREAK: &str = "\n\u{c}\n";
 /// after it Qwen2.5-Coder-0.5B, which begins with none, spent 1,028 bits where it spends 733
 /// after nothing and 738 after a line's end.)
 const START: &str = "\n";
-/// The most tokens asked of the server before each token.
-const ASKED: usize = 256;
-/// The lists tried: how many tokens named, and the least chance of one named.
-const NAMED: [usize; 3] = [16, 32, 64];
-const FAINT: [f64; 3] = [1e-3, 1e-4, 1e-5];
+/// The tokens asked of the server before each token, unless `ASKED` says another number.
+const ASKED: usize = 4096;
+/// The least chance of one that is kept in the files (a tab keeps all it is sent).
+const DUST: f64 = 1e-8;
+/// The least chance of a stop looked at, and those the pair is tried with (over 1: no looks).
+const LOOKED: f64 = 0.02;
+const UNSURE: [f64; 2] = [2.0, loom::pair::UNSURE];
 /// The share the two-voice sum hands round (`strong` chose it).
 const SHARE: f64 = 0.02;
 const BYTES: usize = 256;
@@ -96,9 +103,10 @@ fn cut(host: &str, text: &str, first: bool) -> Result<Vec<(u32, usize)>, String>
 /// came is, the logarithm of its chance, how many are listed, and each one's length, bytes and
 /// logarithm.
 fn pass(host: &str, ids: &[u32], came: (u32, usize)) -> Result<Vec<u8>, String> {
+    let asked = std::env::var("ASKED").ok().and_then(|n| n.parse().ok()).unwrap_or(ASKED);
     let ids: Vec<String> = ids.iter().map(u32::to_string).collect();
     let body = format!(
-        "{{\"prompt\":[{}],\"n_predict\":1,\"n_probs\":{ASKED},\"temperature\":-1,\
+        "{{\"prompt\":[{}],\"n_predict\":1,\"n_probs\":{asked},\"temperature\":-1,\
          \"logit_bias\":[[{},100]],\"cache_prompt\":true,\
          \"response_fields\":[\"completion_probabilities\"]}}",
         ids.join(","),
@@ -111,7 +119,8 @@ fn pass(host: &str, ids: &[u32], came: (u32, usize)) -> Result<Vec<u8>, String> 
     }
     let mut out = vec![came.1 as u8];
     out.extend(number::<f64>(said.get("logprob"))?.max(-1e9).to_le_bytes());
-    let list = items(said.get("top_logprobs"));
+    let ln = |t: &&Json| number::<f64>(t.get("logprob")).is_ok_and(|p| p >= DUST.ln());
+    let list: Vec<&Json> = items(said.get("top_logprobs")).iter().filter(ln).collect();
     out.extend((list.len() as u16).to_le_bytes());
     for t in list {
         let word: Result<Vec<u8>, String> =
@@ -124,7 +133,14 @@ fn pass(host: &str, ids: &[u32], came: (u32, usize)) -> Result<Vec<u8>, String> 
     Ok(out)
 }
 
-fn lists(host: &str, held: &str, out: &str, primer: Option<&String>) -> Result<(), String> {
+/// Reads the held-out texts: `looks`, only the places a look is needed at.
+fn lists(
+    host: &str,
+    held: &str,
+    out: &str,
+    primer: Option<&String>,
+    looks: bool,
+) -> Result<(), String> {
     let said = |e: std::io::Error| e.to_string();
     std::fs::create_dir_all(out).map_err(said)?;
     let shown = match primer {
@@ -141,8 +157,13 @@ fn lists(host: &str, held: &str, out: &str, primer: Option<&String>) -> Result<(
     files.sort();
     let (began, mut passes, mut bytes) = (Instant::now(), 0, 0);
     for (i, file) in files.iter().enumerate() {
-        let to = Path::new(out).join(format!("{file}.raw"));
+        let had = Path::new(out).join(format!("{file}.raw"));
+        let to = if looks { Path::new(out).join(format!("{file}.looks")) } else { had.clone() };
         if to.exists() {
+            continue;
+        }
+        let read = if looks { std::fs::read(&had).ok().and_then(|r| each(&r)) } else { None };
+        if looks && read.is_none() {
             continue;
         }
         let text = std::fs::read_to_string(Path::new(held).join(file)).map_err(said)?;
@@ -150,17 +171,39 @@ fn lists(host: &str, held: &str, out: &str, primer: Option<&String>) -> Result<(
         if tokens.iter().map(|t| t.1).sum::<usize>() != text.len() {
             return Err(format!("{file}: its tokens do not make it"));
         }
-        let (mut ids, mut raw) = (before.clone(), Vec::new());
-        for t in &tokens {
+        let (mut ids, mut raw, mut from) = (before.clone(), Vec::new(), 0);
+        for (i, t) in tokens.iter().enumerate() {
             let at = Instant::now();
-            raw.extend(pass(host, &ids, *t)?);
+            if let Some(read) = &read {
+                for s in 1..t.1 {
+                    let word = &text.as_bytes()[from..from + s];
+                    let likely = first(&read[i].list, usize::MAX);
+                    let stop = Place::of(likely.into_iter(), word, SAID).ends();
+                    let Ok(word) = std::str::from_utf8(word) else {
+                        continue;
+                    };
+                    let one = if stop >= LOOKED { cut(host, word, false)? } else { continue };
+                    if let [one] = one[..] {
+                        ids.push(one.0);
+                        raw.extend((i as u32).to_le_bytes());
+                        raw.push(s as u8);
+                        raw.extend(pass(host, &ids, (one.0, 1))?);
+                        ids.pop();
+                        passes += 1;
+                    }
+                }
+            } else {
+                raw.extend(pass(host, &ids, *t)?);
+                passes += 1;
+            }
             ids.push(t.0);
+            from += t.1;
             if rest {
                 std::thread::sleep(at.elapsed().min(Duration::from_millis(500)));
             }
         }
         std::fs::write(&to, raw).map_err(said)?;
-        (passes, bytes) = (passes + tokens.len(), bytes + text.len());
+        bytes += text.len();
         let each = began.elapsed().as_secs_f64() * 1e3 / passes as f64;
         println!(
             "{}/{} {file}: {passes} passes, {bytes} bytes, {each:.1} ms a pass",
@@ -171,42 +214,65 @@ fn lists(host: &str, held: &str, out: &str, primer: Option<&String>) -> Result<(
     Ok(())
 }
 
+/// What a model thought likely, first to last.
+type Likely = Vec<(Vec<u8>, f64)>;
+
 /// A token as the model gave it: the length of the one that came, its chance, and the likeliest.
 struct Said {
     len: usize,
     chance: f64,
-    list: Vec<(Vec<u8>, f64)>,
+    list: Likely,
+    /// What it thought likely had the token ended after so many of its bytes.
+    looks: Vec<(u8, Likely)>,
 }
 
-fn said(raw: &[u8]) -> Option<Vec<Said>> {
-    let (mut at, mut out) = (raw, Vec::new());
-    let mut take = |n: usize| {
-        let (head, tail) = at.split_at_checked(n)?;
-        at = tail;
-        Some(head)
-    };
+/// The first `n` bytes of `at`, which goes on after them.
+fn take<'a>(at: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+    let (head, tail) = at.split_at_checked(n)?;
+    *at = tail;
+    Some(head)
+}
+
+/// One pass of a file, as [`pass`] writes it.
+fn one(at: &mut &[u8]) -> Option<Said> {
     let chance = |b: &[u8]| Some(f64::from_le_bytes(b.try_into().ok()?).exp());
-    while let Some(head) = take(1) {
-        let (len, p) = (usize::from(head[0]), chance(take(8)?)?);
-        let n = u16::from_le_bytes(take(2)?.try_into().ok()?);
-        let mut list = Vec::new();
-        for _ in 0..n {
-            let word = usize::from(take(1)?[0]);
-            list.push((take(word)?.to_vec(), chance(take(8)?)?));
-        }
-        out.push(Said { len, chance: p, list });
+    let (len, p) = (usize::from(take(at, 1)?[0]), chance(take(at, 8)?)?);
+    let n = u16::from_le_bytes(take(at, 2)?.try_into().ok()?);
+    let mut list = Vec::new();
+    for _ in 0..n {
+        let word = usize::from(take(at, 1)?[0]);
+        list.push((take(at, word)?.to_vec(), chance(take(at, 8)?)?));
+    }
+    Some(Said { len, chance: p, list, looks: Vec::new() })
+}
+
+fn each(raw: &[u8]) -> Option<Vec<Said>> {
+    let (mut at, mut out) = (raw, Vec::new());
+    while !at.is_empty() {
+        out.push(one(&mut at)?);
+    }
+    Some(out)
+}
+
+/// The passes of a text's file with its looks put where they were made.
+fn said(raw: &[u8], looks: &[u8]) -> Option<Vec<Said>> {
+    let (mut out, mut at) = (each(raw)?, looks);
+    while !at.is_empty() {
+        let token = u32::from_le_bytes(take(&mut at, 4)?.try_into().ok()?) as usize;
+        let place = take(&mut at, 1)?[0];
+        out.get_mut(token)?.looks.push((place, one(&mut at)?.list));
     }
     Some(out)
 }
 
 /// A held-out text with all that is known of it: the model's tokens, its exact chance of each
-/// byte, the node's row before each and its chance of each.
+/// byte, the row the node's weave gives before each, and its chance of each.
 struct Text {
     judged: bool,
     bytes: Vec<u8>,
     tokens: Vec<Said>,
     exact: Vec<f32>,
-    rows: Vec<f32>,
+    rows: Vec<f64>,
     voice: Vec<f32>,
 }
 
@@ -218,8 +284,11 @@ fn texts(node: &mut Node, lists: &str, cards: &str) -> Vec<Text> {
         for (name, bytes) in chunks {
             let file = format!("{kind}-{name:016x}.txt");
             let raw = std::fs::read(Path::new(lists).join(format!("{file}.raw"))).ok();
+            let looks = std::fs::read(Path::new(lists).join(format!("{file}.looks")));
+            let looks = looks.unwrap_or_default();
             let card = std::fs::read(Path::new(cards).join(format!("{file}.0.f32"))).ok();
-            let (Some(tokens), Some(card)) = (raw.as_deref().and_then(said), card) else {
+            let (Some(tokens), Some(card)) = (raw.as_deref().and_then(|r| said(r, &looks)), card)
+            else {
                 continue;
             };
             if card.len() != 4 * bytes.len() {
@@ -233,17 +302,88 @@ fn texts(node: &mut Node, lists: &str, cards: &str) -> Vec<Text> {
                 let each = first.chance.powf(1.0 / first.len as f64) as f32;
                 exact[..first.len].fill(each.max(loom::card::LEAST));
             }
-            let (mut writer, mut rows, mut voice) = (node.writer(), Vec::new(), Vec::new());
-            for b in &bytes {
-                let row = &writer.mixed()[..BYTES];
-                voice.push(row[usize::from(*b)] / row.iter().sum::<f32>());
-                rows.extend_from_slice(row);
-                writer.read(*b);
-            }
+            let (rows, voice) = (Vec::new(), Vec::new());
             out.push(Text { judged: what == Use::Judge, bytes, tokens, exact, rows, voice });
         }
     }
+    let windows: Vec<Vec<u32>> = out.iter().map(|t| loom::tape::tokens(&t.bytes)).collect();
+    node.rows_of(&windows, |i, row| {
+        let t = &mut out[i];
+        t.voice.push(row[usize::from(t.bytes[t.voice.len()])] as f32);
+        t.rows.extend_from_slice(row);
+    });
     out
+}
+
+/// The first `asked` of what the model thought likely.
+fn first(likely: &Likely, asked: usize) -> Vec<(&[u8], f64)> {
+    likely.iter().take(asked).map(|x| (&x.0[..], x.1)).collect()
+}
+
+/// What the pair reads the texts in one way: how many tokens the server is asked for, the least
+/// chance at a place that is sent, and the least chance of a stop looked at. `exact` and `whole`: the exact figures and
+/// the model's whole tokens, judged and tested.
+fn try_way(
+    (asked, least, unsure): (usize, f64, f64),
+    texts: &[Text],
+    exact: [[f64; 2]; 2],
+    whole: [f64; 2],
+) -> Result<String, String> {
+    let mut out = String::new();
+    let mut pair = Pair::default();
+    pair.unsure = unsure;
+    let mut sums = [Bits::default(); 2];
+    let ([mut sent, mut escapes, mut better], mut passes) = ([[0; 2]; 3], [0; 2]);
+    for t in texts {
+        let (mut records, mut at) = (Vec::new(), 0);
+        let k = usize::from(!t.judged);
+        for s in &t.tokens {
+            let list = first(&s.list, asked);
+            let came = &t.bytes[at..at + s.len];
+            let places = Place::along(&list, came, least);
+            let looks = s.looks.iter().filter(|l| places[usize::from(l.0)].ends() >= unsure);
+            let look =
+                |l: &(u8, Likely)| (l.0, Place::of(first(&l.1, asked).into_iter(), b"", least));
+            let looks: Vec<(u8, Place)> = looks.map(look).collect();
+            escapes[k] += usize::from(!list.iter().any(|x| x.0 == came));
+            passes[k] += 1 + looks.len();
+            records.extend(record(&places, &looks));
+            at += s.len;
+        }
+        sent[k] += records.len();
+        let read = Lists::read(&records, t.bytes.len()).map_err(|e| format!("{e:?}"))?;
+        let rows = |i: usize, row: &mut [f64]| {
+            row.copy_from_slice(&t.rows[i * BYTES..(i + 1) * BYTES]);
+        };
+        let bits = pair.read(&t.bytes, &read, rows).map_err(|e| format!("{e:?}"))?;
+        let alone: f64 = t.tokens.iter().map(|s| -s.chance.log2()).sum();
+        better[k] += usize::from(bits.multiplied < alone);
+        sums[k] += bits;
+    }
+    for (k, judged) in [true, false].into_iter().enumerate() {
+        let (b, n) = (&sums[k], sums[k].bytes.max(1) as f64);
+        let of = || texts.iter().filter(|t| t.judged == judged);
+        let tokens = of().map(|t| t.tokens.len()).sum::<usize>().max(1) as f64;
+        let pair = b.multiplied / n;
+        let _ = writeln!(
+            out,
+            "{asked:>4} {least:<7} {unsure:<3} {} | {:>6.1} {:.3} {:>5.2}% | {:.4} {:.4} \
+                     {:.4} {pair:.4} | {:>5.2}% fewer, {:>3.0}% | {}/{} {}",
+            ["judged", "tested"][k],
+            sent[k] as f64 / n,
+            passes[k] as f64 / tokens,
+            100.0 * escapes[k] as f64 / tokens,
+            b.node / n,
+            b.model / n,
+            b.summed / n,
+            100.0 * (1.0 - pair / whole[k]),
+            100.0 * (whole[k] - pair) / (exact[k][0] - exact[k][1]),
+            better[k],
+            of().count(),
+            if used(b.node / n, whole[k], pair) { "used" } else { "not used" }
+        );
+    }
+    Ok(out)
 }
 
 fn score(seed: &str, tries: usize, lists: &str, cards: &str) -> Result<(), String> {
@@ -280,61 +420,31 @@ fn score(seed: &str, tries: usize, lists: &str, cards: &str) -> Result<(), Strin
     }
 
     println!(
-        "named faint  | list B/B  KB/4KB  unlisted | node   model  summed multiplied | kept of \
-         the exact gain (summed, multiplied) | texts the product reads better"
+        "The honest gain is on the model's whole tokens. asked, the least chance sent, \
+         unsure | bytes of lists a byte, passes a token, tokens unlisted | node, by lists, summed, multiplied | the \
+         product's gain, of the exact sum's | texts it reads better than whole tokens"
     );
-    for named in NAMED {
-        for faint in FAINT {
-            let mut pair = Pair::default();
-            let (mut sums, mut sent, mut escapes, mut better, mut each) =
-                ([Bits::default(); 2], [0; 2], [0; 2], [0; 2], Vec::new());
-            for t in &texts {
-                let (mut records, mut at) = (Vec::new(), 0);
-                let k = usize::from(!t.judged);
-                for s in &t.tokens {
-                    let list = s.list.iter().filter(|x| x.1 >= faint).take(named);
-                    let list: Vec<(&[u8], f64)> = list.map(|x| (&x.0[..], x.1)).collect();
-                    let came = &t.bytes[at..at + s.len];
-                    escapes[k] += usize::from(!list.iter().any(|x| x.0 == came));
-                    records.extend(record(s.len as u8, &list));
-                    at += s.len;
-                }
-                sent[k] += records.len();
-                each.push(records.len() as f64 / t.bytes.len() as f64 * 4.0);
-                let read = Lists::read(&records, t.bytes.len()).map_err(|e| format!("{e:?}"))?;
-                let rows = |i: usize, row: &mut [f64]| {
-                    let from = &t.rows[i * BYTES..(i + 1) * BYTES];
-                    row.iter_mut().zip(from).for_each(|(r, x)| *r = f64::from(*x));
-                };
-                let bits = pair.read(&t.bytes, &read, rows).map_err(|e| format!("{e:?}"))?;
-                better[k] += usize::from(bits.multiplied < bits.model);
-                sums[k] += bits;
-            }
-            each.sort_by(f64::total_cmp);
-            for k in 0..2 {
-                let (b, n) = (&sums[k], sums[k].bytes.max(1) as f64);
-                let tokens: usize =
-                    texts.iter().filter(|t| t.judged == (k == 0)).map(|t| t.tokens.len()).sum();
-                let gain = exact[k][0] - exact[k][1];
-                let kept = |x: f64| 100.0 * (b.model - x) / n / gain;
-                println!(
-                    "{named:>5} {faint:<6} {} | {:>7.2} {:>7.0} {:>8.2}% | {:.4} {:.4} {:.4} \
-                     {:.4} | {:>5.0}% {:>5.0}% | {}/{} {}",
-                    ["judged", "tested"][k],
-                    sent[k] as f64 / n,
-                    each[each.len() / 2],
-                    100.0 * escapes[k] as f64 / tokens.max(1) as f64,
-                    b.node / n,
-                    b.model / n,
-                    b.summed / n,
-                    b.multiplied / n,
-                    kept(b.summed),
-                    kept(b.multiplied),
-                    better[k],
-                    texts.iter().filter(|t| t.judged == (k == 0)).count(),
-                    if used(b.node, b.model, b.multiplied) { "used" } else { "not used" }
-                );
-            }
+    // `CUTS` in the environment: ways to try, each `asked,least,unsure`.
+    let mut ways: Vec<(usize, f64, f64)> = UNSURE.map(|u| (ASKED, SAID, u)).to_vec();
+    if let Ok(cuts) = std::env::var("CUTS") {
+        let one = |c: &str| {
+            let n: Vec<f64> = c.split(',').filter_map(|n| n.parse().ok()).collect();
+            let [asked, least, unsure] = n[..] else { return None };
+            Some((asked as usize, least, unsure))
+        };
+        ways = cuts.split_whitespace().filter_map(one).collect();
+    }
+    for some in ways.chunks(3) {
+        let said: Vec<Result<String, String>> = std::thread::scope(|s| {
+            let one = |w: &(usize, f64, f64)| {
+                let (w, texts) = (*w, &texts);
+                s.spawn(move || try_way(w, texts, exact, whole))
+            };
+            let all: Vec<_> = some.iter().map(one).collect();
+            all.into_iter().map(|t| t.join().unwrap_or(Err("a panic".into()))).collect()
+        });
+        for said in said {
+            print!("{}", said?);
         }
     }
     Ok(())
@@ -344,12 +454,17 @@ fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let word = |i: usize| a.get(i).map(String::as_str);
     let done = match (word(0), word(1), word(2), word(3), word(4)) {
-        (Some("lists"), Some(host), Some(held), Some(out), _) => lists(host, held, out, a.get(4)),
+        (Some(what @ ("lists" | "looks")), Some(host), Some(held), Some(out), _) => {
+            lists(host, held, out, a.get(4), what == "looks")
+        }
         (Some("score"), Some(seed), Some(tries), Some(out), Some(cards)) => tries
             .parse()
             .map_err(|_| "TRIES is a number".into())
             .and_then(|n| score(seed, n, out, cards)),
-        _ => Err("usage: served lists HOST HELD OUT [PRIMER] | score SEED TRIES OUT CARDS".into()),
+        _ => {
+            Err("usage: served lists|looks HOST HELD OUT [PRIMER] | score SEED TRIES OUT CARDS"
+                .into())
+        }
     };
     if let Err(e) = done {
         eprintln!("served: {e}");

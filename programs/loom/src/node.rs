@@ -486,21 +486,32 @@ impl Node {
     /// time, as the chances it keeps cards by are made.
     pub fn reading(&mut self) -> Reading {
         self.settle();
-        let node = &*self;
-        let key = node.key();
-        let mut weave = Weave::new(1 + node.kept.len());
-        let mut bits = 0.0;
-        for w in &node.judge {
-            let mut judging = node.judging(w);
+        let key = self.key();
+        let (bits, weave) = self.follow(&self.judge, |_, _| ());
+        let (digest, learned) = (weave.digest(), weave.learned());
+        Reading { bits, bytes: self.own.len(), digest, key, learned }
+    }
+
+    /// Reads `windows` by the weave, from its fixed start, as judging writers' rows give them:
+    /// `row` is given each byte's window and the weave's row before it. The bits spent, and the
+    /// weave as it ended.
+    fn follow(&self, windows: &[Vec<u32>], mut row: impl FnMut(usize, &[f64])) -> (f64, Weave) {
+        let (mut weave, mut bits) = (Weave::new(1 + self.kept.len()), 0.0);
+        for (i, w) in windows.iter().enumerate() {
+            let mut judging = self.judging(w);
             for &t in w.get(1..).unwrap_or(&[]) {
-                weave.chances(Rows::dense(judging.each()));
+                row(i, weave.chances(Rows::dense(judging.each())));
                 bits += weave.came(t as u8);
                 judging.step(t as u8);
             }
             weave.end();
         }
-        let (digest, learned) = (weave.digest(), weave.learned());
-        Reading { bits, bytes: node.own.len(), digest, key, learned }
+        (bits, weave)
+    }
+
+    /// Whether the chunk `name` is of the text every device has.
+    pub(crate) fn common(&self, name: u64) -> bool {
+        self.public.contains(&name)
     }
 
     /// For each of `windows` in turn, the bits this node's weave spends on it, carried from
@@ -523,6 +534,13 @@ impl Node {
             out.push(read);
         }
         out
+    }
+
+    /// For each byte of each of `windows` in turn, its window and the row this node's weave
+    /// gives before it comes, read as its figure is. For the lab.
+    pub fn rows_of(&mut self, windows: &[Vec<u32>], row: impl FnMut(usize, &[f64])) {
+        self.settle();
+        self.follow(windows, row);
     }
 
     /// What this node's reading is made of, as one number (FNV-1a): the cards it keeps, in

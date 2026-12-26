@@ -24,7 +24,9 @@
 //!         | u32 steps | u32 params | str method) | u16 k, k (str maker | u64 bits) | str wrote
 //!         | u16 g, g u64 gave | u32 taped | u32 tape | u16 givers | u64 open_bits
 //!         | u64 open_counts | u32 open_judged | u16 open_cards | u64 read | u32 read_judged
-//!         | u64 open_read | u32 open_read_judged
+//!         | u64 open_read | u32 open_read_judged | pair
+//! pair:   str by | str why | u8 near | u8 own | u32 done | u32 all | u32 passes | u32 ms
+//!         | 3 (u32 bytes | u64 node | u64 model | u64 pair): judged, tested, held
 //! ```
 //!
 //! Device 0 is this tab, the rest each linked tab in the order it joined. Counts (`chunks`,
@@ -35,7 +37,7 @@
 use crate::{Out, Reader};
 
 /// The format's version, a snapshot's first byte.
-pub const VERSION: u8 = 17;
+pub const VERSION: u8 = 18;
 /// A linked device's [`Bond::state`]: not reached (its tab closed, or not found yet), being
 /// reached (the link opening), here, or disconnected by this device (the link kept).
 pub const OFFLINE: u8 = 0;
@@ -122,6 +124,38 @@ pub struct Loom {
     pub read_judged: u32,
     pub open_read: u64,
     pub open_read_judged: u32,
+    pub pair: Pair,
+}
+
+/// This device's node beside a strong model: who reads for it (a model and its device; empty:
+/// none yet), why it did not read the last text it was asked to (empty: it did), whether one
+/// could read now (`near`), and whether this device's own texts may be read
+/// too (`own`); the bytes of the texts read and of all there are to read, in how many passes of
+/// the model and ms; and what they were read in: those cards are judged by that every device
+/// has, those it is only tested on, and this device's own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pair {
+    pub by: String,
+    pub why: String,
+    pub near: bool,
+    pub own: bool,
+    pub done: u32,
+    pub all: u32,
+    pub passes: u32,
+    pub ms: u32,
+    pub judged: Read,
+    pub tested: Read,
+    pub held: Read,
+}
+
+/// Texts read: their bytes, and the bits spent on them by the node alone, by the model alone, and
+/// by the two together.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Read {
+    pub bytes: u32,
+    pub node: u64,
+    pub model: u64,
+    pub pair: u64,
 }
 
 /// A card a node keeps: its name, the card it grew from (0: nothing), who made it (their
@@ -316,6 +350,12 @@ impl Snap {
             o.u32(l.taped).u32(l.tape).u16(l.givers);
             o.u64(l.open_bits).u64(l.open_counts).u32(l.open_judged).u16(l.open_cards);
             o.u64(l.read).u32(l.read_judged).u64(l.open_read).u32(l.open_read_judged);
+            let p = &l.pair;
+            o.str(&p.by).str(&p.why).u8(p.near.into()).u8(p.own.into());
+            o.u32(p.done).u32(p.all).u32(p.passes).u32(p.ms);
+            for r in [p.judged, p.tested, p.held] {
+                o.u32(r.bytes).u64(r.node).u64(r.model).u64(r.pair);
+            }
         }
         o.0
     }
@@ -443,10 +483,17 @@ impl Loom {
         let (open_judged, open_cards) = (r.u32()?, r.u16()?);
         let (read, read_judged, open_read, open_read_judged) =
             (r.u64()?, r.u32()?, r.u64()?, r.u32()?);
+        let (by, why, near, own) = (r.str()?, r.str()?, r.bool()?, r.bool()?);
+        let (done, all, passes, ms) = (r.u32()?, r.u32()?, r.u32()?, r.u32()?);
+        let mut kind =
+            || Some(Read { bytes: r.u32()?, node: r.u64()?, model: r.u64()?, pair: r.u64()? });
+        let (of, tested, held) = (kind()?, kind()?, kind()?);
+        let pair = Pair { by, why, near, own, done, all, passes, ms, judged: of, tested, held };
         #[rustfmt::skip]
         let loom = Loom { on, free, public, share, strangers, cores, bits, counts, judged, learned,
             steps, sent, got, cards, ledger, wrote, gave, taped, tape, givers, open_bits,
-            open_counts, open_judged, open_cards, read, read_judged, open_read, open_read_judged };
+            open_counts, open_judged, open_cards, read, read_judged, open_read, open_read_judged,
+            pair };
         Some(loom)
     }
 }

@@ -1,7 +1,8 @@
 //! The loom's window: how many bits a byte this device's weave spends on the text it judges
-//! by, beside its cards' plain mix and its counts alone; what it learns from and trains; a
-//! text it writes when asked, from a beginning typed here; the cards it keeps and what each
-//! grew from; whose cards saved it how many bits; and how much of this device the loom gets.
+//! by, beside its cards' plain mix and its counts alone; what it reads in beside a strong model
+//! of its person's ([`crate::pair`]); what it learns from and trains; a text it writes when
+//! asked, from a beginning typed here; the cards it keeps and what each grew from; whose cards
+//! saved it how many bits; and how much of this device the loom gets.
 //! While it shows, it says so every [`RENEW`] ms ([`Request::Colony`], `loom watch`): that is
 //! what keeps the loom going. When it opens it reads the text files of the home folder and
 //! gives them to the node to learn from: what only this device knows. Its person may give
@@ -30,6 +31,8 @@ pub const CORES: u32 = 1000;
 /// added, giving it (asks whether), being sure, and giving it no longer.
 pub const NO: u32 = 7;
 pub const STOP: u32 = 8;
+/// Whether the models of this person's devices may read this device's own texts too.
+pub const READ: u32 = 9;
 pub const GIVE: u32 = 2000;
 pub const SURE: u32 = 3000;
 pub const HOLD: u32 = 4000;
@@ -270,6 +273,10 @@ impl View {
                 let share = self.snap.loom.as_ref().is_some_and(|l| l.share);
                 self.ask(if share { "share off" } else { "share on" });
             }
+            Event::Click { id: READ } => {
+                let own = self.snap.loom.as_ref().is_some_and(|l| l.pair.own);
+                self.ask(if own { "read off" } else { "read on" });
+            }
             Event::Click { id: NO } => self.asking = None,
             Event::Click { id: STOP } => {
                 // The texts given before that are no file here as it is now.
@@ -345,6 +352,79 @@ impl View {
             text(Style::Small, small),
             Node::Meter { id: 0, hue: 6, value: saved as u16 },
         ]
+    }
+
+    /// The node beside a strong model of this person's: what each reads held-out text in alone,
+    /// and the two together.
+    fn beside(p: &pool::Pair) -> Vec<Node> {
+        let mut nodes = vec![text(Style::Body, "Beside a strong model".into())];
+        let small = |s: String| text(Style::Small, s);
+        if p.by.is_empty() && !p.near {
+            nodes.push(small(ALONE.into()));
+            return nodes;
+        }
+        let per = |bits: u64, r: &pool::Read| bits as f64 / f64::from(r.bytes.max(1));
+        let each = |r: &pool::Read| {
+            format!(
+                "{:.3} bits a byte; that model alone, shown nothing first, {:.3}; this \
+                 device's node alone, {:.3}",
+                per(r.pair, r),
+                per(r.model, r),
+                per(r.node, r)
+            )
+        };
+        // Text nothing was chosen by leads, once some is read.
+        let (first, on) = match p.tested.bytes {
+            0 => (&p.judged, "it judges cards by"),
+            _ => (&p.tested, "it is only tested on"),
+        };
+        if first.bytes > 0 {
+            let bytes = count(first.bytes.into());
+            nodes.push(small(format!(
+                "This device and {}, together: {}. On {bytes} bytes {on}.",
+                p.by,
+                each(first)
+            )));
+            let better = first.node.min(first.model).max(1);
+            let saved = 1000 - (first.pair.saturating_mul(1000) / better).min(1000);
+            // (As a node asks of a card: a gain under two in a thousand is none.)
+            nodes.push(small(match saved {
+                0..=2 => "Together they read no better than the better of the two.".into(),
+                _ => format!(
+                    "Together they spend {}.{}% fewer bits than the better of the two.",
+                    saved / 10,
+                    saved % 10
+                ),
+            }));
+            nodes.push(Node::Meter { id: 0, hue: 3, value: saved as u16 });
+        }
+        if p.tested.bytes > 0 && p.judged.bytes > 0 {
+            nodes.push(small(format!("On the text it judges cards by: {}.", each(&p.judged))));
+        }
+        if p.held.bytes > 0 {
+            let bytes = count(p.held.bytes.into());
+            let each = each(&p.held);
+            nodes.push(small(format!("On {bytes} bytes only this device holds: {each}.")));
+        }
+        if p.done < p.all && !p.by.is_empty() {
+            let (done, all) = (count(p.done.into()), count(p.all.into()));
+            nodes.push(small(format!("{} has read {done} of {all} bytes so far.", p.by)));
+        }
+        if !p.why.is_empty() {
+            nodes.push(small(format!(
+                "It did not read the last text: {}. Asked again soon.",
+                p.why
+            )));
+        }
+        if p.passes > 0 {
+            let (min, s) = (p.ms / 60_000, p.ms / 1000 % 60);
+            let passes = count(p.passes.into());
+            nodes.push(small(format!("It took {passes} passes of that model, {min} min {s} s.")));
+        }
+        let label = "Let my devices' models read my files too".into();
+        nodes.push(Node::Toggle { id: READ, on: p.own, label });
+        nodes.push(small(READS.into()));
+        nodes
     }
 
     /// The open loom here: what this device's open node reads the text every device holds
@@ -474,6 +554,7 @@ impl View {
                 }
                 nodes.push(text(Style::Small, does));
                 if l.judged > 0 {
+                    nodes.extend(View::beside(&l.pair));
                     nodes.push(text(Style::Body, "What it writes".into()));
                     let (value, hint) = (self.begin.clone(), "How it begins, or nothing".into());
                     let field = Node::Input { id: BEGIN, value, placeholder: hint };
@@ -583,6 +664,17 @@ and cards it reads with, the weave going on from where its reading of the held-o
 it writes as well as it reads, and no better. It learns from how the text begins, never from \
 what it draws. Begun as a program can begin, it is held to the language's grammar a byte at a \
 time, never to its meaning.";
+
+const ALONE: &str = "A language model on this device, or on one linked to it, can read beside \
+this node: share one in Pool. It gives each token its chances, the node each byte, and the \
+two are multiplied, so a small device can better a model it could never run.";
+
+const READS: &str = "While this window shows, that model reads the text every device holds out, \
+once, and says what it thought likely at each token; this device's node joins that with its own \
+chances. By this switch it reads a few pages of your own files too (those the node learns \
+nothing from), sent to the device that shares it and to no other. That tab forgets them once \
+they are read; the model's own server may hold the last one until it reads something else. Never \
+a stranger's device. It is off again when the page loads anew.";
 
 const SHARES: &str = "This device then gives the devices linked to it the text it learns from \
 (the text files of its home folder, and what they gave it), and takes theirs, where they \

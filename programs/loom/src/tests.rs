@@ -30,6 +30,7 @@ fn card(seed: u64) -> Card {
 
 const LIMITS: Limits = Limits { most: 30_000, keep: 2, judge: 8000 };
 
+mod beside;
 mod weave;
 
 #[test]

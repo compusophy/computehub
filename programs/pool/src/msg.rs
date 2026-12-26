@@ -169,14 +169,41 @@ pub enum Msg {
         at: u32,
         part: Vec<u8>,
     },
+    /// Read this text by the model the receiver shares, please, and say what it thought likely
+    /// at each token ([`crate::model::read`]): `ask` is its name between the two, and `form`
+    /// the way it is to be said ([`loom::pair::FORM`]). With no text: what the sender asked for
+    /// is not to be read after all.
+    Read {
+        form: u8,
+        ask: u32,
+        text: Vec<u8>,
+    },
+    /// What the model thought likely at the next tokens of the text asked for as `ask`: whole
+    /// records ([`loom::pair::record`]), from byte `at` of them all on. With none, it is a word
+    /// that the text waits its turn or is being read.
+    Chances {
+        ask: u32,
+        at: u32,
+        part: Vec<u8>,
+    },
+    /// The text asked for as `ask` is read: what the model alone spent on it (2,048ths of a
+    /// nat), in how many passes and ms; or why it is not (empty: it is).
+    Spent {
+        ask: u32,
+        nats: u64,
+        passes: u32,
+        ms: u32,
+        why: String,
+    },
 }
 
 impl Msg {
     /// Whether the message may cross a public link, one to a stranger's tab: only what keeps a
     /// link alive, what a card needs and what a gift to the public tape needs. Not a trail: a
     /// stranger neither starts nor keeps going a node here. And never the text a device shares
-    /// with its person's own devices ([`Msg::Holds`]): a gift is another message, so that no
-    /// mistake here can hand a stranger text no one gave.
+    /// with its person's own devices ([`Msg::Holds`]), nor one it has read by their model
+    /// ([`Msg::Read`]): a gift is another message, so that no mistake here can hand a stranger
+    /// text no one gave.
     pub fn public(&self) -> bool {
         use Msg::{Gave, Get, Gift, Have, Part, Ping, Pong, Take};
         let card = matches!(self, Have { .. } | Get { .. } | Part { .. });
@@ -239,6 +266,11 @@ impl Msg {
             Msg::Gave { name, len } => o.u8(26).u64(*name).u32(*len),
             Msg::Take { name } => o.u8(27).u64(*name),
             Msg::Gift { name, at, part } => o.u8(28).u64(*name).u32(*at).bytes(part),
+            Msg::Read { form, ask, text } => o.u8(29).u8(*form).u32(*ask).bytes(text),
+            Msg::Chances { ask, at, part } => o.u8(30).u32(*ask).u32(*at).bytes(part),
+            Msg::Spent { ask, nats, passes, ms, why } => {
+                o.u8(31).u32(*ask).u64(*nats).u32(*passes).u32(*ms).str(why)
+            }
         };
         o.0
     }
@@ -302,6 +334,15 @@ impl Msg {
             26 => Msg::Gave { name: r.u64()?, len: r.u32()? },
             27 => Msg::Take { name: r.u64()? },
             28 => Msg::Gift { name: r.u64()?, at: r.u32()?, part: r.bytes()?.to_vec() },
+            29 => Msg::Read { form: r.u8()?, ask: r.u32()?, text: r.bytes()?.to_vec() },
+            30 => Msg::Chances { ask: r.u32()?, at: r.u32()?, part: r.bytes()?.to_vec() },
+            31 => Msg::Spent {
+                ask: r.u32()?,
+                nats: r.u64()?,
+                passes: r.u32()?,
+                ms: r.u32()?,
+                why: label(&mut r)?,
+            },
             _ => return None,
         };
         r.0.is_empty().then_some(m)

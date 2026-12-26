@@ -31,6 +31,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod beside;
 pub mod card;
 pub mod counts;
 pub mod gift;
@@ -46,6 +47,7 @@ pub mod view;
 pub mod way;
 pub mod write;
 
+pub use beside::Beside;
 pub use card::Card;
 pub use gift::Gift;
 pub use node::{Limits, Node, Reading};

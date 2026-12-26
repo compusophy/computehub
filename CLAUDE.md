@@ -123,7 +123,8 @@ programs/    wasm32-wasip1 programs (dist/bin/), app language, dev crates
   activity/  resource monitor, and Pool's window; pool/ fractal/ sha/: the mesh and its colony,
              demo, hash
   circles/   the colony's first problem: search, exact check, its window
-  loom/      the colony's model: cards, the mix, a node's rules, its window
+  loom/      the colony's model: cards, the mix, a node's rules, its pair with a strong
+             model, its window
   look/      its cards that are programs: their language, machine, dice
   weave/     how a node reads: its cards' chances woven, weights learned
   clock/     the fractal shown: a face, a grandfather clock holding one, a shop

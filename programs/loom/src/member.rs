@@ -7,8 +7,9 @@
 //! any, and what a given text is judged by); `c` a card heard on a link of this person's own
 //! devices; `o` a card a stranger's tab sent; `s` how a text begins, for the node to write on
 //! from; `g` a text given to the public tape ([`crate::gift`]); `x` the name of a gift to
-//! forget; `j` alone where this tab joins the public loom; and `v` alone where the pool asks
-//! for the figures.
+//! forget; `m` a part of what a strong model of this person's thought likely in a text held
+//! out here, for the node alone ([`Beside`]); `j` alone where this tab joins the public loom;
+//! and `v` alone where the pool asks for the figures.
 //!
 //! The answer is the steps trained, then what the node's mix and its counts alone spend on
 //! the text it judges by, in bits, that text's bytes, the bytes it learns from and the steps
@@ -24,7 +25,8 @@
 //! if the gifts kept told less of what is held out); and a text it was asked to write (`s`,
 //! in hex: how it began and what the node wrote after, [`WRITE`] bytes at most, ended at a
 //! line's end; held to applang's lexer and parser where it began as a program begins: see
-//! [`written`]).
+//! [`written`]); and once a model's lists are here, what it and the node read those texts in,
+//! apart and together (`v`: [`Beside::figure`]).
 //!
 //! A figure is a reading ([`Node::reading`]), made after all else in a line, and only in a
 //! line that asks for one: the node's in every line with `v` or `s`, never skipped, so that
@@ -39,7 +41,7 @@
 use std::fmt::Write;
 
 use crate::node::{Reading, Taken};
-use crate::{Card, Gift, Limits, Node};
+use crate::{Beside, Card, Gift, Limits, Node};
 
 /// What a node in a tab can hold: a network of the two smaller shapes, twelve cards, judged on a
 /// third of the text a lab node judges on (a tab has one core and no vector unit to spare).
@@ -90,6 +92,8 @@ pub struct Member {
     read_cards: Vec<u64>,
     open_read: (u64, usize, u64),
     open_key: Option<u64>,
+    /// The node beside a strong model of this person's: nothing of it reaches the open node.
+    beside: Beside,
     /// The readings each node made, for tests.
     #[cfg(test)]
     pub(crate) passes: (u64, u64),
@@ -142,6 +146,7 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
         #[rustfmt::skip]
         let member = Member { node, open, since: 0, told: 0, shown: 0, later: Vec::new(),
             read: (0, 0), read_cards: Vec::new(), open_read: (0, 0, 0), open_key: None,
+            beside: Beside::default(),
             #[cfg(test)] passes: (0, 0) };
         member
     });
@@ -209,8 +214,11 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
         let _ = write!(gifts, " g{name:016x},{word}");
     }
     let mut trained = 0;
-    if !learned && m.node.train(steps) {
-        (trained, m.since) = (steps, m.since + steps);
+    // A text read beside a strong model's lists takes the place of the training alone.
+    let read = !learned && m.beside.step(&mut m.node);
+    if read || (!learned && m.node.train(steps)) {
+        trained = if read { 0 } else { steps };
+        m.since += trained;
         // A way of looking costs a count of the text to try, and has saved more than any network.
         m.node.propose();
         if m.since >= OFFER {
@@ -236,6 +244,9 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
             m.node.hear(card);
         }
     }
+    for word in words.iter().filter_map(|w| w.strip_prefix('m')) {
+        m.beside.hear(word, &m.node);
+    }
     // The figures, after all else, where the pool asks (`v`) or a text is to be written.
     let figures = words.contains(&"v");
     let begin = said('s').next();
@@ -254,6 +265,9 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
         let r = m.open.reading();
         (m.open_read, m.open_key) = ((r.bits.round() as u64, r.bytes, r.digest), Some(key));
         m.passed(true);
+    }
+    if figures {
+        m.beside.figure(&m.node);
     }
     let (bits, judged) = m.node.bits();
     let counts = m.node.counts_bits();
@@ -301,6 +315,9 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
         let _ = write!(out, " d{}", hex(&card.bytes()));
     }
     out.push_str(&gifts);
+    if !m.beside.said.is_empty() {
+        let _ = write!(out, " v{}", m.beside.said);
+    }
     if let (Some(begin), Some(reading)) = (begin, reading) {
         let _ = write!(out, " s{}", hex(&written(&mut m.node, &reading, &begin, seed)));
     }

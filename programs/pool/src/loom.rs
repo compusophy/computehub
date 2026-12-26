@@ -33,6 +33,7 @@
 //! and the node works while it lasts here and no job or test wants the cores. A device's workers
 //! run one program at a time: the loom's node while its trail lasts, else the colony's members.
 
+pub mod pair;
 pub mod tape;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -163,6 +164,8 @@ pub struct Loom {
     reading: Fetch,
     /// The public tape here: what this person gave, and what its node keeps of others' gifts.
     pub tape: tape::Tape,
+    /// This device's node beside a strong model of its person's.
+    pub voice: pair::Voice,
     pub cards: Vec<(u64, Vec<u8>)>,
     inbox: VecDeque<Vec<u8>>,
     /// Cards for both nodes, each with the stranger's link it came on (0: one the open node
@@ -385,6 +388,7 @@ impl Loom {
         let strangers = open.chain(trying).chain(std::mem::take(&mut self.strangers));
         self.strangers = strangers.filter(|c| once.insert(name(&c.1))).collect();
         self.tape.rest();
+        self.voice.rest();
     }
 
     /// Text of this device's own for the node: kept if it is new and there is room.
@@ -492,6 +496,9 @@ impl Pool {
                 self.out.extend(links.map(|l| Act::Send(l, Msg::Lacks { name: ALL })));
             }
             ("text", text) => self.loom.text(text.as_bytes()),
+            // Whether this device's own held-out texts may be read too by the model of one of
+            // its person's devices, which sees them to do so.
+            ("read", on @ ("on" | "off")) => self.pair_own(on == "on", now),
             // A text for the node to write on from: how it begins, cut to what the node takes.
             ("write", begin) => {
                 self.loom.write = Some(begin.chars().take(WRITE).collect());
@@ -720,6 +727,7 @@ impl Pool {
         self.loom.next.remove(&link);
         self.loom.offers.remove(&link);
         self.loom.tape.gone(link);
+        self.loom.voice.gone(link);
     }
 
     /// Offers each link heard from the cards this device's node keeps that it was not offered,
@@ -839,6 +847,7 @@ impl Pool {
                 next.push_str(&sha::hex(&card));
                 l.judging.push((name(&card), card));
             }
+            l.voice.serve(&mut next);
         }
         // The strangers' side, once the text every device has is all given and the open node
         // said it has text to judge by: a stranger's card for both nodes, and gifts of the
@@ -922,6 +931,7 @@ impl Pool {
                     opened.push(u64::from_str_radix(part(), 16).unwrap_or(0));
                 }
                 "d" => found.extend(unhex(rest).filter(|c| c.len() <= PUBLIC)),
+                "v" => l.voice.heard(rest),
                 // Its word on a gift of the public tape: kept or not.
                 "g" => {
                     let name = u64::from_str_radix(part(), 16).unwrap_or(0);
@@ -995,6 +1005,7 @@ impl Pool {
             self.loom_want(now);
         }
         self.loom_offer(now, true);
+        self.pair_tend(now);
     }
 
     /// What this profile keeps of the loom, a line each: what it gives (nothing it has never
@@ -1058,7 +1069,7 @@ impl Pool {
         let (taped, givers) = (taped as u32, givers as u16);
         #[rustfmt::skip]
         let shown = pool::Loom { on, free, cores, public, share, strangers, gave, taped, tape,
-            givers, ..l.said.clone() };
+            givers, pair: self.pair_shown(now), ..l.said.clone() };
         Some(shown)
     }
 }

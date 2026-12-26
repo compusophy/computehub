@@ -27,27 +27,43 @@ fn model(last: usize) -> Vec<(Vec<u8>, f64)> {
     raw
 }
 
-/// The records a model sends for `text` cut into tokens of `lens`, naming `cap` a token. `leak`:
-/// it looks ahead, and always names the token that comes (which no honest list may).
-fn records(text: &[u8], lens: &[usize], cap: usize, leak: bool) -> Vec<u8> {
+/// The records a model sends for `text` cut into tokens of `lens`, of the `cap` it thinks likeliest
+/// each time, chances under `said` left out. `leak`: it looks ahead, and always counts the token
+/// that comes (which no honest one may). It looks at every place in a token where one it counts
+/// ends.
+fn records(text: &[u8], lens: &[usize], (cap, said): (usize, f64), leak: bool) -> Vec<u8> {
     let (mut out, mut at) = (Vec::new(), 0);
+    let likely =
+        |last: usize| -> Vec<(Vec<u8>, f64)> { model(last).into_iter().take(cap).collect() };
     for &len in lens {
         let last = if at == 0 { 3 } else { usize::from(text[at - 1]) };
-        let mut list = model(last);
-        list.truncate(cap);
-        if leak && !list.iter().any(|x| x.0 == text[at..at + len]) {
+        let (mut list, token) = (likely(last), &text[at..at + len]);
+        if leak && !list.iter().any(|x| x.0 == token) {
             list.pop();
-            list.push((text[at..at + len].to_vec(), 0.05));
+            list.push((token.to_vec(), 0.05));
         }
-        let named: Vec<_> = list.iter().map(|x| (&x.0[..], x.1)).collect();
-        out.extend(record(len as u8, &named));
+        let looks: Vec<(u8, Place)> = (1..len)
+            .filter(|s| list.iter().any(|x| x.0 == token[..*s]))
+            .map(|s| (s as u8, places(&likely(usize::from(token[s - 1])), b"", said).remove(0)))
+            .collect();
+        out.extend(record(&places(&list, token, said), &looks));
         at += len;
     }
     out
 }
 
+fn places(likely: &[(Vec<u8>, f64)], token: &[u8], said: f64) -> Vec<Place> {
+    let likely: Vec<_> = likely.iter().map(|x| (&x.0[..], x.1)).collect();
+    Place::along(&likely, token, said)
+}
+
+/// The record of `token` by these tokens and their chances, no look made.
+fn one(token: &[u8], likely: &[(&[u8], f64)]) -> Vec<u8> {
+    record(&Place::along(likely, token, SAID), &[])
+}
+
 fn lists(text: &[u8], lens: &[usize], cap: usize) -> Lists {
-    Lists::read(&records(text, lens, cap, false), text.len()).expect("lists")
+    Lists::read(&records(text, lens, (cap, SAID), false), text.len()).expect("lists")
 }
 
 /// A node's row before byte `at`: what came after the symbol before it, so far in `text`, over a
@@ -63,7 +79,7 @@ fn counted(text: &[u8], at: usize, row: &mut [f64]) {
 
 /// Every text of `n` symbols under every cut into tokens, read by `pair` as it stands: the
 /// chances it gave them, summed, by the lists alone, summed and multiplied with the node.
-fn summed(pair: &Pair, n: usize, cap: usize, leak: bool) -> [f64; 3] {
+fn summed(pair: &Pair, n: usize, cap: (usize, f64), leak: bool) -> [f64; 3] {
     let mut out = [0.0; 3];
     for code in 0..3usize.pow(n as u32) {
         let text: Vec<u8> = (0..n).map(|i| (code / 3usize.pow(i as u32) % 3) as u8).collect();
@@ -99,19 +115,23 @@ fn warm() -> Pair {
 
 /// Neither join sees anything before it is told: over every text and every cut into tokens, the
 /// chances given sum to one, from a fresh start and a moved one, whatever the lists leave out.
-/// And lists that look ahead are caught by the same sum.
+/// So it is whether the byte comes before the flag nowhere, where the model is unsure of a stop,
+/// or everywhere it may stop; and whether what is unlikely at a place is said or not. And a model
+/// that looks ahead is caught by the same sum.
 #[test]
 fn every_way_of_reading_is_a_code() {
-    for (pair, n) in [(Pair::over(3), 5), (warm(), 5), (warm(), 6)] {
-        for cap in [0, 1, 4, 12] {
+    let by = |pair: Pair, unsure| Pair { unsure, ..pair };
+    let ways = [(by(warm(), 1e-9), 5), (by(warm(), 0.5), 5), (by(warm(), 2.0), 5), (warm(), 6)];
+    for (pair, n) in [(Pair::over(3), 5)].into_iter().chain(ways) {
+        for cap in [(0, SAID), (1, SAID), (4, SAID), (12, SAID), (4, 0.2), (12, 0.2)] {
             for (sum, by) in
                 summed(&pair, n, cap, false).into_iter().zip(["lists", "sum", "product"])
             {
-                assert!((sum - 1.0).abs() < 1e-9, "{by}, {cap} named, {n} symbols: {sum}");
+                assert!((sum - 1.0).abs() < 1e-9, "{by}, {cap:?} said, {n} symbols: {sum}");
             }
         }
     }
-    let leaked = summed(&warm(), 5, 1, true);
+    let leaked = summed(&warm(), 5, (1, SAID), true);
     assert!(leaked.iter().all(|s| (s - 1.0).abs() > 0.01), "a leak goes unseen: {leaked:?}");
 }
 
@@ -132,7 +152,35 @@ fn whole_lists_cost_what_whole_tokens_cost() {
     }
     let lists = lists(&text, &lens, 12);
     let bits = Pair::over(3).read(&text, &lists, |at, row| counted(&text, at, row)).unwrap();
-    assert!((bits.model - want).abs() < 0.002 * lens.len() as f64, "{} against {want}", bits.model);
+    // (A chance is sent to the nearest 24th of a nat.)
+    assert!((bits.model - want).abs() < 0.02 * lens.len() as f64, "{} against {want}", bits.model);
+}
+
+/// Reading the byte before the flag costs the lists alone what the flag before the byte does; and
+/// a look the pair needs and was not sent is a fault, not a guess.
+#[test]
+fn a_look_costs_the_lists_nothing_and_none_is_guessed() {
+    let text = symbols(b"bbaaccabcccaabbabbbaaccabcccaabbabbbaaccabcccaabbab");
+    let lens = [[4, 2, 1, 3, 1, 1, 1, 3, 1]; 3].concat();
+    let lists = lists(&text, &lens, 12);
+    let node = |at: usize, row: &mut [f64]| {
+        row.fill(0.2);
+        row[usize::from(text[at])] = 1.0;
+    };
+    let read = |unsure| Pair { unsure, ..Pair::over(3) }.read(&text, &lists, node).unwrap();
+    let (looked, flagged) = (read(UNSURE), read(2.0));
+    assert!((looked.model - flagged.model).abs() < 0.02, "{looked:?} against {flagged:?}");
+
+    let sent = [one(b"ab", &[(b"a", 0.5), (b"ab", 0.4)]), one(b"c", &[])].concat();
+    let even = |_: usize, row: &mut [f64]| row.fill(1.0);
+    let read = Pair::default().read(b"abc", &Lists::read(&sent, 3).unwrap(), even);
+    assert_eq!(read, Err(Fault { token: 0, why: Why::Unlooked }));
+    let named: [(&[u8], f64); 3] = [(b"a", 0.03), (b"ab", 0.4), (b"b", 0.5)];
+    let ends = Place::of(named.into_iter(), b"a", SAID).ends();
+    assert!((ends / (0.03 / 0.43) - 1.0).abs() < 0.05, "{ends}");
+    let sent = [one(b"ab", &named), one(b"c", &[])].concat();
+    let read = Pair::default().read(b"abc", &Lists::read(&sent, 3).unwrap(), even);
+    assert!(read.is_ok(), "a stop all but ruled out needs no look: {read:?}");
 }
 
 /// A token no list holds costs the node's bits and the escape's stops; a long one a node thinks
@@ -147,25 +195,25 @@ fn a_token_no_list_holds_costs_its_escape() {
 
     // Beside a list that holds it, a token's chance is the list's and the escape's together: the
     // node's bytes (a third each here), two goings-on and a stop.
-    let sent = [record(3, &[(&symbols(b"abc")[..], 0.05)]), record(1, &[])].concat();
+    let sent = [one(&symbols(b"abc"), &[(&symbols(b"abc"), 0.05)]), one(&[0], &[])].concat();
     let lists_ = Lists::read(&sent, 4).unwrap();
     let bits = Pair::over(3).read(&symbols(b"abca"), &lists_, |_, row| row.fill(1.0)).unwrap();
     let want = -(0.05 + 0.95 / 27.0 * 0.6 * 0.6 * 0.4f64).log2() + 3f64.log2();
-    assert!((bits.model - want).abs() < 0.001, "{} against {want}", bits.model);
+    assert!((bits.model - want).abs() < 0.03, "{} against {want}", bits.model);
 
     let word = [b'x'; 120];
     let text = [&word[..], &word[..], b"y"].concat();
-    let sure = record(120, &[(&word[..], 0.999)]);
-    let sent = [&sure[..], &sure, &record(1, &[(b"y", 0.5)])].concat();
+    let sure = one(&word, &[(&word, 0.999)]);
+    let sent = [&sure[..], &sure, &one(b"y", &[(b"y", 0.5)])].concat();
     let lists_ = Lists::read(&sent, text.len()).unwrap();
     let blind = |_: usize, row: &mut [f64]| {
         row.fill(1.0);
         row[usize::from(b'x')] = 0.0;
     };
     let bits = Pair::default().read(&text, &lists_, blind).unwrap();
-    assert!(bits.model < 2.0, "the lists are sure: {bits:?}");
+    assert!(bits.model < 2.0, "the model is sure: {bits:?}");
     assert!(bits.summed.is_finite() && bits.multiplied.is_finite(), "{bits:?}");
-    let none = [record(120, &[]), record(120, &[]), record(1, &[])].concat();
+    let none = [one(&word, &[]), one(&word, &[]), one(b"y", &[])].concat();
     let bits = Pair::default().read(&text, &Lists::read(&none, text.len()).unwrap(), blind);
     let bits = bits.unwrap();
     assert!([bits.model, bits.summed, bits.multiplied].iter().all(|b| b.is_finite()), "{bits:?}");
@@ -198,22 +246,39 @@ fn the_pair_hears_the_node_where_it_knows() {
     assert!(!used(0.5, 0.6, 0.55), "not the worse alone");
 }
 
-/// Lists are read whole, or refused with why and where; a chance comes back as it was sent, to
-/// its rounding; a special token is dropped and the rest made whole.
+/// Lists are read whole, or refused with why and where; what a place says comes back as it was
+/// sent; a special token is left out and the rest made whole; what is too unlikely is lost.
 #[test]
 fn lists_are_read_whole_or_refused_with_why() {
-    let good = [record(2, &[(b"ab", 0.25), (b"", 0.5)]), record(1, &[(b"c", 0.125)])].concat();
+    let special: [(&[u8], f64); 4] = [(b"ab", 0.25), (b"", 0.5), (b"c", 0.125), (b"ad", 1e-6)];
+    let first = Place::along(&special, b"ab", SAID);
+    let good = [record(&first, &[]), one(b"c", &[(b"c", 0.125)])].concat();
     let lists = Lists::read(&good, 3).unwrap();
     assert_eq!((lists.len(), lists.is_empty()), (2, false));
-    let near = |a: f64, b: f64| (a / b - 1.0).abs() < 1.0 / PARTS;
-    assert!(near(lists.tokens[0].list[0].1, 0.5) && lists.tokens[0].list.len() == 1);
-    assert!(near(lists.tokens[0].rest, 0.5) && near(lists.tokens[1].list[0].1, 0.125));
-    assert!(near(Lists::read(&record(1, &[]), 1).unwrap().tokens[0].rest, 1.0));
+    assert_eq!(lists.tokens[0].places, first);
+    let near = |a: f64, b: f64| assert!((a / b - 1.0).abs() < 0.6 / PARTS, "{a} against {b}");
+    let said = |p: &Place, b: u8| p.on.iter().find(|x| x.0 == b).map(|x| chance(x.1));
+    // Its start: "ab" is half of what is no special token, "c" a quarter, a quarter unsaid.
+    near(said(&first[0], b'a').unwrap(), 0.5);
+    near(said(&first[0], b'c').unwrap(), 0.25);
+    near(first[0].lost(), 0.25);
+    // After "a" it goes on with "b", and "d" is too unlikely to say; after "ab" it ends.
+    near(said(&first[1], b'b').unwrap(), 1.0);
+    assert_eq!((said(&first[1], b'd'), first[1].ends()), (None, 0.0));
+    assert!(first[2].on.is_empty() && first[2].ends() == 1.0);
+    // Nothing said is all unsaid.
+    let none = Place::of([].into_iter(), b"", SAID);
+    assert!(none.lost() == 1.0 && none.ends() == 0.0);
+    // Every byte there is may follow, and a record still counts them.
+    let all: Vec<[u8; 1]> = (0..=255).map(|b| [b]).collect();
+    let all = Place::of(all.iter().map(|b| (&b[..], 1.0 / 256.0)), b"", SAID);
+    assert_eq!(all.on.len(), 255);
+    near(all.lost(), 1.0 / 256.0);
 
     let why = |sent: &[u8], bytes| Lists::read(sent, bytes).map(|_| ()).unwrap_err();
     let at = |token, why| Fault { token, why };
+    let first = record(&first, &[]).len();
     for cut in 1..good.len() {
-        let first = record(2, &[(b"ab", 0.25), (b"", 0.5)]).len();
         let want = if cut == first {
             at(1, Why::Lengths)
         } else {
@@ -223,9 +288,57 @@ fn lists_are_read_whole_or_refused_with_why() {
     }
     assert_eq!(why(&good, 2), at(1, Why::Lengths));
     assert_eq!(why(&good, 4), at(2, Why::Lengths));
-    assert_eq!(why(&record(0, &[]), 1), at(0, Why::Empty));
-    assert_eq!(why(&[1, 65], 1), at(0, Why::Many));
-    assert_eq!(why(&record(1, &[(b"a", 0.6), (b"b", 0.41)]), 1), at(0, Why::Over));
+    assert_eq!(why(&[0, 255, 255, 0, 0], 1), at(0, Why::Empty));
+    // A token that ends before it begins, and bytes twice or out of order.
+    let end = [255, 0, 0];
+    assert_eq!(why(&[&[1, 255, 9, 0][..], &end, &[0]].concat(), 1), at(0, Why::Order));
+    for bytes in [[7, 1, 7, 1], [8, 1, 7, 1]] {
+        let sent = [&[1, 255, 255, 2][..], &bytes, &end, &[0]].concat();
+        assert_eq!(why(&sent, 1), at(0, Why::Order));
+    }
     let short = Pair::default().read(b"abcd", &lists, |_, row| row.fill(1.0));
     assert_eq!(short, Err(at(2, Why::Lengths)), "lists of another text");
+}
+
+/// Whatever bytes come as records, reading by them never panics and costs finite bits.
+#[test]
+fn no_records_break_the_reader() {
+    let mut dice = 9u64;
+    let mut roll = |n: u64| {
+        dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963);
+        (dice >> 33) % n
+    };
+    let mut read = 0;
+    for _ in 0..4000 {
+        let (mut sent, mut text) = (Vec::new(), Vec::new());
+        for _ in 0..1 + roll(4) {
+            let len = 1 + roll(4) as usize;
+            sent.push(len as u8);
+            let mut place = |start: bool, sent: &mut Vec<u8>| {
+                let odd = |r: u64| [0, 1, 30, 254, 255][r as usize];
+                let on = roll(4) as u8;
+                sent.extend([odd(roll(5)), if start { 255 } else { odd(roll(5)) }, on]);
+                (0..on).for_each(|b| sent.extend([b, odd(roll(5))]));
+            };
+            (0..=len).for_each(|i| place(i == 0, &mut sent));
+            sent.push(len as u8 - 1);
+            for at in 1..len {
+                sent.push(at as u8);
+                place(true, &mut sent);
+            }
+            text.extend((0..len).map(|_| roll(3) as u8));
+        }
+        let lists = Lists::read(&sent, text.len()).expect("lists");
+        let bits = Pair::over(4).read(&text, &lists, |at, row| {
+            row.fill(1.0);
+            row[at % 4] = 0.0;
+        });
+        let bits = bits.expect("bits");
+        assert!(
+            [bits.model, bits.summed, bits.multiplied].iter().all(|b| b.is_finite()),
+            "{sent:?}"
+        );
+        read += 1;
+    }
+    assert_eq!(read, 4000);
 }

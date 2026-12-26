@@ -58,7 +58,7 @@ fn acts(t: &mut Tab, other: &mut Vec<Msg>) {
                 Act::Unlink(_) => {}
                 Act::Done { index, node, out, .. } => t.told.push((index, node, out)),
                 a @ Act::Post { .. } => posts.push(a),
-                Act::Get(_) => {}
+                Act::Get(_) | Act::Gather { .. } => {}
             }
         }
     }

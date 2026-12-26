@@ -1,18 +1,27 @@
 //! The pair: a node and a strong model reading one text together, a byte at a time.
 //!
 //! A language model gives chances to tokens, a node to bytes. A device that runs a model reads
-//! a chunk of text once, a pass a token, and sends for each token the list of what the model
-//! thought likely there ([`Lists`]): made from the tokens before it alone. A device with only
-//! a node joins those lists with its node's own row before every byte, so a phone's few
-//! megabytes of counts can better a model it could never run.
+//! a chunk of text once, a pass a token, and sends what the model thought likely at each
+//! ([`Lists`]): made from the tokens before it alone. A device with only a node joins that with
+//! its node's own row before every byte, so a phone's few megabytes of counts can better a model
+//! it could never run.
 //!
-//! **How a list is read a byte at a time.** The text's cut into tokens is told as it goes: before
+//! **How a token is read a byte at a time.** The text's cut into tokens is told as it goes: before
 //! each byte but the first, whether the token stopped there or goes on (a flag), and then the
-//! byte. The model's chance for a flag and its row for a byte are sums over its list. What no
-//! list holds is an escape: its bytes are drawn from the node's row, and it stops after each
-//! with chance 0.4. So every text and every cut keeps a chance, and nothing is looked at
-//! before it is told: the chances of all texts under all cuts sum to one, which the tests add up
-//! in a small world. What a reader spends is therefore honest: the bits a file would take.
+//! byte. For both, only sums over the tokens the model thought likely are of use, those that begin
+//! with the bytes read so far: how many of them end there, and how many go on with each byte.
+//! So those sums are what is sent, for each place in the token that came ([`Place`]), never the
+//! tokens: thousands of them count, in a few hundred bytes. What they leave out is an escape: its
+//! bytes are drawn from the node's row, and it stops after each with chance 0.4. So every text
+//! and every cut keeps a chance, and nothing is looked at before it is told: the chances of all
+//! texts under all cuts sum to one, which the tests add up in a small world. What a reader spends
+//! is therefore honest: the bits a file would take.
+//!
+//! **Where a stop is unsure**, the flag need not come first. Where the model alone gives the token
+//! a chance of [`UNSURE`] or more to end at the bytes so far, the model has said both what goes on
+//! and what would follow a stop (where the token does go on, that takes a pass more: a *look*), so
+//! the byte is read by the two weighed together, and the flag is told after it, when the byte
+//! has all but said it.
 //!
 //! **The two joins**, both read at once ([`Bits`]):
 //!
@@ -39,10 +48,8 @@ use crate::node::MARGIN;
 const STOP: f64 = 0.4;
 /// The even row's share in the model's rows.
 const FLOOR: f64 = 1e-5;
-/// The least chance left to what a list does not hold.
+/// The least chance that a token is none a model said.
 const REST: f64 = 1e-6;
-/// How far over one a list's chances may sum: they come rounded to 16 bits.
-const OVER: f64 = 0.002;
 /// The least chance a node's row is taken to give.
 const LEAST: f64 = 1e-9;
 /// The least an escape weighs beside what is still listed. Only shares of what is left are used,
@@ -62,10 +69,18 @@ const HELD: (f64, f64) = (-1.0, 8.0);
 const FLAG_START: [f64; 3] = [0.0, 1.0, 1.0];
 const FLAG_RATE: f64 = 0.02;
 const SAY: f64 = 20.0;
-/// The most tokens a list names.
-pub const LISTED: usize = 64;
-/// A chance is sent as its natural logarithm, in this many parts of one.
-const PARTS: f64 = 2048.0;
+/// The number of this way of saying what a model thought likely: another one's records are not
+/// to be read, nor asked for.
+pub const FORM: u8 = 1;
+/// The least chance, by the model alone, that a token ends at the bytes read of it for the model to
+/// be asked what would follow.
+pub const UNSURE: f64 = 0.1;
+/// The least chance at a place that is sent.
+pub const SAID: f64 = 3e-5;
+/// A chance is sent as its natural logarithm in this many parts of one, a byte ([`NONE`]: no
+/// chance).
+const PARTS: f64 = 24.0;
+const NONE: u8 = 255;
 
 /// What is wrong with lists that came, and at which token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,23 +94,107 @@ pub struct Fault {
 pub enum Why {
     /// A record ends before all it says it holds.
     Short,
-    /// More than [`LISTED`] tokens named.
-    Many,
     /// A token of no bytes came.
     Empty,
     /// The tokens' lengths do not make the text's.
     Lengths,
-    /// The chances named sum to over one.
-    Over,
+    /// A place's bytes are not in order, or a token ends before it begins.
+    Order,
+    /// A token goes on where the model was unsure, and what would follow a stop was not looked at.
+    Unlooked,
 }
 
-/// The model's say at one token: how long the token that came is, what it thought likely (each a
-/// token's bytes and its chance), and the chance of every token it did not name.
+/// What a model thought likely at one place in a token, by the tokens it named that begin with the
+/// bytes before: that the token ends there, and that it goes on with each byte (in order, those
+/// too unlikely left out); and how much of all that is not said. Each a chance as it is sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    lost: u8,
+    stop: u8,
+    on: Vec<(u8, u8)>,
+}
+
+fn parts(p: f64) -> u8 {
+    let n = if p > 0.0 { -ln(p) * PARTS + 0.5 } else { f64::from(NONE) };
+    n.clamp(0.0, f64::from(NONE)) as u8
+}
+
+fn chance(parts: u8) -> f64 {
+    if parts == NONE { 0.0 } else { exp(-f64::from(parts) / PARTS) }
+}
+
+impl Place {
+    /// The place after the bytes `read` of a token, by what a model thought likely there: tokens
+    /// (one of no bytes is a special one, which no text holds) and their chances. Those under
+    /// `said` ([`SAID`]) of what is left there are not sent.
+    pub fn of<'a>(likely: impl Iterator<Item = (&'a [u8], f64)>, read: &[u8], said: f64) -> Place {
+        let (mut special, mut stop, mut on) = (0.0, 0.0, [0.0; 256]);
+        for (word, p) in likely {
+            if word.is_empty() {
+                special += p;
+            } else if let Some(rest) = word.strip_prefix(read) {
+                *rest.first().map_or(&mut stop, |b| &mut on[usize::from(*b)]) += p;
+            }
+        }
+        let sum = stop + on.iter().sum::<f64>();
+        // (A token that was none of those may begin in any way: said of the start alone.)
+        let all = if read.is_empty() { (1.0 - special).max(sum) } else { sum };
+        let part = |p: f64| if p >= said * all { parts(p / all) } else { NONE };
+        let mut each: Vec<(u8, u8)> = (0..=255).zip(on.map(part)).collect();
+        each.retain(|x| x.1 != NONE);
+        if each.len() == 256 {
+            // (A record counts to 255.)
+            let least = (0..256).max_by_key(|i| each[*i].1);
+            least.map(|i| each.remove(i));
+        }
+        let kept: f64 = each.iter().map(|x| on[usize::from(x.0)]).sum();
+        let stop = (part(stop), if part(stop) == NONE { 0.0 } else { stop });
+        let lost = if all > 0.0 { 1.0 - (kept + stop.1) / all } else { 1.0 };
+        Place { lost: parts(lost), stop: stop.0, on: each }
+    }
+
+    /// The places of the token `token`: its start, after each of its bytes, and its end.
+    pub fn along(likely: &[(&[u8], f64)], token: &[u8], said: f64) -> Vec<Place> {
+        let after = |n| Place::of(likely.iter().copied(), &token[..n], said);
+        (0..=token.len()).map(after).collect()
+    }
+
+    /// What its chances sum to as they were sent.
+    fn sum(&self) -> f64 {
+        chance(self.stop) + self.on.iter().map(|x| chance(x.1)).sum::<f64>()
+    }
+
+    /// The share it does not say.
+    fn lost(&self) -> f64 {
+        let (lost, sum) = (chance(self.lost), self.sum());
+        if sum > 0.0 { lost / (lost + sum) } else { 1.0 }
+    }
+
+    /// The chance by the model alone that the token ends here: at [`UNSURE`] or more the pair
+    /// needs a look, unless the token did end.
+    pub fn ends(&self) -> f64 {
+        let sum = self.sum();
+        if sum > 0.0 { chance(self.stop) / sum } else { 0.0 }
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        out.extend([self.lost, self.stop, self.on.len().min(255) as u8]);
+        self.on.iter().take(255).for_each(|x| out.extend([x.0, x.1]));
+    }
+}
+
+/// The model's say at one token: the places of the token that came, its start first and its end
+/// last, and its looks: what would have followed had the token ended after so many of its bytes.
 #[derive(Clone, Debug)]
 struct Token {
-    len: usize,
-    list: Vec<(Vec<u8>, f64)>,
-    rest: f64,
+    places: Vec<Place>,
+    looks: BTreeMap<usize, Place>,
+}
+
+impl Token {
+    fn len(&self) -> usize {
+        self.places.len() - 1
+    }
 }
 
 /// A model's lists for one text, a token at a time.
@@ -105,64 +204,74 @@ pub struct Lists {
     bytes: usize,
 }
 
-/// One token's record, as it crosses a link: the length of the token that came, how many are
-/// named, then each one's length, its bytes and its chance (its natural logarithm in 2,048ths,
-/// 16 bits, the low byte first). A token of no bytes named is a special one, which no text holds.
-pub fn record(len: u8, named: &[(&[u8], f64)]) -> Vec<u8> {
-    let mut out = vec![len, named.len().min(LISTED) as u8];
-    for (bytes, p) in named.iter().take(LISTED) {
-        let parts = (-ln(*p) * PARTS + 0.5).clamp(0.0, 65_535.0) as u16;
-        out.push(bytes.len() as u8);
-        out.extend_from_slice(&bytes[..usize::from(bytes.len() as u8)]);
-        out.extend_from_slice(&parts.to_le_bytes());
+/// One token's record, as it crosses a link: how many bytes it is, its places (one more than
+/// that), how many looks, and each one's place in the token and what would have followed. A place
+/// is the chance it leaves unsaid, that of a stop, how many bytes it names, and each one and its
+/// chance: a logarithm in 24ths, a byte (255: none).
+pub fn record(places: &[Place], looks: &[(u8, Place)]) -> Vec<u8> {
+    let mut out = vec![places.len().saturating_sub(1) as u8];
+    places.iter().for_each(|p| p.write(&mut out));
+    out.push(looks.len() as u8);
+    for (at, place) in looks {
+        out.push(*at);
+        place.write(&mut out);
     }
     out
+}
+
+/// Bytes that came, read from the front.
+struct Sent<'a>(&'a [u8]);
+
+impl<'a> Sent<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], Why> {
+        let (head, tail) = self.0.split_at_checked(n).ok_or(Why::Short)?;
+        self.0 = tail;
+        Ok(head)
+    }
+
+    fn byte(&mut self) -> Result<usize, Why> {
+        Ok(usize::from(self.take(1)?[0]))
+    }
+
+    fn place(&mut self) -> Result<Place, Why> {
+        let (lost, stop, n) = (self.take(1)?[0], self.take(1)?[0], self.byte()?);
+        let on: Vec<(u8, u8)> = self.take(2 * n)?.chunks_exact(2).map(|x| (x[0], x[1])).collect();
+        match on.windows(2).all(|x| x[0].0 < x[1].0) {
+            true => Ok(Place { lost, stop, on }),
+            false => Err(Why::Order),
+        }
+    }
+
+    fn token(&mut self) -> Result<Token, Why> {
+        let len = self.byte()?;
+        if len == 0 {
+            return Err(Why::Empty);
+        }
+        let mut places = Vec::with_capacity(len + 1);
+        for _ in 0..=len {
+            places.push(self.place()?);
+        }
+        let mut looks = BTreeMap::new();
+        for _ in 0..self.byte()? {
+            let at = self.byte()?;
+            looks.insert(at, self.place()?);
+        }
+        match looks.values().chain(&places[..1]).all(|p| p.stop == NONE) {
+            true => Ok(Token { places, looks }),
+            false => Err(Why::Order),
+        }
+    }
 }
 
 impl Lists {
     /// The lists `records` hold for a text of `bytes` bytes, whole, or what is wrong with them.
     pub fn read(records: &[u8], bytes: usize) -> Result<Lists, Fault> {
-        let (mut tokens, mut at, mut left) = (Vec::new(), records, bytes);
-        while !at.is_empty() {
-            let token = tokens.len();
-            let fault = |why| Fault { token, why };
-            let mut take = |n: usize| {
-                let (head, tail) = at.split_at_checked(n).ok_or(fault(Why::Short))?;
-                at = tail;
-                Ok(head)
-            };
-            let head = take(2)?;
-            let (len, named) = (usize::from(head[0]), usize::from(head[1]));
-            if len == 0 {
-                return Err(fault(Why::Empty));
-            }
-            if named > LISTED {
-                return Err(fault(Why::Many));
-            }
-            left = left.checked_sub(len).ok_or(fault(Why::Lengths))?;
-            let (mut list, mut sum, mut special) = (Vec::with_capacity(named), 0.0, 0.0);
-            for _ in 0..named {
-                let n = usize::from(take(1)?[0]);
-                let word = take(n)?.to_vec();
-                let parts = take(2)?;
-                let p = exp(-f64::from(u16::from_le_bytes([parts[0], parts[1]])) / PARTS);
-                if word.is_empty() {
-                    special += p;
-                } else {
-                    sum += p;
-                    list.push((word, p));
-                }
-            }
-            if sum + special > 1.0 + OVER {
-                return Err(fault(Why::Over));
-            }
-            // No special token is in the text: what is left is made whole without them.
-            let mut scale = 1.0 / (1.0 - special).max(REST);
-            if sum * scale > 1.0 - REST {
-                scale = (1.0 - REST) / sum;
-            }
-            list.iter_mut().for_each(|x| x.1 *= scale);
-            tokens.push(Token { len, list, rest: (1.0 - sum * scale).max(REST) });
+        let (mut tokens, mut sent, mut left) = (Vec::new(), Sent(records), bytes);
+        while !sent.0.is_empty() {
+            let fault = |why| Fault { token: tokens.len(), why };
+            let token = sent.token().map_err(fault)?;
+            left = left.checked_sub(token.len()).ok_or(fault(Why::Lengths))?;
+            tokens.push(token);
         }
         if left > 0 {
             return Err(Fault { token: tokens.len(), why: Why::Lengths });
@@ -170,7 +279,7 @@ impl Lists {
         Ok(Lists { tokens, bytes })
     }
 
-    /// How many tokens the text was cut into: the passes the model made.
+    /// How many tokens the text was cut into.
     pub fn len(&self) -> usize {
         self.tokens.len()
     }
@@ -180,8 +289,8 @@ impl Lists {
     }
 }
 
-/// The bits a text cost each way it was read: by the node alone, by the model's lists (what no
-/// list holds drawn from the node's row), and by the two joined either way.
+/// The bits a text cost each way it was read: by the node alone, by what the model said (what that
+/// leaves out drawn from the node's row), and by the two joined either way.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Bits {
     pub node: f64,
@@ -208,7 +317,7 @@ pub fn used(node: f64, model: f64, pair: f64) -> bool {
 }
 
 /// What the model gave the first byte after each token so far: the stand-in for its row after a
-/// stop, which is not known until the stop is told (a pass is made only where a token ended).
+/// stop where that was not looked at.
 #[derive(Clone, Debug)]
 struct Guess {
     by: BTreeMap<Vec<u8>, (f64, Vec<f64>)>,
@@ -234,31 +343,44 @@ impl Guess {
         }
     }
 
-    fn learn(&mut self, token: &[u8], next: &Token) {
+    fn learn(&mut self, token: &[u8], next: &Place) {
         let size = self.all.1.len();
+        let lost = next.lost().max(REST);
+        let scale = (1.0 - lost) / next.sum().max(LEAST);
         let own = self.by.entry(token.to_vec()).or_insert_with(|| (0.0, vec![0.0; size]));
         for (n, sum) in [own, &mut self.all].map(|x| (&mut x.0, &mut x.1)) {
             *n += 1.0;
-            sum.iter_mut().for_each(|x| *x += next.rest / size as f64);
-            next.list.iter().for_each(|(word, p)| sum[usize::from(word[0])] += p);
+            sum.iter_mut().for_each(|x| *x += lost / size as f64);
+            next.on.iter().for_each(|x| sum[usize::from(x.0)] += scale * chance(x.1));
         }
     }
 }
 
-/// The token being read: what the list still allows (which of its tokens begin with the bytes so
-/// far, and their chances), and the escape's, all as shares of what is left.
+/// The token being read: its places, how many bytes of it are read, and of what is left, the
+/// share of the tokens the model said and that of the escape.
 struct Open<'a> {
-    list: &'a [(Vec<u8>, f64)],
-    left: Vec<(usize, f64)>,
-    escape: f64,
-    /// Bytes of it read.
+    places: &'a [Place],
     read: usize,
+    model: f64,
+    escape: f64,
 }
 
 impl<'a> Open<'a> {
-    fn new(token: &'a Token) -> Open<'a> {
-        let left = token.list.iter().enumerate().map(|(i, x)| (i, x.1)).collect();
-        Open { list: &token.list, left, escape: token.rest, read: 0 }
+    fn new(places: &'a [Place]) -> Open<'a> {
+        let mut open = Open { places, read: 0, model: 1.0, escape: 0.0 };
+        open.lose();
+        open
+    }
+
+    fn here(&self) -> &'a Place {
+        &self.places[self.read]
+    }
+
+    /// What the model leaves unsaid of this place goes on as the escape does.
+    fn lose(&mut self) {
+        let lost = self.here().lost().max(if self.read == 0 { REST } else { 0.0 });
+        self.escape += self.model * lost;
+        self.model *= 1.0 - lost;
     }
 
     /// Before the next byte: what gives the token ending here, and what gives each next byte
@@ -266,25 +388,27 @@ impl<'a> Open<'a> {
     fn next(&self, node: &[f64], on: &mut [f64]) -> f64 {
         // At a token's start it has no byte yet, so it cannot end.
         let (ends, goes) = if self.read == 0 { (0.0, 1.0) } else { (STOP, 1.0 - STOP) };
-        let mut stop = ends * self.escape;
         on.iter_mut().zip(node).for_each(|(o, n)| *o = goes * self.escape * n);
-        for (i, p) in &self.left {
-            match self.list[*i].0.get(self.read) {
-                Some(b) => on[usize::from(*b)] += p,
-                None => stop += p,
-            }
-        }
-        stop
+        let (here, scale) = (self.here(), self.scale());
+        here.on.iter().for_each(|x| on[usize::from(x.0)] += scale * chance(x.1));
+        ends * self.escape + scale * chance(here.stop)
+    }
+
+    /// What a chance sent for this place is multiplied by, to be a share of what is left.
+    fn scale(&self) -> f64 {
+        let sum = self.here().sum();
+        if sum > 0.0 { self.model / sum } else { 0.0 }
     }
 
     /// The token goes on with `byte`; `on` is what gave each byte.
     fn push(&mut self, byte: u8, node: &[f64], on: &[f64]) {
-        let (at, b) = (self.read, usize::from(byte));
-        let goes = if at == 0 { 1.0 } else { 1.0 - STOP };
-        self.left.retain(|(i, _)| self.list[*i].0.get(at) == Some(&byte));
-        self.left.iter_mut().for_each(|x| x.1 /= on[b]);
+        let b = usize::from(byte);
+        let goes = if self.read == 0 { 1.0 } else { 1.0 - STOP };
+        let said = self.here().on.iter().find(|x| x.0 == byte).map_or(0.0, |x| chance(x.1));
+        self.model = self.scale() * said / on[b];
         self.escape = (goes * self.escape * node[b] / on[b]).max(FAINT);
         self.read += 1;
+        self.lose();
     }
 }
 
@@ -297,6 +421,8 @@ pub struct Pair {
     sum: f64,
     product: [f64; 2],
     flag: [f64; 3],
+    /// [`UNSURE`]; another only to measure what another would read.
+    pub unsure: f64,
 }
 
 impl Default for Pair {
@@ -309,7 +435,8 @@ impl Pair {
     /// A pair that has read nothing, over texts of `size` symbols: a byte's 256, or fewer in the
     /// small worlds the tests add up.
     fn over(size: usize) -> Pair {
-        Pair { guess: Guess::new(size), sum: 0.5, product: START, flag: FLAG_START }
+        let guess = Guess::new(size);
+        Pair { guess, sum: 0.5, product: START, flag: FLAG_START, unsure: UNSURE }
     }
 
     /// Reads `text` by a model's `lists` for it and the node's `rows`: `rows(at, row)` writes the
@@ -327,11 +454,11 @@ impl Pair {
         let size = self.guess.all.1.len();
         let row = || vec![0.0; size];
         let (mut node, mut on, mut guess, mut model) = (row(), row(), row(), row());
-        let (mut say, mut lean) = (row(), row());
+        let (mut say, mut lean, mut then) = (row(), row(), row());
         let mut bits = Bits { bytes: text.len(), ..Bits::default() };
         let (mut token, mut began) = (0, 0);
         let Some(first) = lists.tokens.first() else { return Ok(bits) };
-        let mut open = Open::new(first);
+        let mut open = Open::new(&first.places);
         for (at, &byte) in text.iter().enumerate() {
             let came = usize::from(byte);
             rows(at, &mut node);
@@ -344,9 +471,43 @@ impl Pair {
             // `model_` and `node_`: each one's chance of what the flag said, for the sum.
             let mut stop = open.next(&node, &mut on);
             let (mut model_, mut node_) = (1.0, 1.0);
+            if at > 0 && open.here().ends() >= self.unsure {
+                // Unsure: the byte first, by both answers weighed together, then the flag.
+                let here = &lists.tokens[token];
+                let stopped = at - began == here.len();
+                let next = match stopped {
+                    true => &lists.tokens[token + 1].places[..],
+                    false => {
+                        let look = here.looks.get(&(at - began));
+                        std::slice::from_ref(look.ok_or(Fault { token, why: Why::Unlooked })?)
+                    }
+                };
+                let goes: f64 = on.iter().sum();
+                let after = Open::new(next);
+                after.next(&node, &mut then);
+                let q = held(stop / (stop + goes));
+                let both = |b: usize| (q * then[b], (1.0 - q) * on[b] / goes);
+                (0..size).for_each(|b| guess[b] = both(b).0 + both(b).1);
+                floored(&guess, guess.iter().sum(), &mut model);
+                self.byte(&model, &node, &say, came, (1.0, 1.0), &mut lean, &mut bits);
+                let (ended, ran) = both(came);
+                let flag = held(ended / (ended + ran));
+                let cost = -log2(if stopped { flag } else { 1.0 - flag });
+                bits.model += cost;
+                bits.summed += cost;
+                bits.multiplied += cost;
+                self.guess.learn(&text[began..at], &next[0]);
+                if stopped {
+                    (token, began) = (token + 1, at);
+                    open = after;
+                    std::mem::swap(&mut on, &mut then);
+                }
+                open.push(byte, &node, &on);
+                continue;
+            }
             if at > 0 {
                 let goes: f64 = on.iter().sum();
-                let stopped = at - began == lists.tokens[token].len;
+                let stopped = at - began == lists.tokens[token].len();
                 let told = |q: f64| if stopped { q } else { 1.0 - q };
                 let q = held(stop / (stop + goes));
                 model_ = told(q);
@@ -366,8 +527,8 @@ impl Pair {
                 let off = q - f64::from(u8::from(stopped));
                 self.flag.iter_mut().zip(&f).for_each(|(w, f)| *w -= FLAG_RATE * off * f);
                 if stopped {
-                    let next = &lists.tokens[token + 1];
-                    self.guess.learn(&text[began..at], next);
+                    let next = &lists.tokens[token + 1].places[..];
+                    self.guess.learn(&text[began..at], &next[0]);
                     (token, began) = (token + 1, at);
                     open = Open::new(next);
                     stop = open.next(&node, &mut on);
@@ -378,15 +539,32 @@ impl Pair {
             // The byte.
             let goes: f64 = on.iter().sum();
             floored(&on, goes, &mut model);
-            bits.model -= log2(model[came]);
-            let (m, n) = (model_ * model[came], node_ * node[came]);
-            let both = self.sum * m + (1.0 - self.sum) * n;
-            bits.summed -= log2(both);
-            self.sum = (1.0 - SHARE) * self.sum * m / both + SHARE / 2.0;
-            bits.multiplied -= log2(self.multiply(&model, &say, came, &mut lean));
+            self.byte(&model, &node, &say, came, (model_, node_), &mut lean, &mut bits);
             open.push(byte, &node, &on);
         }
         Ok(bits)
+    }
+
+    /// The byte that came, by the model's row for it and the node's (`say`, its logarithms):
+    /// what it costs each way, and what the joins learn of it. `told`: each one's chance of the
+    /// flag told just before, which the sum weighs with the byte.
+    #[allow(clippy::too_many_arguments)]
+    fn byte(
+        &mut self,
+        model: &[f64],
+        node: &[f64],
+        say: &[f64],
+        came: usize,
+        told: (f64, f64),
+        room: &mut [f64],
+        bits: &mut Bits,
+    ) {
+        bits.model -= log2(model[came]);
+        let (m, n) = (told.0 * model[came], told.1 * node[came]);
+        let both = self.sum * m + (1.0 - self.sum) * n;
+        bits.summed -= log2(both);
+        self.sum = (1.0 - SHARE) * self.sum * m / both + SHARE / 2.0;
+        bits.multiplied -= log2(self.multiply(model, say, came, room));
     }
 
     /// The logarithm of what the product of `row` and the node's row (`say`, its logarithms)

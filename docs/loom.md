@@ -1633,35 +1633,114 @@ that trains them. The lab's best reader joins all of them, 32-36% under the mix.
 ## The pair: a node beside a model, a byte at a time (2026-12-26)
 
 The measurements above ("byte by byte") joined a node with a model made into a card, which
-costs two passes of the model a byte. `programs/loom/src/pair.rs` joins them at one pass a
-token, about a fifth of that. It is the code a tab will run; nothing calls it yet.
+costs two passes of the model a byte. `programs/loom/src/pair.rs` joins them at about a pass a
+token, a fifth of that. It is the code a tab runs.
 
 **What crosses.** For each token of a text, cut as the model's tokenizer cuts it: how long the
-token is, and at most 64 tokens the model thought likely there, each with its chance in 16
-bits. They come from the tokens before it alone.
+token is, and what the model thought likely there, from the tokens before it alone. Before each
+byte a reader needs only sums over the likely tokens that begin with the bytes read so far: how
+many of them end there, and how many go on with each byte. So those sums are what crosses, for
+each place in the token that came: a chance a byte, down to three in 100,000. Thousands of
+tokens count (4,096 are asked of the server), in some hundred bytes a token. Where the model is
+unsure whether the token ends at the bytes read so far (a chance of 0.1 or more), and it does
+not, it makes one more pass and says what it would have thought likely had it ended: a *look*.
+And at the end of a chunk one number, what the model alone spent on it: the sum of its exact
+chances of the tokens that came. Never one token's own, which would tell the reader the future.
 
 **How it is read.** Before each byte but the first the pair is told whether the token stopped
-(a flag), then the byte. Both have a chance from the list: sums over the tokens that begin with
-the bytes so far. What no list names is an escape, its bytes drawn from the node's row, stopping
-after each with chance 0.4, so every text under every cut stays possible. After a stop the
-model's next list is not known until the stop is told; what it has given after that token
-before stands in for it.
+(a flag), then the byte; where the model was unsure of a stop the byte comes first, read by both
+answers weighed together, and the flag after it, when the byte has all but said it. What the
+likely tokens leave out is an escape: its bytes are drawn from the node's row, and it stops after
+each with chance 0.4. So every text under every cut stays possible.
 
 **Two joins, both read, one chosen by measuring.** Summed: flag and byte as one symbol, the
 model's chance and the node's weighed by what each gave lately, a fiftieth handed round.
 Multiplied: the two rows raised to two learned weights and made to sum to one, the flag moved by
-which answer the node's row fits better. A device reads by the pair only if it then spends fewer
-bits than the better of the two alone, by the margin a node asks of a card.
+which answer the node's row fits better. Multiplied won everywhere, and is what a tab reads by.
 
 **It cannot cheat.** In a world of three symbols and twelve tokens that begin one another, the
 chances of every text of five and of six symbols under every way of cutting it, from a fresh
-start and from a moved one, with none, one, four or all of the tokens named, sum to 1 within
-1e-9 for the lists alone and for both joins. A model that looks ahead (it always names the token
-that comes) is caught by the same sum, and so were two leaks put in the code on purpose.
+start and from a moved one, with none, one, four or all of the tokens known and what is unlikely
+at a place said or not, sum to 1 within 1e-9 for the model's say alone and for both joins. A
+model that looks ahead (it always counts the token that comes) is caught by the same sum.
 
-**What a cut costs.** A text has one cut, but a code that tells the cut pays for it, and a node
-that knew every byte could not save that. In the toy, where the cut is by chance, it is most of
-what is left; a tokenizer's own cut costs little (whole tokens read half a percent worse than
-the exact card).
+**What crosses was first a list of tokens**, 64 and then 255 of them, each with its chance. On
+program text it did; on prose it lost: beside this project's own notes, 6% of the tokens were in
+no list, and the pair spent 4.5% *more* bits than the 7B alone. Naming the long tail by its first
+bytes halved the loss. Then the question was turned round: not which tokens, but what does the
+reader ask of them? Only sums. Beside the 0.5B on those notes they take 50 bytes a byte of text
+where the lists of 255 took 450, and leave out one token in a hundred where the lists left out
+nine; and the loss turned into a gain, there and beside the 7B (below).
 
-Next is the gate: a real model's lists for the 72 held-out texts, joined with a real node.
+**The gate, passed.** `lab`'s `served` reads the seed's held-out texts with a real model's server,
+a pass a token, and scores the pair beside a real node (240 tries of a tab, reading by its
+weave). The figure to beat is what the model alone spends on whole tokens, its exact chance of
+each. The bar was 70% of what the model's exact chances of every byte, summed with the node's,
+had gained. Qwen2.5-Coder-0.5B on a processor, no looks:
+
+| bits a byte | node | 0.5B alone | the two, summed | multiplied | fewer | of the exact gain |
+|---|---|---|---|---|---|---|
+| judged, 40 texts (68 KB) | 1.328 | 0.878 | 0.779 | 0.740 | 15.7% | 110% |
+
+All 40 read better together than by the model alone. The records take 40 bytes a byte of text,
+and one token in two hundred is left to the escape. Looks are worth about half a point more
+(18.1% for 17.6% on the first five texts) for 9% more passes. The first way, by lists of tokens,
+read the same 40 at 13.7% fewer and the 32 tested texts at 14.8%.
+
+**Text only the device holds** (this project's own notes, the chunks a node holds out; the node
+learned the rest, no model has seen it). The node alone is far behind a model on prose, and
+helps it all the same:
+
+| bits a byte, our own notes | node | 0.5B alone | the two | fewer |
+|---|---|---|---|---|
+| judged (8 KB) | 2.246 | 1.681 | 1.614 | 4.0% |
+| tested (8 KB) | 2.081 | 1.572 | 1.483 | 5.7% |
+
+**A 7B** (Qwen2.5-Coder-7B, briefly, on the PC; few texts, so the figures are rough):
+
+| bits a byte | node | 7B alone | the two | fewer |
+|---|---|---|---|---|
+| shown nothing first, five judged texts (6.5 KB) | 1.372 | 0.676 | 0.556 | 17.8% |
+| shown 64 KB of the seed first, the same five | 1.372 | 0.349 | 0.338 | 3.0% |
+| our own notes, two chunks (8 KB), shown nothing first | 2.246 | 1.407 | 1.366 | 2.9% |
+| our own notes, the same two, shown others of them first | 2.246 | 1.148 | 1.147 | 0.05% |
+
+So the thesis holds where the model has not seen what the device knows, and not where it has
+been given it: a 7B shown others of our own notes gains nothing from the node (one text of two
+read better, one worse). What the node knows, a long prompt carries too, at the price of the
+model reading it. A node that is worth something there as well is step 3 of the plan. The live
+figure is of a model that is shown nothing first, and the window says so.
+
+**What a text begins after matters.** Begun after its end-of-text token, by our own choice, the
+0.5B read about 40% worse (1,028 bits on a text it reads in 733 after nothing and 738 after a line's
+end): Qwen's tokenizer begins a text with nothing. A text is now begun after a line's end, after
+whatever the server itself says its model begins with.
+
+**Live** (`programs/pool/src/model/read.rs`, `loom/pair.rs`; the worker's `beside.rs`). A device whose
+window shows the loom asks a model its person shares, on the device itself or on one linked to it
+and theirs (never a stranger's), to read the text every device holds out: 5 KB of what cards are
+judged by, then 5 KB of what they are only tested on, a chunk at a time. The model's device
+sends the records as they come, and works a second and rests as long; a question put to that
+model goes first. The device's node reads beside them and says three figures: its own, the
+model's, the two together. By a switch in the window, off each time the page loads, the model
+reads up to four chunks of the person's own held-out text too. That text goes to the device that
+shares the model and no other, and that tab forgets it once it is read (the model's own server
+may hold the last one until it reads something else); the records of the seed's chunks are kept,
+for the next device that asks. The node keeps no card for the model's sake and says nothing of it.
+
+**A reader who wrote none of it** went through it before it shipped, driving the code from a crate
+of its own. No way was found for a stranger to get a text, a record or a figure, or to cause a
+read. Eleven things were wrong, each fixed with a test that fails without the fix (tried). The
+two that mattered: the Assistant could turn on the reading of a person's own files without
+asking (it asks now), and a stranger could tell from the time between two asks that a model is
+near, since every five minutes one line of the node's took twice as long. A text read beside a
+model now takes the place of a slice of training, one a line; and a stranger's ping is answered
+once a second, on this tab's clock.
+
+Known and left:
+
+- How busy a tab is still shows to a stranger who times it, as before; a text's reading and a
+  slice of training take about as long, not exactly.
+- A chunk of a person's own text cut inside a letter (most of them, in text whose letters are two
+  or three bytes) is not read by the model.
+- A tab trusts its own person's other devices to say what their model said.

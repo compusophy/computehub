@@ -18,10 +18,10 @@ path = "src/main.rs"
 [dependencies]
 compusophy-circles.workspace = true
 compusophy-coder.workspace = true
+# How a text is cut, and the lists a model says of it (`loom::pair`). The tests run its nodes too.
+compusophy-loom.workspace = true
 compusophy-sha.workspace = true
 compusophy-uiwire.workspace = true
 
-# A real node behind the pool, for the test that a stranger is told nothing of a device's own.
 [dev-dependencies]
 compusophy-look.workspace = true
-compusophy-loom.workspace = true

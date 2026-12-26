@@ -71,6 +71,8 @@ enum Op {
     Model,
     /// What the model's server says of itself: gathered, then to the pool.
     Props,
+    /// The pool's request `.0` to that server: gathered, then to the pool.
+    Gather(u32),
     /// A bond meeting its device again ([`bond`]): an offer kept at the mailbox for link `.0`,
     /// the answer asked for, the offer asked for (the bond's fingerprint), the answer given.
     Meet(u32),
@@ -492,6 +494,9 @@ impl Hub {
         if op == Op::Props {
             return self.pool.props(status, body);
         }
+        if let Op::Gather(ask) = op {
+            return self.pool.gathered(ask, status, body, now);
+        }
         if op == Op::Tape {
             return self.pool.loom.seeded(Some(body).filter(|_| status == 200));
         }
@@ -647,6 +652,9 @@ impl Hub {
                     }
                     Act::Post { url, body } => self.post_to(&url, Op::Model, &body),
                     Act::Get(url) => self.post_to(&url, Op::Props, ""),
+                    Act::Gather { url, body, ask } => {
+                        self.post_to(&url, Op::Gather(ask), &body);
+                    }
                 }
             }
             self.pool.assign(self.now);

@@ -11,6 +11,8 @@
 //! The request is `text/plain` (a CORS simple request: no preflight), and only a server on this
 //! device is ever asked: a linked tab sends a question, never a URL.
 
+pub mod read;
+
 use coder::json::{Json, put};
 use uiwire::pool;
 
@@ -144,7 +146,8 @@ impl Reading {
 /// This tab's model, if it shares one: its server's URL; the model's name, speed and context
 /// once its server said them (empty until then, and after a failure); what sharing says (empty when it is
 /// well); the answer being written, for whom (a link, 0 here) and which ask (0: the check); the
-/// URL the check under way asks; and whether a check waits for the server to be free.
+/// URL the check under way asks; whether a check waits for the server to be free; and the texts
+/// it reads for nodes ([`read`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shared {
     pub url: String,
@@ -155,6 +158,7 @@ pub struct Shared {
     pub writing: Option<(u32, u32, Reading)>,
     pub checking: String,
     pub due: bool,
+    pub reads: read::Reads,
 }
 
 /// Why an answer failed, from how its post ended (`status`, 0: no response) and what the server
@@ -187,8 +191,10 @@ impl Pool {
     /// refused, and a server named anew is checked once that answer ends.
     pub fn serve(&mut self, url: &str) {
         let url = url.trim().trim_end_matches('/');
+        self.reads_stop();
         let (writing, checking) = (self.shared.writing.take(), self.shared.checking.clone());
-        self.shared = Shared { url: url.into(), writing, checking, ..Shared::default() };
+        let reads = std::mem::take(&mut self.shared.reads);
+        self.shared = Shared { url: url.into(), writing, checking, reads, ..Shared::default() };
         if url.is_empty() {
             return self.said_model();
         }
