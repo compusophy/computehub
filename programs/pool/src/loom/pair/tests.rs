@@ -501,6 +501,34 @@ fn a_server_gone_for_a_while_is_found_again_and_every_text_is_read() {
 }
 
 #[test]
+fn what_has_come_of_a_text_counts_as_read_before_the_rest_has() {
+    let mut w = world(2, &[]);
+    while w.pools[0].loom.voice.asking.is_none() {
+        w.watch(0);
+        w.pools[0].tick(w.now);
+        w.now += 1000;
+        assert!(w.now < 60_000);
+    }
+    let shown = |w: &World| w.pools[0].pair_shown(w.now);
+    assert_eq!((shown(&w).done, shown(&w).passes), (0, 0));
+    let a = w.pools[0].loom.voice.asking.clone().unwrap();
+    let token = |t: &[u8]| record(&Place::along(&[(t, 0.5)], t, 0.0), &[]);
+    let two = [token(b"state"), token(b" a")].concat();
+    // All of one token and some of the next, then the rest of it.
+    let now = w.now;
+    w.pools[0].pair_chances(a.link, a.ask, 0, &two[..two.len() - 1], now);
+    assert_eq!(shown(&w).done, 5);
+    w.pools[0].pair_chances(a.link, a.ask, two.len() as u32 - 1, &two[two.len() - 1..], now);
+    assert_eq!(shown(&w).done, 7);
+    // And no more than the text holds, whatever a device says.
+    let long = token(&[b'x'; 200]).repeat(40);
+    w.pools[0].pair_chances(a.link, a.ask, two.len() as u32, &long, now);
+    let v = &w.pools[0].loom.voice;
+    let len = v.wanted().iter().find(|c| c.name == a.name).unwrap().len;
+    assert_eq!(shown(&w).done, len as u32);
+}
+
+#[test]
 fn a_model_that_reads_is_waited_for_after_a_short_drop_though_another_is_near() {
     let mut w = world(3, &[]);
     (w.pools[2].shared.url, w.pools[2].shared.model) = (SHARED.into(), "another".into());

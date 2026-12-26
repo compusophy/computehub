@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use loom::pair::{FORM, Lists};
+use loom::pair::{FORM, Lists, said};
 use loom::tape::{CHUNK, Use, role};
 use uiwire::pool::Read;
 
@@ -51,7 +51,8 @@ struct Chunk {
 }
 
 /// A text being read for this device: by whom (a link; 0: here), the ask's name, the text's,
-/// whether every device has it, its records so far, and when something was last heard.
+/// whether every device has it, its records so far, the bytes of it they say, and when
+/// something was last heard.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Asking {
     link: u32,
@@ -59,6 +60,7 @@ struct Asking {
     name: u64,
     common: bool,
     records: Vec<u8>,
+    read: usize,
     heard: u64,
 }
 
@@ -290,7 +292,8 @@ impl Pool {
         let text = text[next.at..next.at + next.len].to_vec();
         v.last += 1;
         let (ask, name, common) = (v.last, next.name, next.common);
-        v.asking = Some(Asking { link, ask, name, common, records: Vec::new(), heard: now });
+        let records = Vec::new();
+        v.asking = Some(Asking { link, ask, name, common, records, read: 0, heard: now });
         self.pair_ask(link, ask, text, now);
     }
 
@@ -301,6 +304,7 @@ impl Pool {
         a.heard = now;
         if at as usize == a.records.len() && a.records.len() + part.len() <= LISTS {
             a.records.extend_from_slice(part);
+            a.read = said(&a.records);
         }
     }
 
@@ -339,7 +343,12 @@ impl Pool {
         let v = &self.loom.voice;
         let size = |c: &Chunk| c.len as u32;
         let wanted = v.wanted();
-        let read = wanted.iter().filter(|c| v.lists.contains_key(&c.name));
+        // (A long text on a slow device takes minutes: what has come of it counts.)
+        let read = |c: &Chunk| match &v.asking {
+            _ if v.lists.contains_key(&c.name) => size(c),
+            Some(a) if a.name == c.name => size(c).min(a.read as u32),
+            _ => 0,
+        };
         let near = !self.readers(now).is_empty();
         let [judged, tested, own] = v.said;
         uiwire::pool::Pair {
@@ -350,7 +359,7 @@ impl Pool {
             },
             near,
             own: v.own,
-            done: read.map(size).sum(),
+            done: wanted.iter().map(read).sum(),
             all: wanted.iter().map(size).sum(),
             why: v.why.clone(),
             passes: v.lists.values().fold(0, |n, g| n.saturating_add(g.passes)),

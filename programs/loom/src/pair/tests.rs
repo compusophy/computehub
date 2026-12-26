@@ -329,6 +329,9 @@ fn no_records_break_the_reader() {
             text.extend((0..len).map(|_| roll(3) as u8));
         }
         let lists = Lists::read(&sent, text.len()).expect("lists");
+        // (What has come of them says whole tokens alone.)
+        assert_eq!(said(&sent), text.len());
+        assert!(said(&sent[..sent.len() - 1]) < text.len());
         let bits = Pair::over(4).read(&text, &lists, |at, row| {
             row.fill(1.0);
             row[at % 4] = 0.0;

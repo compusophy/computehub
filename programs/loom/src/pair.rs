@@ -219,6 +219,12 @@ pub fn record(places: &[Place], looks: &[(u8, Place)]) -> Vec<u8> {
     out
 }
 
+/// The bytes of text said by the whole tokens at the front of `records`, the rest not come yet.
+pub fn said(records: &[u8]) -> usize {
+    let mut sent = Sent(records);
+    std::iter::from_fn(|| sent.token().ok()).map(|t| t.len()).sum()
+}
+
 /// Bytes that came, read from the front.
 struct Sent<'a>(&'a [u8]);
 
