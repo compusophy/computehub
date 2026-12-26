@@ -1853,6 +1853,34 @@ keeping one is fitness.
 
 ## What is next
 
+**The plan** (2026-12-26, after compusophy's "you can code now, but we should have a coherent
+plan"). One question at a time, each step shown before the next is begun, no dependency added:
+
+1. **The pair: a weak device beside a strong model, live.** The thesis, seen by a person: a linked
+   device that runs an open model reads a text, a phone's or a laptop's node joins it, and the
+   Loom window says what the model reads alone and what the two read together (Ψ is the one over
+   the other). Measured offline it holds, and it is small where the model has seen what every
+   device has: 2.9% fewer bits than a 7B shown the seed, an eighth or more off one shown nothing.
+   - The code that joins them is written (`programs/loom/src/pair.rs`; `docs/loom.md`, "The
+     pair"), each way of reading proven a code by adding up a small world.
+   - Then the gate, offline: a real model's lists for the held-out texts, joined with a real
+     node by that code. It goes on only if the pair keeps 70% of what exact chances gave.
+   - Then the link's messages, the window, and a review by someone who wrote none of it: a
+     person's own text goes to their own devices only, and only when they say so.
+2. **The two write together**, and then any number of models, each heard only where it pays.
+3. **A better node.** Beside a strong model the node's reader decides what a weak device is worth:
+   the lab's best takes 6.2% off the 7B shown the seed, where a node's mix takes 2.9%.
+4. **The seed: a colony that can build itself.** A swarm runs without its maker, so what it runs
+   must one day be made by it too: not the desktop, but the loom's node and a compiler as small
+   as Oberon's (about 2,900 lines), written in a language it compiles itself, ours, with nothing
+   depended on. First the one figure that decides it: how much slower the node reads when no
+   optimizer has been over it. Builds that come out the same on every machine come before
+   strangers' builds are taken (this PC's and Vercel's agree in none of 16 programs: source
+   paths written with `\` or `/`, and functions in another order).
+5. **The computer that is only a node** (below), which the seed is for.
+
+What was here before the plan, some of it built since:
+
 - **The team** (above): two models repairing first, at no cloud cost; then escalation, the
   router and N models, the team in the tab, the crowd. The nightly model below now trains the
   helpers, judged by what the team solves.

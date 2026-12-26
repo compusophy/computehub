@@ -1629,3 +1629,39 @@ start (the numbers LEARN ends with on held-out public text, shipped as constants
 and the tape's long contexts as rows; sse's tables after the weave; recall of what was read;
 what knows applang, kept by measurement; keeping by the weave; networks as rows on a device
 that trains them. The lab's best reader joins all of them, 32-36% under the mix.
+
+## The pair: a node beside a model, a byte at a time (2026-12-26)
+
+The measurements above ("byte by byte") joined a node with a model made into a card, which
+costs two passes of the model a byte. `programs/loom/src/pair.rs` joins them at one pass a
+token, about a fifth of that. It is the code a tab will run; nothing calls it yet.
+
+**What crosses.** For each token of a text, cut as the model's tokenizer cuts it: how long the
+token is, and at most 64 tokens the model thought likely there, each with its chance in 16
+bits. They come from the tokens before it alone.
+
+**How it is read.** Before each byte but the first the pair is told whether the token stopped
+(a flag), then the byte. Both have a chance from the list: sums over the tokens that begin with
+the bytes so far. What no list names is an escape, its bytes drawn from the node's row, stopping
+after each with chance 0.4, so every text under every cut stays possible. After a stop the
+model's next list is not known until the stop is told; what it has given after that token
+before stands in for it.
+
+**Two joins, both read, one chosen by measuring.** Summed: flag and byte as one symbol, the
+model's chance and the node's weighed by what each gave lately, a fiftieth handed round.
+Multiplied: the two rows raised to two learned weights and made to sum to one, the flag moved by
+which answer the node's row fits better. A device reads by the pair only if it then spends fewer
+bits than the better of the two alone, by the margin a node asks of a card.
+
+**It cannot cheat.** In a world of three symbols and twelve tokens that begin one another, the
+chances of every text of five and of six symbols under every way of cutting it, from a fresh
+start and from a moved one, with none, one, four or all of the tokens named, sum to 1 within
+1e-9 for the lists alone and for both joins. A model that looks ahead (it always names the token
+that comes) is caught by the same sum, and so were two leaks put in the code on purpose.
+
+**What a cut costs.** A text has one cut, but a code that tells the cut pays for it, and a node
+that knew every byte could not save that. In the toy, where the cut is by chance, it is most of
+what is left; a tokenizer's own cut costs little (whole tokens read half a percent worse than
+the exact card).
+
+Next is the gate: a real model's lists for the 72 held-out texts, joined with a real node.
