@@ -33,6 +33,9 @@ pub const NO: u32 = 7;
 pub const STOP: u32 = 8;
 /// Whether the models of this person's devices may read this device's own texts too.
 pub const READ: u32 = 9;
+/// [`WRITE`]'s button while a model of this person's is near: what is typed then goes to the
+/// device that shares it, so what presses for a person asks them first.
+pub const TOGETHER: u32 = 10;
 pub const GIVE: u32 = 2000;
 pub const SURE: u32 = 3000;
 pub const HOLD: u32 = 4000;
@@ -253,17 +256,24 @@ impl View {
             Event::Pool { data } => {
                 let Some(s) = Snap::decode(data) else { return false };
                 self.snap = s;
-                // The text asked for has come when the one shown is another.
+                // The text asked for has come when the one shown is another, and the model near,
+                // if one is, is done with its own.
                 let wrote = self.snap.loom.as_ref().map(|l| &l.wrote);
-                if self.writing.as_ref().is_some_and(|before| Some(before) != wrote) {
+                let busy = self.snap.loom.as_ref().is_some_and(|l| l.two.busy);
+                if self.writing.as_ref().is_some_and(|before| Some(before) != wrote && !busy) {
                     self.writing = None;
                 }
             }
             Event::Change { id: BEGIN, text, .. } => self.begin.clone_from(text),
-            Event::Click { id: WRITE } | Event::Submit { id: BEGIN } => {
+            // (A button that is there no more is no press: what it would do is another thing.)
+            Event::Click { id: WRITE | TOGETHER } | Event::Submit { id: BEGIN } => {
+                let gone = if self.near() { WRITE } else { TOGETHER };
+                if matches!(ev, Event::Click { id } if *id == gone) {
+                    return false;
+                }
                 let shown = self.snap.loom.as_ref().map(|l| l.wrote.clone());
                 self.writing = Some(shown.unwrap_or_default());
-                self.ask(&["write ", &self.begin].concat());
+                self.ask(&[if self.near() { "together " } else { "write " }, &self.begin].concat());
             }
             Event::Click { id: PUBLIC } => {
                 let public = self.snap.loom.as_ref().is_some_and(|l| l.public);
@@ -427,6 +437,75 @@ impl View {
         nodes
     }
 
+    /// What is not gone on from, where more is typed than is.
+    fn long(&self) -> Option<String> {
+        let (model, node) = (crate::two::BEGUN, crate::member::BEGIN);
+        let first = match self.near() && self.begin.len() > model {
+            true => format!("the model from the first {} bytes of that, and ", count(model as u64)),
+            false => String::new(),
+        };
+        (self.begin.len() > node).then(|| {
+            format!("It goes on from less: {first}this device's node from the first {node} bytes.")
+        })
+    }
+
+    /// Whether a model of this person's is near, to write with.
+    fn near(&self) -> bool {
+        self.snap.loom.as_ref().is_some_and(|l| l.pair.near)
+    }
+
+    /// A text this device and a strong model wrote together, then that model's alone.
+    fn two(t: &pool::Two) -> Vec<Node> {
+        let small = |s: String| text(Style::Small, s);
+        let s = |n: u32| if n == 1 { "" } else { "s" };
+        let mut nodes = vec![text(Style::Body, format!("This device and {}, together", t.by))];
+        nodes.push(small(match &t.pages[..] {
+            [] => "It has no page near this one that it may show that model first.".into(),
+            [one] => format!("It showed that model a page it holds first: {one}."),
+            some => format!(
+                "It showed that model {} pages it holds first: {}.",
+                some.len(),
+                some.join("; ")
+            ),
+        }));
+        let of = |w: &pool::Wrote| {
+            if w.text.is_empty() {
+                return vec![small(if t.busy { "Writing" } else { "Nothing came" }.into())];
+            }
+            let mut said = match (w.done, t.busy) {
+                (true, _) => verdict(&w.text),
+                (false, true) => "Still writing.".into(),
+                (false, false) => "It broke off.".into(),
+            };
+            let tenths = w.ms / 100;
+            _ = write!(
+                said,
+                " The model wrote {} token{} in {}.{} s.",
+                count(w.tokens.into()),
+                s(w.tokens),
+                tenths / 10,
+                tenths % 10
+            );
+            if w.cuts > 0 {
+                _ = write!(said, " This device refused {} token{}.", w.cuts, s(w.cuts));
+            }
+            if w.backs > 0 {
+                _ = write!(said, " It went back {} time{}.", w.backs, s(w.backs));
+            }
+            vec![text(Style::Mono, w.text.clone()), small(said)]
+        };
+        nodes.extend(of(&t.both));
+        if t.both.done {
+            nodes.push(text(Style::Body, "That model alone".into()));
+            nodes.extend(of(&t.alone));
+        }
+        if !t.why.is_empty() {
+            nodes.push(small(format!("It stopped: {}.", t.why)));
+        }
+        nodes.push(small(BESIDE.into()));
+        nodes
+    }
+
     /// The open loom here: what this device's open node reads the text every device holds
     /// out at, by what every device has, and how many ways of looking it keeps for that.
     fn open(l: &pool::Loom) -> Vec<Node> {
@@ -560,9 +639,18 @@ impl View {
                     let field = Node::Input { id: BEGIN, value, placeholder: hint };
                     let label = if self.writing.is_some() { "Writing" } else { "Write" };
                     let (variant, label) = (Variant::Primary, label.into());
-                    let button = Node::Button { id: WRITE, variant, label };
+                    let id = if self.near() { TOGETHER } else { WRITE };
+                    let button = Node::Button { id, variant, label };
                     nodes.push(Node::Row { id: 0, gap: 6, children: vec![field, button] });
+                    nodes.extend(self.long().map(|s| text(Style::Small, s)));
+                    let two = !l.two.by.is_empty();
+                    if two {
+                        nodes.extend(View::two(&l.two));
+                    }
                     if !l.wrote.is_empty() {
+                        if two {
+                            nodes.push(text(Style::Body, "This device's node alone".into()));
+                        }
                         nodes.push(text(Style::Mono, l.wrote.clone()));
                         nodes.push(text(Style::Small, verdict(&l.wrote)));
                     }
@@ -665,14 +753,22 @@ it writes as well as it reads, and no better. It learns from how the text begins
 what it draws. Begun as a program can begin, it is held to the language's grammar a byte at a \
 time, never to its meaning.";
 
+const BESIDE: &str = "The model writes. This device finds the pages \
+nearest what you typed among those it holds and shows them to it first; a program it also \
+holds to the language as it is written, and compiles once it is whole, and where a name or a \
+type is wrong it takes what else the model might have written there. What you typed and those \
+pages go to the device that shares the model and to no other: pages every device has, and your \
+own files (and what your other devices gave this one) only by the switch above.";
+
 const ALONE: &str = "A language model on this device, or on one linked to it, can read beside \
 this node: share one in Pool. It gives each token its chances, the node each byte, and the \
 two are multiplied, so a small device can better a model it could never run.";
 
 const READS: &str = "While this window shows, that model reads the text every device holds out, \
 once, and says what it thought likely at each token; this device's node joins that with its own \
-chances. By this switch it reads a few pages of your own files too (those the node learns \
-nothing from), sent to the device that shares it and to no other. That tab forgets them once \
+chances. By this switch it reads a few pages of your own files too, and of what your other \
+devices gave this one (those the node learns nothing from), and is shown the ones nearest what you ask to be written, sent to the device \
+that shares it and to no other. That tab forgets them once \
 they are read; the model's own server may hold the last one until it reads something else. Never \
 a stranger's device. It is off again when the page loads anew.";
 

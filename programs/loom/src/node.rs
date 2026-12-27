@@ -568,9 +568,9 @@ impl Node {
         parts.into_iter().fold(0xcbf2_9ce4_8422_2325, fnv)
     }
 
-    /// Keeps `card` by no rule, as a node that kept it holds it: for tests.
-    #[cfg(test)]
-    pub(crate) fn hold(&mut self, card: Card) {
+    /// Keeps `card` by no rule, as a node that kept it holds it: for tests, and the lab, which
+    /// makes a node once and holds its cards again.
+    pub fn hold(&mut self, card: Card) {
         self.settle();
         let name = card.name();
         let (counts, seen, judged) = self.weigh_card(&card, &[]);

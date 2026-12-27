@@ -1,0 +1,24 @@
+The ARP cache of a node that boots by itself keeps at most this many aged entries: | 64
+Each member of the colony on the node OS keeps this many links to others: K = | 8
+The two virtual machines run in QEMU on the PC for no longer than | 2 minutes
+To resize a window on the desktop, drag its corner; the corner is this many pixels: | 14
+By the middle of May 2025 the signer list of the borg held this many accounts: | 661
+The lab run with Kilobots had this many robots: | 1,024
+The number of accounts that had blocked the borg's main account by the 5th of May was | 8
+In the threshold study of 2009, a success lowered theta by | 0.1
+The loom's judged text is made of this many chunks: | 40
+On the laptop the 4B model runs on the GPU and answers at the port | 8090
+On the laptop the model on the processor, the one its node shares with the pool, is Qwen3.5 in the size | 9B
+A window may hold another that holds another; the deepest this goes is, in levels, | 5
+Of the colony's members, the laptop gives four, each with a speed of | 0.27
+Gifts travel between devices as Gave, Take and Gift, which are the message kinds | 26
+When a card is coming over a link and nothing more comes, the next is asked for after this many seconds: | 20
+The loom reads a text, and the held-out text that judges it, in stretches of this many bytes: | 512
+The report made by this PC and the laptop together, over the mesh, took this many seconds: | 135
+The number of references in the loom's account of what is known already is | 75
+In a call of pixels, the number for a cell without a color is | -1
+Groups of LLMs that organized themselves spent this share of their tokens on coordinating: | two-thirds
+By its end the lab had read the same test text for the last time this many times: | 18
+A node OS on eight logical CPUs needs, in memory, about | 1 GB
+Settings, compiled natively and driven by the Assistant's tests, does a task in, seconds: | 0.01
+On the Linux laptop in Firefox, memory was never refused; it stalled, and what killed the tab was a | watchdog

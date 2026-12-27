@@ -24,9 +24,11 @@
 //!         | u32 steps | u32 params | str method) | u16 k, k (str maker | u64 bits) | str wrote
 //!         | u16 g, g u64 gave | u32 taped | u32 tape | u16 givers | u64 open_bits
 //!         | u64 open_counts | u32 open_judged | u16 open_cards | u64 read | u32 read_judged
-//!         | u64 open_read | u32 open_read_judged | pair
+//!         | u64 open_read | u32 open_read_judged | pair | two
 //! pair:   str by | str why | u8 near | u8 own | u32 done | u32 all | u32 passes | u32 ms
 //!         | 3 (u32 bytes | u64 node | u64 model | u64 pair): judged, tested, held
+//! two:    str by | str why | u8 busy | u16 n, n str page | 2 (str text | u32 tokens | u32 ms
+//!         | u32 cuts | u32 backs | u8 done): both, alone
 //! ```
 //!
 //! Device 0 is this tab, the rest each linked tab in the order it joined. Counts (`chunks`,
@@ -37,7 +39,7 @@
 use crate::{Out, Reader};
 
 /// The format's version, a snapshot's first byte.
-pub const VERSION: u8 = 18;
+pub const VERSION: u8 = 19;
 /// A linked device's [`Bond::state`]: not reached (its tab closed, or not found yet), being
 /// reached (the link opening), here, or disconnected by this device (the link kept).
 pub const OFFLINE: u8 = 0;
@@ -125,6 +127,34 @@ pub struct Loom {
     pub open_read: u64,
     pub open_read_judged: u32,
     pub pair: Pair,
+    pub two: Two,
+}
+
+/// The last text asked for as this device and a strong model write it together, and as that model
+/// writes it alone: who the model is and where (empty: none was near), why it did not go on
+/// (empty: it did), whether it is still at it, and how the pages this device set before it begin,
+/// the nearest first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Two {
+    pub by: String,
+    pub why: String,
+    pub busy: bool,
+    pub pages: Vec<String>,
+    pub both: Wrote,
+    pub alone: Wrote,
+}
+
+/// A text written, its beginning first; the tokens the model wrote for it (those not kept too), in
+/// how many ms; the times a token was not one the language allows and the times it was gone back
+/// on; and whether it is done.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Wrote {
+    pub text: String,
+    pub tokens: u32,
+    pub ms: u32,
+    pub cuts: u32,
+    pub backs: u32,
+    pub done: bool,
 }
 
 /// This device's node beside a strong model: who reads for it (a model and its device; empty:
@@ -356,6 +386,13 @@ impl Snap {
             for r in [p.judged, p.tested, p.held] {
                 o.u32(r.bytes).u64(r.node).u64(r.model).u64(r.pair);
             }
+            let t = &l.two;
+            o.str(&t.by).str(&t.why).u8(t.busy.into()).u16(t.pages.len() as u16);
+            t.pages.iter().for_each(|p| _ = o.str(p));
+            for w in [&t.both, &t.alone] {
+                o.str(&w.text).u32(w.tokens).u32(w.ms).u32(w.cuts).u32(w.backs);
+                o.u8(w.done.into());
+            }
         }
         o.0
     }
@@ -489,11 +526,18 @@ impl Loom {
             || Some(Read { bytes: r.u32()?, node: r.u64()?, model: r.u64()?, pair: r.u64()? });
         let (of, tested, held) = (kind()?, kind()?, kind()?);
         let pair = Pair { by, why, near, own, done, all, passes, ms, judged: of, tested, held };
+        let (by, why, busy) = (r.str()?, r.str()?, r.bool()?);
+        let pages = (0..r.u16()?).map(|_| r.str()).collect::<Option<_>>()?;
+        let mut wrote_ = || {
+            let (text, tokens, ms) = (r.str()?, r.u32()?, r.u32()?);
+            Some(Wrote { text, tokens, ms, cuts: r.u32()?, backs: r.u32()?, done: r.bool()? })
+        };
+        let two = Two { by, why, busy, pages, both: wrote_()?, alone: wrote_()? };
         #[rustfmt::skip]
         let loom = Loom { on, free, public, share, strangers, cores, bits, counts, judged, learned,
             steps, sent, got, cards, ledger, wrote, gave, taped, tape, givers, open_bits,
             open_counts, open_judged, open_cards, read, read_judged, open_read, open_read_judged,
-            pair };
+            pair, two };
         Some(loom)
     }
 }

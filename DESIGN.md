@@ -1867,7 +1867,15 @@ plan"). One question at a time, each step shown before the next is begun, no dep
    each next byte, a pass a token; the way of reading is proven a code by adding up a small world,
    and someone who wrote none of it reviewed the link before it shipped. A person's own text
    goes to their own devices only, and only when they say so.
-2. **The two write together**, and then any number of models, each heard only where it pays.
+2. **The two write together.** Built (2026-12-27; `docs/loom.md`, "The two write together").
+   Joined word by word they read better and write no better, so the weak device does what it can
+   and the model cannot: it finds the pages it holds that are nearest what was begun and shows
+   them to the model, holds a program to the language as it is written, and compiles it and sends
+   the model back to what is wrong. A 3B that never saw applang, given half
+   of each of 24 programs, finishes none that runs; the two finish 17 that run and 5 that pass
+   the task's own check, in fewer tokens. In the Loom window a person types how a text begins
+   and sees what the two write beside what the model writes alone. Next in it: the
+   device runs the program too, and any number of models, each heard only where it pays.
 3. **A better node.** Beside a strong model the node's reader decides what a weak device is worth:
    the lab's best takes 6.2% off the 7B shown the seed, where a node's mix takes 2.9%.
 4. **The seed: a colony that can build itself.** A swarm runs without its maker, so what it runs

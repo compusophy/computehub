@@ -35,9 +35,11 @@
 
 pub mod pair;
 pub mod tape;
+pub mod two;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use loom::two::first;
 use uiwire::pool;
 
 use crate::colony::{HOP, LIFE, RENEW};
@@ -93,8 +95,7 @@ const STEPS: u64 = 500;
 const NAME: usize = 40;
 const METHOD: usize = 400;
 const SHOWN: usize = 32;
-/// The most characters of how a text to write begins, and of a text the node wrote.
-const WRITE: usize = 200;
+/// The most characters of a text the node wrote.
 const WROTE: usize = 1200;
 
 /// A line a profile keeps of a card its open node keeps: `open `, then the card in hex. When
@@ -166,6 +167,8 @@ pub struct Loom {
     pub tape: tape::Tape,
     /// This device's node beside a strong model of its person's.
     pub voice: pair::Voice,
+    /// The text this device and such a model write together.
+    pub duet: two::Duet,
     pub cards: Vec<(u64, Vec<u8>)>,
     inbox: VecDeque<Vec<u8>>,
     /// Cards for both nodes, each with the stranger's link it came on (0: one the open node
@@ -500,8 +503,15 @@ impl Pool {
             // its person's devices, which sees them to do so.
             ("read", on @ ("on" | "off")) => self.pair_own(on == "on", now),
             // A text for the node to write on from: how it begins, cut to what the node takes.
-            ("write", begin) => {
-                self.loom.write = Some(begin.chars().take(WRITE).collect());
+            // And by another word for a model of this person's, with this device and alone: that
+            // one sends it off this device, so a press of the button that does not is never it.
+            (op @ ("write" | "together"), begin) => {
+                self.two_stop(now);
+                self.loom.duet.shown = pool::Two::default();
+                if op == "together" {
+                    self.two_write(begin, now);
+                }
+                self.loom.write = Some(first(begin, loom::member::BEGIN).into());
                 self.loom_want(now);
             }
             _ => return false,
@@ -728,6 +738,7 @@ impl Pool {
         self.loom.offers.remove(&link);
         self.loom.tape.gone(link);
         self.loom.voice.gone(link);
+        self.loom.duet.gone(link);
     }
 
     /// Offers each link heard from the cards this device's node keeps that it was not offered,
@@ -1006,6 +1017,7 @@ impl Pool {
         }
         self.loom_offer(now, true);
         self.pair_tend(now);
+        self.two_tend(now);
     }
 
     /// What this profile keeps of the loom, a line each: what it gives (nothing it has never
@@ -1069,7 +1081,7 @@ impl Pool {
         let (taped, givers) = (taped as u32, givers as u16);
         #[rustfmt::skip]
         let shown = pool::Loom { on, free, cores, public, share, strangers, gave, taped, tape,
-            givers, pair: self.pair_shown(now), ..l.said.clone() };
+            givers, pair: self.pair_shown(now), two: l.duet.shown.clone(), ..l.said.clone() };
         Some(shown)
     }
 }

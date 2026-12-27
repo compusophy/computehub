@@ -21,6 +21,7 @@ use coder::json::{Json, put};
 use loom::pair::{FORM, Place, SAID, UNSURE, record};
 use loom::tape::CHUNK;
 
+use super::run::Runs;
 use crate::msg::Msg;
 use crate::pool::{Act, Pool, dec};
 
@@ -40,7 +41,7 @@ const PART: usize = 24 << 10;
 /// is sent nothing, and those a request is waited on.
 const WORK: u64 = 1000;
 pub const ALIVE: u64 = 5000;
-const LATE: u64 = 120_000;
+pub const LATE: u64 = 120_000;
 /// The most texts of the seed whose lists are kept.
 const KEPT: usize = 32;
 
@@ -67,7 +68,8 @@ enum Asked {
 /// what was thought likely there and what the looks found, and the looks still to make (a
 /// place, and the token that would have ended there); the records not sent and how many bytes
 /// were, those all together where they are kept; and what the model alone spent (in 2,048ths of
-/// a nat), the requests and their ms.
+/// a nat), the requests and their ms; and whether the place is asked about anew, the plain token
+/// written there: a server says nothing of a token that ends inside a letter.
 #[derive(Clone, Debug, PartialEq)]
 struct Job {
     link: u32,
@@ -85,6 +87,7 @@ struct Job {
     nats: u64,
     passes: u32,
     ms: u64,
+    anew: bool,
 }
 
 /// What a text's reading came to: its records, what the model alone spent on it, the requests
@@ -116,6 +119,13 @@ pub struct Reads {
 
 impl Eq for Reads {}
 
+impl Reads {
+    /// Whether no request is out.
+    pub(super) fn free(&self) -> bool {
+        self.out.is_none()
+    }
+}
+
 /// What the server says of one place: the token it wrote and that one's chance (its logarithm),
 /// and the likeliest, each its id, its bytes and its logarithm.
 struct Said {
@@ -124,11 +134,11 @@ struct Said {
     likely: Vec<(u32, Vec<u8>, f64)>,
 }
 
-fn number<T: std::str::FromStr>(j: Option<&Json>) -> Option<T> {
+pub(super) fn number<T: std::str::FromStr>(j: Option<&Json>) -> Option<T> {
     j?.text()?.parse().ok()
 }
 
-fn items(j: Option<&Json>) -> &[Json] {
+pub(super) fn items(j: Option<&Json>) -> &[Json] {
     if let Some(Json::Arr(a)) = j { a } else { &[] }
 }
 
@@ -157,6 +167,14 @@ fn cut(body: &Json) -> Option<Vec<(u32, u8)>> {
 }
 
 impl Said {
+    /// The same of token `id`, where another was written: unlisted, its chance is put at the
+    /// least of those that are, which is more than it had (so the model is never wronged).
+    fn of(self, id: u32) -> Said {
+        let listed = self.likely.iter().find(|t| t.0 == id).map(|t| t.2);
+        let least = self.likely.iter().map(|t| t.2).fold(0.0, f64::min);
+        Said { id, ln: listed.unwrap_or(least), ..self }
+    }
+
     /// The tokens thought likely and their chances.
     fn likely(&self) -> Vec<(&[u8], f64)> {
         self.likely.iter().map(|t| (&t.1[..], t.2.exp().min(1.0))).collect()
@@ -259,6 +277,7 @@ impl Pool {
             whole,
             nats: 0,
             passes: 0,
+            anew: false,
             ms: 0,
         });
         self.read_says(link, Msg::Chances { ask, at: 0, part: Vec::new() }, now);
@@ -298,7 +317,7 @@ impl Pool {
                 self.read_says(link, Msg::Chances { ask, at, part: Vec::new() }, now);
             }
         }
-        let busy = self.shared.writing.is_some() || self.shared.due;
+        let busy = self.shared.writing.is_some() || self.shared.due || self.shared.runs.busy();
         let r = &mut self.shared.reads;
         let Some(job) = r.jobs.front().filter(|_| r.out.is_none() && !busy && now >= r.rest) else {
             return;
@@ -315,10 +334,15 @@ impl Pool {
                 body.push_str(",\"n_predict\":1,\"temperature\":-1,\"cache_prompt\":true,");
                 body.push_str("\"n_probs\":");
                 dec(&mut body, ASKED.into());
-                if look.is_none() && r.plain.is_some() {
-                    // The token that came is the one written, so its chance is said.
+                // The token that came is the one written, so its chance is said.
+                let pin = match r.plain {
+                    Some((plain, _)) if job.anew => Some(plain),
+                    Some(_) if look.is_none() => Some(job.tokens[job.at].0),
+                    _ => None,
+                };
+                if let Some(pin) = pin {
                     body.push_str(",\"logit_bias\":[[");
-                    dec(&mut body, job.tokens[job.at].0.into());
+                    dec(&mut body, pin.into());
                     body.push_str(",100]]");
                 }
                 body.push_str(",\"response_fields\":[\"completion_probabilities\"]}");
@@ -334,6 +358,10 @@ impl Pool {
 
     /// The server's answer to request `ask`, whole.
     pub fn gathered(&mut self, ask: u32, status: u32, body: &str, now: u64) {
+        if Runs::asked(ask) {
+            self.run_came(ask, status, body, now);
+            return self.tend_reads(now);
+        }
         let r = &mut self.shared.reads;
         let Some((_, asked, since)) = r.out.filter(|o| o.0 == ask) else { return };
         r.out = None;
@@ -353,6 +381,12 @@ impl Pool {
         };
         let Some(job) = r.jobs.front_mut() else { return };
         job.ms += now - since;
+        let none = json.get("completion_probabilities").is_none_or(|p| p.at(0).is_none());
+        if none && !job.anew && matches!(asked, Asked::Next | Asked::Look(_)) {
+            (job.anew, job.passes) = (true, job.passes + 1);
+            return self.tend_reads(now);
+        }
+        let anew = std::mem::take(&mut job.anew);
         let took = match asked {
             Asked::Start => cut(&json)
                 .filter(|t| !t.is_empty())
@@ -374,7 +408,13 @@ impl Pool {
                     let now = |id| p.likely.iter().find(|t| t.0 == id).map(|t| t.2);
                     was.is_none_or(|(id, ln)| now(id).is_some_and(|n| (n - ln).abs() < SAME))
                 };
-                let p = said(&json).filter(came).filter(same);
+                let p = match (said(&json), r.plain, job.tokens.get(job.at)) {
+                    (Some(p), Some((plain, _)), Some(t)) if anew && p.id == plain => {
+                        Some(p.of(t.0))
+                    }
+                    (p, ..) => p,
+                };
+                let p = p.filter(came).filter(same);
                 job.passes += 1;
                 p.map(|p| job.heard(&p))
             }
@@ -448,7 +488,7 @@ impl Pool {
     /// When the reads next need waking.
     pub(crate) fn reads_due(&self) -> Option<u64> {
         let r = &self.shared.reads;
-        let busy = self.shared.writing.is_some() || self.shared.due;
+        let busy = self.shared.writing.is_some() || self.shared.due || self.shared.runs.busy();
         let next = match r.out {
             Some(o) => Some(o.2 + LATE),
             None => (!r.jobs.is_empty() && !busy).then_some(r.rest),
@@ -459,7 +499,7 @@ impl Pool {
 }
 
 /// A request to cut `text` into tokens, `first` with what the model begins a text with.
-fn tokenize(text: &str, first: bool) -> String {
+pub(super) fn tokenize(text: &str, first: bool) -> String {
     let mut out = String::from("{\"content\":");
     put(&mut out, text);
     let rest = if first { "true" } else { "false" };

@@ -1750,3 +1750,125 @@ Known and left:
 - A chunk of a person's own text cut inside a letter (most of them, in text whose letters are two
   or three bytes) is not read by the model.
 - A tab trusts its own person's other devices to say what their model said.
+
+## The two write together (2026-12-27)
+
+Step 2 of the plan: a device with only a node and one that runs a strong model write one text.
+
+**Reading better is not writing better.** The first way tried was the pair's own: each token
+drawn by the two rows multiplied, as they read. It writes no more whole lines right than the
+model does. Shown the text before, each says what comes next by its likeliest token, and a line
+counts when all of it is right:
+
+| lines right | the model alone | the pair |
+|---|---|---|
+| 0.5B, 72 held-out texts (judged, tested) | 27.9%, 27.2% | 28.2%, 26.2% |
+| 7B, shown nothing first | 40.4% | 40.0% |
+| 7B, shown the seed first | 52.5% | 52.5% |
+
+(The 7B's are of both walked a byte at a time, so that the way of walking is not what is
+measured.) A node sixteen in a hundred better at saying how likely what came was moves few of
+the first places: it knows how sure to be, not what to say. So the product is no part of what a
+tab writes by. (`loom::pair` keeps it, tested; `lab`'s `writes hits` measures it.)
+
+**What a weak device has that the model lacks** is what it holds, and what it can check. So
+`programs/loom/src/two.rs`:
+
+1. *It shows the model pages.* Of the texts it holds it takes those nearest what was typed
+   (`pages.rs`: runs of six bytes they share, each worth more the fewer pages have it), 4 KB of
+   them, the nearest last, and sets them before the beginning.
+2. *It holds a program to the language.* The model writes 48 tokens at a time and says, at each
+   place, up to 24 it thought likely. The device goes along them by applang's grammar, and at the
+   first that no program could go on with takes the likeliest that one could.
+3. *It compiles it.* Once the program is whole, a name or a type that is wrong sends it back to
+   the place, to take what else the model thought likely there; eight times at most.
+
+The device spends next to nothing (going along a run takes under a millisecond). The model
+writes again what follows a cut, and what it wrote past one is lost: a text cut often costs it
+more than its own did, and the window says how many tokens each took.
+
+**Pages chosen near beat pages chosen blindly, and both beat none.** The 0.5B reading held-out
+texts, bits a byte, and the lines it gets right by its likeliest tokens, after the first quarter
+of each; what shares over a third of a text's runs with it was never shown:
+
+| shown first | 16 programs | lines right | our own notes, 4 chunks |
+|---|---|---|---|
+| nothing | 0.642 | 33.4% | 1.506 |
+| 4 KB chosen blindly | 0.512 | 32.8% | 1.495 |
+| 4 KB nearest | 0.487 | 35.5% | 1.387 |
+
+On programs most of the gain is seeing the language at all; on notes no model has seen, all of it
+is the choosing: 7.9% fewer bits where pages chosen blindly save 0.7%.
+
+**Programs finished.** The IQ suite's held-out tasks (tiers 1 to 3, programs of 400 to 2,400 bytes,
+the same ones for each way: `lab`'s `finish`): the model is given what was asked and the first
+half of a program that does it, and writes the rest, its likeliest token each time. `iq score`
+grades it: does it compile, does it run clean, does it pass the task's own check, which it never
+sees. The pages are programs of the suite's trained-on families, none that shares over a third of
+the one asked for.
+
+| | compile | run clean | pass |
+|---|---|---|---|
+| 0.5B alone, 40 programs | 13 | 0 | 0 |
+| shown pages, not held | 7 | 4 | 0 |
+| held and compiled, shown nothing | 15 | 1 | 0 |
+| **the two** (all three) | 23 | 14 | 0 |
+| 3B alone, 24 programs | 4 | 0 | 0 |
+| **the two** (all three) | **21** | **17** | **5** |
+
+A 3B that has never seen applang finishes none of 24 programs, even given half of each; with a device
+beside it that holds other programs and the language's own compiler it finishes five, and
+seventeen run. (Seventeen to none is no chance; five to none alone would be, one time in sixteen.)
+Of the twelve that ran and failed, most missed a word the check looks for, one only at the
+check's 38th line. That is what a weak device is worth to a strong one here: not its arithmetic,
+but what it holds and what it can check. Neither half does it: shown pages and not held, the 0.5B
+compiles less often than alone; held and shown nothing, most of what compiles shows nothing on the
+screen. The two took 8,928 tokens where the 3B alone took 9,673, for they stop where the program is
+whole, and half as long again (188 s a program against 130, three threads each), the pages being
+read. (The 0.5B ran before a program here could hold an emoji; one of its 160 texts had a letter
+past plain ones that the model wrote.)
+
+**Facts.** `lab`'s `finish HOST facts`: 24 facts of this project's own notes (`programs/lab/facts.txt`), each asked for
+by a sentence that breaks off before it, in other words than the notes use; the notes are 153
+pages. The 0.5B says none shown nothing, none shown pages chosen blindly, and 17 shown the
+nearest (two of those after another number, a wrong one).
+
+**Live** (`programs/pool/src/loom/two.rs`, the device that asks; `model/run.rs`, the one that shares
+the model). In the Loom window a person types how a text begins and presses Write. With a model of
+theirs near, on this device or one linked to it, the two write it together, then the model writes
+it alone, with no page shown and nothing held; and as before the node writes one by itself. The
+three stand under each other with what the language says of each, the tokens the model wrote and
+the seconds. What crosses is the prompt, each run of 48 tokens with what else was likely (some
+kilobytes), and where a run is cut. The device that shares the model judges nothing and keeps the
+text only while it writes; a chat goes first, and what the model was reading waits. The pages are
+those every device has; the person's own files are among them only by the switch that lets a
+model read them, and turned off in the middle it stops the text they were shown for. A stranger's
+device is neither asked nor answered, and a text a stranger gave is never set before a model.
+
+**A letter may be several tokens.** llama-server says nothing of a token that ends inside a letter:
+of an emoji's three it lists the last alone, with the bytes of all. So an emoji lost its first
+tokens, in what was shown and in what the model went on from; and the pair, live since the day
+before, could not read a text that has one. The tokens are asked for beside the chances now and set
+beside them, a letter's up to the nearest that ends as it does (two thumbs in a row are the same two
+tokens twice); and where the pair is told nothing of a place it asks once more with another token
+written there, which moves none of the chances.
+
+**A reader who wrote none of it** went through it before it shipped, driving two linked devices from
+a crate of its own: eleven things were wrong, each fixed with a test that fails without the fix
+(tried). The two that mattered: turning off the switch for one's own files did not stop a text they
+had been shown for, and the Assistant could send what was typed without asking, by Enter, where
+a model had come near since it last looked at the screen. Sending is another word now than writing
+here, the button that sends is another button, and Enter asks whichever shows. The others were a
+broken-off program called whole after going back, a text cut in more than 64 places given up, a
+cost said too low, and words that were not true in every state. The same reader then went through
+the fixes and found six more, five of them about letters: the same emoji twice ended the writing
+with a false reason, and a program with one in a label was cut short, for the hold took plain
+characters only where applang takes any in a string. Those are fixed and tried the same way.
+
+**In two linked tabs** (the 0.5B on three threads of a processor, the page as built), begun
+`state goats = 0; label "Goats: " + goats; button "Add a goat" {`: the two wrote a counter with a
+second button that empties it, a whole program whose names and types check, in 48 tokens and 14
+seconds, most of them the model reading the pages it is shown; the model alone wrote `state goats++;`
+inside the button, no program, in 48 tokens and 3.5 seconds. Begun `The vet of the goats
+is Doctor`, with a note about a goat shed among the first tab's own files: with the switch off,
+"Doctor Smith", from nowhere; with it on, the name the note has, and what else it says of them.

@@ -296,6 +296,7 @@ impl Pool {
         self.peers.retain(|p| p.link != link);
         self.lost(link);
         self.reads_lost(link);
+        self.runs_lost(link);
         self.loom_unlinked(link);
         if let Some(j) = &mut self.job {
             for i in (0..j.state.len()).rev() {
@@ -752,6 +753,11 @@ impl Pool {
             Msg::Spent { ask, nats, passes, ms, why } => {
                 self.pair_spent(link, ask, nats, (passes, ms), &why, now);
             }
+            // Nor is one written on for a stranger, or by one.
+            Msg::On { .. } | Msg::Keep { .. } | Msg::Run { .. } if p.public => {}
+            Msg::On { form, ask, text } => self.on(link, form, ask, text, now),
+            Msg::Keep { ask, kept, id } => self.keep(link, ask, kept, id, now),
+            Msg::Run { ask, run, why } => self.two_run(link, ask, &run, &why, now),
             // The hub's own (bonds).
             Msg::Bond { .. } | Msg::Unbond => {}
             Msg::Stats { workers, busy, chunks, units } => p.stats = (workers, busy, chunks, units),
@@ -854,7 +860,7 @@ impl Pool {
     pub fn due(&self) -> Option<u64> {
         let tick = (!self.peers.is_empty() || !self.workers.is_empty()).then_some(self.next_tick);
         let test = self.test.as_ref().and_then(Test::due);
-        tick.into_iter().chain(test).chain(self.reads_due()).min()
+        tick.into_iter().chain(test).chain(self.reads_due()).chain(self.runs_due()).min()
     }
 
     /// Each second: stats to the links, a ping every other, an ask, and idle workers' end.
@@ -864,6 +870,7 @@ impl Pool {
             t.tick(now, &mut self.out);
             self.tested();
         }
+        self.tend_runs(now);
         self.tend_reads(now);
         if now < self.next_tick {
             return;

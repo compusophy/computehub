@@ -195,14 +195,36 @@ pub enum Msg {
         ms: u32,
         why: String,
     },
+    /// Write on after this text by the model the receiver shares, please, a run of tokens
+    /// ([`crate::model::run`]): `ask` is its name between the two, and `form` the way it is to be
+    /// said ([`loom::two::FORM`]). With no text: no more of what the sender asked for.
+    On {
+        form: u8,
+        ask: u32,
+        text: Vec<u8>,
+    },
+    /// Of the tokens written so far for `ask` keep the first `kept`, then write `id` (none:
+    /// [`crate::model::run::NONE`]) and another run after it.
+    Keep {
+        ask: u32,
+        kept: u32,
+        id: u32,
+    },
+    /// The run asked for ([`loom::two::pack`]); or, with neither, a word that it is being
+    /// written; or why none will come.
+    Run {
+        ask: u32,
+        run: Vec<u8>,
+        why: String,
+    },
 }
 
 impl Msg {
     /// Whether the message may cross a public link, one to a stranger's tab: only what keeps a
     /// link alive, what a card needs and what a gift to the public tape needs. Not a trail: a
     /// stranger neither starts nor keeps going a node here. And never the text a device shares
-    /// with its person's own devices ([`Msg::Holds`]), nor one it has read by their model
-    /// ([`Msg::Read`]): a gift is another message, so that no mistake here can hand a stranger
+    /// with its person's own devices ([`Msg::Holds`]), nor one it has read or written on by
+    /// their model ([`Msg::Read`], [`Msg::On`]): a gift is another message, so that no mistake here can hand a stranger
     /// text no one gave.
     pub fn public(&self) -> bool {
         use Msg::{Gave, Get, Gift, Have, Part, Ping, Pong, Take};
@@ -271,6 +293,9 @@ impl Msg {
             Msg::Spent { ask, nats, passes, ms, why } => {
                 o.u8(31).u32(*ask).u64(*nats).u32(*passes).u32(*ms).str(why)
             }
+            Msg::On { form, ask, text } => o.u8(32).u8(*form).u32(*ask).bytes(text),
+            Msg::Keep { ask, kept, id } => o.u8(33).u32(*ask).u32(*kept).u32(*id),
+            Msg::Run { ask, run, why } => o.u8(34).u32(*ask).bytes(run).str(why),
         };
         o.0
     }
@@ -343,6 +368,9 @@ impl Msg {
                 ms: r.u32()?,
                 why: label(&mut r)?,
             },
+            32 => Msg::On { form: r.u8()?, ask: r.u32()?, text: r.bytes()?.to_vec() },
+            33 => Msg::Keep { ask: r.u32()?, kept: r.u32()?, id: r.u32()? },
+            34 => Msg::Run { ask: r.u32()?, run: r.bytes()?.to_vec(), why: label(&mut r)? },
             _ => return None,
         };
         r.0.is_empty().then_some(m)

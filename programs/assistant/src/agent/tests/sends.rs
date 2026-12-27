@@ -92,13 +92,47 @@ fn what_the_loom_gives_shares_or_joins_waits_for_a_yes() {
                  to everyone cross between them, never a file you did not give. Go ahead?";
     assert!(asks(&t, &click(view::PUBLIC)).unwrap().ends_with(joins));
     // The rest of the window gives nothing, and asks nothing: asking whether to give, No, no
-    // longer offering, a text written here (by its button, or Enter in its field), the cores,
-    // and letting the loom loose while this tab has not joined.
+    // longer offering, a text written here (by its button), the cores, and letting the loom
+    // loose while this tab has not joined.
     let quiet = [view::GIVE, view::NO, view::HOLD + 2, view::STOP, view::WRITE, view::CORES + 1];
-    for act in quiet.map(click).into_iter().chain([click(view::FREE), enter(0)]) {
+    for act in quiet.map(click).into_iter().chain([click(view::FREE)]) {
         assert_eq!(asks(&t, &act), None, "{act:?}");
     }
-    assert_eq!(asks(&t, &typed(view::BEGIN, "x", true)), None);
+    // Enter does what the button there does by then: a model may have come near since the
+    // screen was looked at, so it asks whichever shows.
+    for act in [enter(0), typed(view::BEGIN, "x", true)] {
+        let by_then = "this one or one linked to it, if one does by then, which writes on from \
+                       them. Go ahead?";
+        assert!(asks(&t, &act).unwrap().ends_with(by_then), "{act:?}");
+    }
+    // With a model near, a text begun goes to the device that shares it, by the button or by
+    // Enter: that asks, what would go shown whole, and more than the screen shows is refused.
+    let near = |begin: &str, keys| {
+        let field = Field(view::BEGIN, begin, keys);
+        made("loom", &[Switch(view::READ, false), field, Button(view::TOGETHER, "Write")])
+    };
+    let begins = "it sends the beginning above and the pages here nearest it (none of this \
+                  device's own files) to the device that shares a language model, this one or \
+                  one linked to it, which writes on from them. Go ahead?";
+    let asked = |t: &Task, act: &Act| held(t, act, "Clicking").unwrap();
+    let t = near("my goats", true);
+    for act in [click(view::TOGETHER), enter(0)] {
+        let (why, shown) = asked(&t, &act);
+        assert!(why.ends_with(begins) && shown == "my goats", "{why} {shown}");
+    }
+    assert_eq!(asked(&t, &typed(view::BEGIN, "\n eat", true)).1, "my goats eat");
+    assert_eq!(asks(&t, &typed(view::BEGIN, "x", false)), None);
+    assert_eq!(asks(&t, &enter(mods::CTRL)), None);
+    // Nothing typed: pages go all the same. Neither button in view: it asks.
+    let (why, shown) = asked(&near("", false), &click(view::TOGETHER));
+    assert!(why.contains("it sends how it begins and the pages") && shown.is_empty(), "{why}");
+    let unseen = asked(&made("loom", &[Field(view::BEGIN, "my goats", true)]), &enter(0));
+    assert!(unseen.1 == "my goats" && unseen.0.contains("among them if its switch there is on"));
+    let own = made("loom", &[Switch(view::READ, true), Button(view::TOGETHER, "Write")]);
+    assert!(asked(&own, &click(view::TOGETHER)).0.contains("own text files among them)"));
+    let long = ["g".repeat(510), "\u{2026}".into()].concat();
+    let refused = guard(&near(&long, true), &click(view::TOGETHER), "Clicking");
+    assert!(matches!(&refused, Some(Held::No(why)) if why.starts_with("E0916")), "{refused:?}");
     // Turned off they send nothing more. Let loose while joined, the device joins again at
     // every load: that asks, and so does joining while let loose, saying so.
     let t = loom(false, true, Some(true));
@@ -117,8 +151,8 @@ fn what_the_loom_gives_shares_or_joins_waits_for_a_yes() {
                   itself each time the page loads. Go ahead?";
     assert!(asks(&loom(false, false, None), &click(view::FREE)).unwrap().ends_with(unseen));
     // The model is told these ask by themselves.
-    let asks = "the Loom's Give it, Share, Join and Let my devices' models read, Pool's Link, \
-                Share and Ask) ask the user themselves";
+    let asks = "the Loom's Give it, Share, Join, Let my devices' models read and, beside a \
+                model, Write, Pool's Link, Share and Ask) ask the user themselves";
     assert!(SYSTEM.contains(asks));
 }
 

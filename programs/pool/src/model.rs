@@ -12,6 +12,7 @@
 //! device is ever asked: a linked tab sends a question, never a URL.
 
 pub mod read;
+pub mod run;
 
 use coder::json::{Json, put};
 use uiwire::pool;
@@ -146,8 +147,8 @@ impl Reading {
 /// This tab's model, if it shares one: its server's URL; the model's name, speed and context
 /// once its server said them (empty until then, and after a failure); what sharing says (empty when it is
 /// well); the answer being written, for whom (a link, 0 here) and which ask (0: the check); the
-/// URL the check under way asks; whether a check waits for the server to be free; and the texts
-/// it reads for nodes ([`read`]).
+/// URL the check under way asks; whether a check waits for the server to be free; the texts
+/// it reads for nodes ([`read`]); and the one it writes on beside a device ([`run`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shared {
     pub url: String,
@@ -159,6 +160,7 @@ pub struct Shared {
     pub checking: String,
     pub due: bool,
     pub reads: read::Reads,
+    pub runs: run::Runs,
 }
 
 /// Why an answer failed, from how its post ended (`status`, 0: no response) and what the server
@@ -192,9 +194,12 @@ impl Pool {
     pub fn serve(&mut self, url: &str) {
         let url = url.trim().trim_end_matches('/');
         self.reads_stop();
+        self.runs_stop();
         let (writing, checking) = (self.shared.writing.take(), self.shared.checking.clone());
         let reads = std::mem::take(&mut self.shared.reads);
-        self.shared = Shared { url: url.into(), writing, checking, reads, ..Shared::default() };
+        let runs = std::mem::take(&mut self.shared.runs);
+        self.shared =
+            Shared { url: url.into(), writing, checking, reads, runs, ..Shared::default() };
         if url.is_empty() {
             return self.said_model();
         }

@@ -526,9 +526,8 @@ impl Pair {
                 floored(&on, goes, &mut model);
                 let after = self.fit(&guess, &say, &mut lean);
                 let within = self.fit(&model, &say, &mut lean);
-                let f = [1.0, ln(q / (1.0 - q)), (after - within).clamp(-SAY, SAY)];
-                let z: f64 = self.flag.iter().zip(&f).map(|(w, f)| w * f).sum();
-                let q = held(1.0 / (1.0 + exp(-z)));
+                let f = telling(q, after - within);
+                let q = self.flagged(&f);
                 bits.multiplied -= log2(told(q));
                 let off = q - f64::from(u8::from(stopped));
                 self.flag.iter_mut().zip(&f).for_each(|(w, f)| *w -= FLAG_RATE * off * f);
@@ -549,6 +548,54 @@ impl Pair {
             open.push(byte, &node, &on);
         }
         Ok(bits)
+    }
+
+    /// What the two would write next where a token's bytes so far are `read`: the chance that the
+    /// token ends there (returned), and that of each byte if it does not (`out`, of one in all;
+    /// nothing where no token goes on). `likely` is what the model gives the tokens it listed
+    /// there and `node` the node's row for the next byte: the product they are read by, but only
+    /// a token the model listed can come of it. It learns nothing: a pair that learned from what it
+    /// expects would only expect it more.
+    pub fn next(&self, likely: &[(&[u8], f64)], read: &[u8], node: &[f64], out: &mut [f64]) -> f64 {
+        let size = out.len();
+        let place = Place::of(likely.iter().copied(), read, 0.0);
+        let mut on = vec![0.0; size];
+        place.on.iter().for_each(|x| on[usize::from(x.0)] = chance(x.1));
+        let (stop, goes) = (chance(place.stop), on.iter().sum::<f64>());
+        let (mut model, mut room) = (vec![0.0; size], vec![0.0; size]);
+        let mut node: Vec<f64> = node.iter().map(|x| if *x > LEAST { *x } else { LEAST }).collect();
+        whole(&mut node);
+        let say: Vec<f64> = node.iter().map(|n| ln(*n)).collect();
+        out.fill(0.0);
+        if goes <= 0.0 {
+            return 1.0;
+        }
+        floored(&on, goes, &mut model);
+        let within = self.fit(&model, &say, &mut room);
+        for ((o, s), on) in out.iter_mut().zip(&room).zip(&on) {
+            *o = if *on > 0.0 { exp(s - within) } else { 0.0 };
+        }
+        whole(out);
+        if stop <= 0.0 {
+            return 0.0;
+        }
+        let mut guess = vec![0.0; size];
+        self.guess.row(read, &mut guess);
+        let after = self.fit(&guess, &say, &mut room);
+        let f = telling(held(stop / (stop + goes)), after - within);
+        self.flagged(&f)
+    }
+
+    /// The model's list `likely` came for the place after the token `token`: what follows such a
+    /// token, which the flags after it are moved by.
+    pub fn followed(&mut self, token: &[u8], likely: &[(&[u8], f64)]) {
+        self.guess.learn(token, &Place::of(likely.iter().copied(), b"", SAID));
+    }
+
+    /// The product's chance that a token stopped, by what [`telling`] says of it.
+    fn flagged(&self, f: &[f64; 3]) -> f64 {
+        let z: f64 = self.flag.iter().zip(f).map(|(w, f)| w * f).sum();
+        held(1.0 / (1.0 + exp(-z)))
     }
 
     /// The byte that came, by the model's row for it and the node's (`say`, its logarithms):
@@ -603,6 +650,12 @@ impl Pair {
         }
         p
     }
+}
+
+/// What a flag is told by: the model's own chance `q` that the token stopped, and by how much
+/// better the node's row fits what follows a stop than what goes on.
+fn telling(q: f64, fits: f64) -> [f64; 3] {
+    [1.0, ln(q / (1.0 - q)), fits.clamp(-SAY, SAY)]
 }
 
 /// A flag's chance, kept from 0 and 1.

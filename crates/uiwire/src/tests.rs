@@ -832,6 +832,21 @@ fn the_meshs_snapshots_and_frames_come_back_whole() {
             tested: crate::pool::Read { bytes: 5845, node: 7001, model: 4401, pair: 4001 },
             held: crate::pool::Read { bytes: 9, node: 8, model: 7, pair: 6 },
         },
+        two: crate::pool::Two {
+            by: "a model on c".into(),
+            why: "It did not answer".into(),
+            busy: true,
+            pages: vec!["Goats".into(), "Sheep".into()],
+            both: crate::pool::Wrote {
+                text: "state goats = 0;\n".into(),
+                tokens: 91,
+                ms: 4100,
+                cuts: 3,
+                backs: 2,
+                done: true,
+            },
+            alone: crate::pool::Wrote { text: "state".into(), tokens: 1, ..Default::default() },
+        },
         ..Default::default()
     };
     let job = Job {

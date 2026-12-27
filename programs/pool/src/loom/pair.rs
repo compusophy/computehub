@@ -76,10 +76,10 @@ struct Got {
 
 /// Who reads: the device (its id; empty: this one), the model, and the two as a window says them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct By {
+pub(super) struct By {
     id: String,
     model: String,
-    said: String,
+    pub(super) said: String,
 }
 
 /// The pair here: whether this device's own texts may be read too; the chunks held out of the
@@ -209,7 +209,7 @@ impl Pool {
     /// Who could read for this device now: this tab's own model, or one shared by a device of
     /// its person's that has not gone silent; the one whose lists are here first, then the
     /// fastest. Each with its link.
-    fn readers(&self, now: u64) -> Vec<(u32, By)> {
+    pub(super) fn readers(&self, now: u64) -> Vec<(u32, By)> {
         let v = &self.loom.voice;
         let mut out = Vec::new();
         if !self.shared.model.is_empty() {
@@ -232,6 +232,9 @@ impl Pool {
     /// being read is given up where it is read too.
     pub(crate) fn pair_own(&mut self, on: bool, now: u64) {
         self.loom.voice.own = on;
+        if !on {
+            self.two_own(now);
+        }
         let own = |a: &mut Asking| !on && !a.common;
         if let Some(Asking { link, ask, .. }) = self.loom.voice.asking.take_if(own) {
             self.pair_ask(link, ask, Vec::new(), now);

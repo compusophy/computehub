@@ -247,7 +247,7 @@ impl<'a> Writer<'a> {
 
     /// `byte` is the next byte, drawn: the bits the weave spent on it, which it learns nothing
     /// from but its sum row's share. The mix's weights move.
-    fn write(&mut self, byte: u8) -> f64 {
+    pub fn write(&mut self, byte: u8) -> f64 {
         self.weave_here();
         let bits = self.weave.wrote(byte);
         self.mix(byte);

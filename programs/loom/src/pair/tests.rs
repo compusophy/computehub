@@ -345,3 +345,92 @@ fn no_records_break_the_reader() {
     }
     assert_eq!(read, 4000);
 }
+
+/// The chances of every token that can come of what the pair would write next, `read` its bytes so
+/// far: each byte by the chance it is given, till a token ends.
+fn written(
+    pair: &Pair,
+    likely: &[(&[u8], f64)],
+    read: &[u8],
+    left: f64,
+    out: &mut Vec<(Vec<u8>, f64)>,
+) {
+    let (mut node, mut row) = ([0.0; 3], [0.0; 3]);
+    counted(read, read.len(), &mut node);
+    let stop = pair.next(likely, read, &node, &mut row);
+    if stop > 0.0 {
+        out.push((read.to_vec(), left * stop));
+    }
+    for (b, p) in row.iter().enumerate().filter(|x| *x.1 > 0.0) {
+        written(pair, likely, &[read, &[b as u8]].concat(), left * (1.0 - stop) * p, out);
+    }
+}
+
+/// What the two would write is one of the tokens the model listed, each by a chance, one in all;
+/// and it is what they read by: where every token is listed, each byte of one, and that it goes on,
+/// costs in reading what its chance in writing says.
+#[test]
+fn what_is_written_is_a_listed_token_by_the_chance_it_is_read_by() {
+    for (pair, last, cap) in [(Pair::over(3), 3, 12), (warm(), 0, 12), (warm(), 1, 4)] {
+        let pair = Pair { unsure: 2.0, ..pair };
+        let list: Vec<(Vec<u8>, f64)> = model(last).into_iter().take(cap).collect();
+        let likely: Vec<(&[u8], f64)> = list.iter().map(|x| (&x.0[..], x.1)).collect();
+        let mut out = Vec::new();
+        written(&pair, &likely, b"", 1.0, &mut out);
+        assert_eq!(out.len(), cap);
+        assert!(out.iter().all(|w| list.iter().any(|l| l.0 == w.0)));
+        let sum: f64 = out.iter().map(|w| w.1).sum();
+        assert!((sum - 1.0).abs() < 1e-9, "{sum}");
+        // (Of a list that leaves tokens out, reading gives them their share, and writing cannot.)
+        for (token, _) in list.iter().filter(|_| cap == TOKENS.len()) {
+            let cost = |to: usize| {
+                let mut pair = pair.clone();
+                if to == 0 {
+                    return (0.0, pair);
+                }
+                let records = record(&Place::along(&likely, &token[..to], SAID), &[]);
+                let lists = Lists::read(&records, to).expect("lists");
+                let rows = |at: usize, row: &mut [f64]| counted(token, at, row);
+                let bits = pair.read(&token[..to], &lists, rows).expect("bits");
+                (bits.multiplied, pair)
+            };
+            for at in 0..token.len() {
+                let ((before, moved), (after, _)) = (cost(at), cost(at + 1));
+                let (mut node, mut row) = ([0.0; 3], [0.0; 3]);
+                counted(token, at, &mut node);
+                let stop = moved.next(&likely, &token[..at], &node, &mut row);
+                let bits = -log2((1.0 - stop) * row[usize::from(token[at])]);
+                assert!(
+                    (after - before - bits).abs() < 0.02,
+                    "{token:?} {at}: {} {bits}",
+                    after - before
+                );
+            }
+        }
+    }
+}
+
+/// Nothing is written of no list, and a token of the model's whose bytes the node has never
+/// thought of can still be.
+#[test]
+fn a_node_that_is_sure_of_nothing_listed_stops_no_token() {
+    let (pair, mut row) = (Pair::over(3), [0.5; 3]);
+    assert_eq!(pair.next(&[], b"", &[1.0, 0.0, 0.0], &mut row), 1.0);
+    assert_eq!(row, [0.0; 3]);
+    let stop = pair.next(&[(&[2], 0.9), (&[1], 0.1)], b"", &[1.0, 0.0, 0.0], &mut row);
+    assert_eq!((stop, row[0]), (0.0, 0.0));
+    assert!((row.iter().sum::<f64>() - 1.0).abs() < 1e-9 && row[2] > row[1] && row[1] > 0.0);
+}
+
+/// What follows a token is learned from the lists that came after it, as in reading: a node whose
+/// row says so is then likelier to have the token stop there.
+#[test]
+fn what_followed_a_token_tells_where_it_stops() {
+    let (mut pair, mut row) = (Pair::over(3), [0.0; 3]);
+    let likely: [(&[u8], f64); 2] = [(&[0], 0.5), (&[0, 0], 0.5)];
+    let node = [0.02, 0.02, 0.96];
+    let before = pair.next(&likely, &[0], &node, &mut row);
+    (0..5).for_each(|_| pair.followed(&[0], &[(&[2], 1.0)]));
+    let after = pair.next(&likely, &[0], &node, &mut row);
+    assert!(after > before, "{before} {after}");
+}

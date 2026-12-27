@@ -20,6 +20,7 @@ pub mod collect;
 pub mod constrain;
 pub mod corpus;
 pub mod measure;
+pub mod model;
 #[cfg(test)]
 mod tests;
 

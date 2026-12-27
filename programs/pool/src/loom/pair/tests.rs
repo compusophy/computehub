@@ -99,6 +99,10 @@ fn serves(url: &str, body: &str, raised: bool) -> String {
     let mut order: Vec<usize> = (0..p.len()).collect();
     order.sort_by(|a, b| p[*b].total_cmp(&p[*a]));
     let came = pin.map_or(order[0], |n| n.text().unwrap().parse().unwrap());
+    // Of a token that ends inside a letter llama-server says nothing.
+    if word(came).last().is_some_and(|b| *b >= 0xc0) {
+        return "{}".into();
+    }
     let one = |id: &usize| {
         let bytes: Vec<String> = word(*id).iter().map(u8::to_string).collect();
         format!("{{\"id\":{id},\"bytes\":[{}],\"logprob\":{:e}}}", bytes.join(","), p[*id].ln())
@@ -643,6 +647,28 @@ fn a_strangers_pings_time_nothing() {
     assert!(pongs(&mut w, 2).is_empty());
 }
 
+/// A text with letters of several tokens is read whole: where the server says nothing of the
+/// token that came, for it ends inside a letter, the place is asked about again with another
+/// written there, and what was likely is the same; its own chance is what was listed.
+#[test]
+fn letters_of_several_tokens_are_read() {
+    let text = "state a = 1; // \u{e9}\u{1f410}\u{1f410} goats\n";
+    let mut w = world(2, &[]);
+    let now = w.now;
+    w.pools[1].read(1, FORM, 1, text.into(), now);
+    w.settle();
+    w.pass(9000);
+    let spent = w.said.iter().find_map(|s| match &s.2 {
+        Msg::Spent { nats, passes, why, .. } => Some((*nats, *passes, why.clone())),
+        _ => None,
+    });
+    let (nats, passes, why) = spent.expect("it is read");
+    let tokens = cut(text);
+    // (And a look where one was needed.)
+    assert!(why.is_empty() && passes as usize >= tokens.len() + 3, "a pass more a letter");
+    assert!((nats as f64 - alone(text)).abs() < 1.0 + tokens.len() as f64, "{nats}");
+}
+
 #[test]
 fn a_server_that_says_no_chances_ends_a_read_with_why() {
     let answers = [
@@ -671,6 +697,12 @@ fn a_server_that_says_no_chances_ends_a_read_with_why() {
             let start = at == 0 && body.contains("piece");
             w.pools[1].gathered(ask, status, body, w.now);
             w.settle();
+            if let Some((_, ask, _)) = w.waits[1].pop().filter(|_| at == 3) {
+                // (Nothing said of a place, it is asked about once more.)
+                assert!(status == 200 && !body.contains("top_logprobs") && body.starts_with('{'));
+                w.pools[1].gathered(ask, status, body, w.now);
+                w.settle();
+            }
             let spent = w.said.iter().find_map(|s| match &s.2 {
                 Msg::Spent { why, .. } => Some(why.clone()),
                 _ => None,
