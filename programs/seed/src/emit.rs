@@ -59,17 +59,16 @@ const FD_READ: u32 = 1;
 const PROC_EXIT: u32 = 2;
 const ALLOC: u32 = 3;
 const ARR_NEW: u32 = 4;
-const ELEM: u32 = 5;
-const PUSH_SLOT: u32 = 6;
-const FAIL: u32 = 7;
-const WRITE: u32 = 8;
-const READ: u32 = 9;
-const NONNULL: u32 = 10;
-const IDIV: u32 = 11;
-const IREM: u32 = 12;
-const FTOI: u32 = 13;
-const ITOB: u32 = 14;
-const RUNTIME: u32 = 15;
+const PUSH_SLOT: u32 = 5;
+const FAIL: u32 = 6;
+const WRITE: u32 = 7;
+const READ: u32 = 8;
+const NONNULL: u32 = 9;
+const IDIV: u32 = 10;
+const IREM: u32 = 11;
+const FTOI: u32 = 12;
+const ITOB: u32 = 13;
+const RUNTIME: u32 = 14;
 
 /// Where the vector WASI reads and writes through is, and the count it says back.
 const IOV: i32 = 16;
@@ -164,6 +163,8 @@ struct F {
     labels: Vec<Label>,
     code: Code,
     ret: Ty,
+    /// The two locals an element's address is worked out in (an array, an index), once needed.
+    scratch: Option<(u32, u32)>,
 }
 
 impl F {
@@ -296,6 +297,7 @@ impl M<'_> {
             labels: Vec::new(),
             code: Code::default(),
             ret: sig.ret,
+            scratch: None,
         };
         for ((name, _), t) in params.iter().zip(&sig.params) {
             let l = f.local(*t);
@@ -467,8 +469,31 @@ impl M<'_> {
         if it != Ty::Int {
             return Err(self.wrong(self.at(i), Ty::Int, it, "an index"));
         }
-        f.code.i32c(size(elem) as i32).call(ELEM);
+        // The address in place, not by a call: the array made sure of, the index inside it.
+        let (ta, ti) = *f.scratch.get_or_insert_with(|| {
+            f.locals.extend([I32, I64]);
+            let n = f.locals.len() as u32;
+            (n - 2, n - 1)
+        });
+        let (null, index) = (self.message(codes::NULL), self.message(codes::INDEX));
+        let c = &mut f.code;
+        c.set(ti).tee(ta).op(0x45).open(0x04, EMPTY).i32c(codes::NULL).i32c(null).call(FAIL).end();
+        c.get(ti).get(ta).mem(0x28, 2, 0).op(0xad).op(0x5a);
+        c.open(0x04, EMPTY).i32c(codes::INDEX).i32c(index).call(FAIL).end();
+        c.get(ta).mem(0x28, 2, 8).get(ti).op(0xa7);
+        match size(elem) {
+            1 => {}
+            4 => _ = c.i32c(2).op(0x74),
+            _ => _ = c.i32c(3).op(0x74),
+        }
+        c.op(0x6a);
         Ok(elem)
+    }
+
+    /// Where the message of `code` is.
+    fn message(&self, code: i32) -> i32 {
+        self.string_at(MESSAGES.iter().position(|m| m.0 == code).expect("a code with a message"))
+            as i32
     }
 
     /// The struct `e` onto the stack, made sure of; the type and offset of its field `name`.
@@ -808,14 +833,7 @@ impl M<'_> {
         c.get(2).get(0).op(0xa7).get(1).op(0x6c).call(ALLOC).mem(0x36, 2, 8);
         c.get(2);
         out.push((vec![I64, I32], vec![I32], vec![I32], c));
-        // elem(array, i, esize) -> address of element i, made sure of.
-        let (null, index) = (msg(self, codes::NULL), msg(self, codes::INDEX));
-        let mut c = Code::default();
-        c.get(0).op(0x45).open(0x04, EMPTY).i32c(codes::NULL).i32c(null).call(FAIL).end();
-        c.get(1).get(0).mem(0x28, 2, 0).op(0xad).op(0x5a);
-        c.open(0x04, EMPTY).i32c(codes::INDEX).i32c(index).call(FAIL).end();
-        c.get(0).mem(0x28, 2, 8).get(1).op(0xa7).get(2).op(0x6c).op(0x6a);
-        out.push((vec![I32, I64, I32], vec![I32], vec![], c));
+        let null = msg(self, codes::NULL);
         // push_slot(array, esize) -> address of a new last element, the room doubled when full.
         let mut c = Code::default();
         c.get(0).op(0x45).open(0x04, EMPTY).i32c(codes::NULL).i32c(null).call(FAIL).end();

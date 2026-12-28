@@ -89,8 +89,8 @@ so arenas it can reset come with it, not before.
   failure codes; every module they write runs the same under V8 (Node's WASI), output and exit
   code byte for byte.
 - **The first speed figure**, a sieve of the primes to 20 million and a sum of 20 million floats,
-  in V8 on compusophy's PC: rustc optimized 265 ms; **the seed, which optimizes nothing, 375 ms
-  (1.41 times)**; rustc not optimizing 760 ms (2.9 times). The engine does what an optimizer
-  would, where every value is a local. The seed calls a function for every element it reads or
-  writes (the bounds check); written in place, that is the first thing to gain.
-- Next: the bounds check in place; then s1, the compiler in the seed itself.
+  in V8 on compusophy's PC, the best of seven runs each, taken in turn: rustc optimized 274 ms;
+  **the seed, which optimizes nothing, 350 ms (1.28 times)**; rustc not optimizing 754 ms (2.75
+  times). The engine does what an optimizer would, where every value is a local. With the bounds
+  check called as a function for every element, the seed took 375 ms; it is written in place now.
+- Next: s1, the compiler in the seed itself.

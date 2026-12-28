@@ -1910,8 +1910,8 @@ plan"). One question at a time, each step shown before the next is begun, no dep
    byte for byte the laptop's. Then the seed itself began (`docs/seed.md`, `programs/seed`): its
    language, its first compiler (in Rust, to a wasm module that runs as a WASI program) and a
    machine that runs such a module with fuel. Compiled by it, a sieve of 20 million primes runs in
-   V8 1.41 times as long as rustc's optimized build, and in half the time of rustc's unoptimized one:
-   the engine optimizes what keeps its values in locals.
+   V8 1.28 times as long as rustc's optimized build, and in under half the time of rustc's
+   unoptimized one: the engine optimizes what keeps its values in locals.
 5. **The computer that is only a node** (below), which the seed is for.
 
 What was here before the plan, some of it built since:
