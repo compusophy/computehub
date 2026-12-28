@@ -1205,9 +1205,12 @@ fn loom_sends(w: &Win, does: Does<'_>) -> Option<Sends> {
             let held = held.filter(|h| !h.is_empty());
             let what = if held.is_some() { "the beginning above" } else { "how it begins" };
             let pages = match on(READ) {
-                Some(true) => "this device's own text files among them",
+                Some(true) => "this device's own text files among them, to the first alone",
                 Some(false) => "none of this device's own files",
-                None => "this device's own text files among them if its switch there is on",
+                None => {
+                    "this device's own text files among them, to the first alone, if its \
+                     switch there is on"
+                }
             };
             // (Enter does what the button there does by then, which may be another than shows.)
             let by_then = match w.hits.iter().any(|h| h.id == WRITE) {
@@ -1215,9 +1218,9 @@ fn loom_sends(w: &Win, does: Does<'_>) -> Option<Sends> {
                 false => "",
             };
             let why = format!(
-                "it sends {what} and the pages here nearest it ({pages}) to the device that \
-                 shares a language model, this one or one linked to it{by_then}, which writes on \
-                 from them"
+                "it sends {what} and the pages here nearest it ({pages}) to the devices of yours \
+                 that share a language model, this one or ones linked to it{by_then}, which write \
+                 on from them"
             );
             return Some(Ok((held, why)));
         }
@@ -1241,7 +1244,7 @@ fn loom_sends(w: &Win, does: Does<'_>) -> Option<Sends> {
         }
         READ if on(READ) != Some(true) => {
             let why = "it has a language model read a few pages of this device's own text files: \
-                       they go to the linked device that shares it, off the device";
+                       they go to the one linked device that writes with it first, off the device";
             (None, why.into())
         }
         PUBLIC if on(PUBLIC) != Some(true) => {

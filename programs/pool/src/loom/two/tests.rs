@@ -772,6 +772,34 @@ fn every_model_mends_what_one_wrote() {
     assert_eq!(w.shown(0).both, shown.both, "what is done stays");
 }
 
+/// Its own files go to the one device asked to write first and to no other: a device that mends
+/// beside it, or writes in its place, is shown only the pages every device holds.
+#[test]
+fn own_pages_go_to_one_device_alone() {
+    let mut w = herd();
+    assert!(w.pools[0].loom(7, &["text ", OWN].concat(), w.now));
+    assert!(w.pools[0].loom(7, "read on", w.now));
+    w.slow = Some((1, 900));
+    w.write(0, BEGIN);
+    until(&mut w, |w| at_it(w, 3));
+    let sent = w.sent(0);
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    assert!(sent[0].contains("my own") && sent[1].contains("my own"), "{}", sent[1]);
+    assert!(!sent[2].contains("my own") && sent[2].contains("Goats of the farm"), "{}", sent[2]);
+    // The first goes in the middle of writing: the next begins anew, shown none of them.
+    let mut w = herd();
+    assert!(w.pools[0].loom(7, &["text ", OWN].concat(), w.now));
+    assert!(w.pools[0].loom(7, "read on", w.now));
+    w.run = 1;
+    w.write(0, BEGIN);
+    w.pass(200);
+    w.pools[0].unlinked(2, w.now);
+    w.settle();
+    let sent = w.sent(0);
+    assert!(sent.len() >= 2 && sent[0].contains("my own"), "{sent:?}");
+    assert!(sent[1..].iter().all(|s| !s.contains("my own")), "{sent:?}");
+}
+
 /// Two devices with the same model share its ways out: none is tried twice.
 #[test]
 fn devices_with_one_model_share_its_ways_out() {

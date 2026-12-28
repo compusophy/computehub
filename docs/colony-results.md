@@ -314,7 +314,10 @@ starts.
   has nothing more to give, and the simpler one is the one for the program.
 - **So the old laptop's best gift was a method, not its speed.** The member that ships gets to the best
   known at 32 circles within 40 M steps 21% of the time, the found way 57%: by the arithmetic above
-  about three times as fast, and about five times at 40 circles. Half an hour of dice there is
+  about three times as fast, and about five times at 40 circles. (Read again on 2026-12-28: the 21%
+  is what the ripening rule above gives, 1 - e^(-30/122), not a count; the bench row counted 20 of
+  160 starts, 12.5%, which would make the found way about six times as fast. The five times at 40
+  circles comes out anywhere from 4 to 14 by the assumption made.) Half an hour of dice there is
   worth more to the PC than every other device in the house, which together add 25%. This is the
   test bench; the real member comes next.
 - **No model is wired in.** A suggestion takes the laptop's 9B 29 s of its whole processor and a
@@ -343,7 +346,12 @@ own form: the largest radius, the author, then x, y and radius a line, the squar
 
 - **Checked three ways.** In whole numbers of 2^-48 of the side, nothing rounded, by two programs that
   share no code: every circle in the square, no two overlapping. Then solved to 45 digits from its
-  contacts, and checked again from the written file.
+  contacts, and checked again from the written file. Read exactly at the 36 digits it is written in,
+  250 of its 19,900 pairs overlap by rounding, the deepest by 1.8e-36 of the side: the circles
+  touch, and the last digit rounds. With every radius 1e-36 smaller none overlaps and none leaves
+  the square, and the sum still passes the best known by 6.30e-4 (found by a reader who wrote none
+  of it, 2026-12-28, who also found the file is the one sent, and Packomania's list of what waits
+  shows it came: "22-Dec-2026 07:44 | compusophy | csqv | 1 new candidate for 200").
 - **It is a true local best.** 600 contacts, three a circle, so they fix every number; each contact's
   force pushes. No small move makes it better.
 - **It may be the best there is.** The eight nearest starts went on ten times longer, half an hour

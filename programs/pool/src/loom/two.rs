@@ -41,6 +41,11 @@ struct Job {
     own: bool,
     begin: String,
     front: String,
+    /// The one device that may be shown this device's own pages (the first asked to write, as
+    /// the switch that lets them be read says), and what every other is shown in their place:
+    /// the nearest pages every device holds.
+    first: u32,
+    open: String,
     mend: Option<Box<Mend>>,
     past: Spent,
     began: u64,
@@ -180,12 +185,21 @@ impl Pool {
             let (page, own) = pages[*i];
             own && some.iter().any(|p| std::ptr::eq(*p, page))
         });
+        // What a device other than the first is shown: its own pages go to that one alone.
+        let open = fit(near.iter().filter(|(i, _)| !pages[*i].1).map(|(i, _)| pages[*i].0), PAGES);
+        let open = prompt(&open, begin);
+        let open = open.strip_suffix(begin).unwrap_or("").to_string();
         let text = prompt(&some, begin);
         let names = some.iter().rev().map(|p| called(p)).collect();
         self.loom.duet.shown = pool::Two { by: said, pages: names, ..pool::Two::default() };
         (self.loom.duet.helpers, self.loom.duet.lost) = (helpers, String::new());
         self.two_begin(link, begin, text, false, now);
-        self.loom.duet.job.iter_mut().for_each(|j| j.own = own);
+        if let Some(job) = self.loom.duet.job.as_mut() {
+            job.own = own;
+            if own {
+                job.open = open;
+            }
+        }
     }
 
     /// This device's own texts are to be set before no model from now: one that was shown some
@@ -205,7 +219,10 @@ impl Pool {
         let front = text.strip_suffix(begin).unwrap_or("").to_string();
         let hands = vec![Hand { link, ask, two, on: None, heard: now }];
         let (own, begin, mend, past) = (false, begin.to_string(), None, Spent::default());
-        d.job = Some(Job { link, hands, alone, own, begin, front, mend, past, began: now });
+        let (first, open) = (link, front.clone());
+        let job =
+            Job { link, hands, alone, own, begin, front, first, open, mend, past, began: now };
+        d.job = Some(job);
         (d.shown.busy, d.why) = (true, String::new());
         self.two_ask(link, FORM, ask, text, now);
     }
@@ -278,7 +295,8 @@ impl Pool {
             let Some(on) = mend.next_for(h.kind) else { continue };
             d.last = d.last.wrapping_add(1);
             let (link, ask, two) = (h.link, d.last, Two::mending(&on));
-            asks.push((link, on.form(), ask, [&*job.front, &on.begin].concat()));
+            let front = if link == job.first { &job.front } else { &job.open };
+            asks.push((link, on.form(), ask, [&**front, &on.begin].concat()));
             job.hands.push(Hand { link, ask, two, on: Some(on), heard: now });
         }
         let both = &mut d.shown.both;
@@ -327,7 +345,8 @@ impl Pool {
         }
         d.last = d.last.wrapping_add(1);
         let (ask, two) = (d.last, Two::new(&job.begin, true, true));
-        let text = [&*job.front, &job.begin].concat();
+        let front = if link == job.first { &job.front } else { &job.open };
+        let text = [&**front, &job.begin].concat();
         (job.link, job.past, job.began, d.lost) = (link, Spent::default(), now, String::new());
         job.hands.push(Hand { link, ask, two, on: None, heard: now });
         self.two_ask(link, FORM, ask, text, now);

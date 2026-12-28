@@ -789,7 +789,7 @@ it does not use what it names or show what was asked, what comes after it, each 
 with which the program does better is kept. What is there twice, or helped by nothing, is left \
 out. What you typed and those pages go to your devices that share a model and to no other: pages \
 every device has, and your own files (and what your other devices gave this one) only by the \
-switch above.";
+switch above, and only to the first of them that writes.";
 
 const ALONE: &str = "A language model on this device, or on one linked to it, can read beside \
 this node: share one in Pool. It gives each token its chances, the node each byte, and the \
@@ -798,8 +798,8 @@ two are multiplied, so a small device can better a model it could never run.";
 const READS: &str = "While this window shows, that model reads the text every device holds out, \
 once, and says what it thought likely at each token; this device's node joins that with its own \
 chances. By this switch it reads a few pages of your own files too, and of what your other \
-devices gave this one (those the node learns nothing from), and is shown the ones nearest what you ask to be written, sent to the device \
-that shares it and to no other. That tab forgets them once \
+devices gave this one (those the node learns nothing from), and is shown the ones nearest what you ask to be written, sent to the one device \
+that writes with it first and to no other: those that mend beside it see only pages every device has. That tab forgets them once \
 they are read; the model's own server may hold the last one until it reads something else. Never \
 a stranger's device. It is off again when the page loads anew.";
 

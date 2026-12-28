@@ -82,7 +82,7 @@ fn what_the_loom_gives_shares_or_joins_waits_for_a_yes() {
                   folder, with the devices linked to it, off the device. Go ahead?";
     assert!(asks(&t, &click(view::SHARE)).unwrap().ends_with(shares));
     let reads = "it has a language model read a few pages of this device's own text files: they \
-                 go to the linked device that shares it, off the device. Go ahead?";
+                 go to the one linked device that writes with it first, off the device. Go ahead?";
     assert!(asks(&t, &click(view::READ)).unwrap().ends_with(reads));
     // (Scrolled half out of view, how it stands unseen, it asks all the same.)
     let half = made("loom", &[Button(view::READ, "")]);
@@ -101,7 +101,7 @@ fn what_the_loom_gives_shares_or_joins_waits_for_a_yes() {
     // Enter does what the button there does by then: a model may have come near since the
     // screen was looked at, so it asks whichever shows.
     for act in [enter(0), typed(view::BEGIN, "x", true)] {
-        let by_then = "this one or one linked to it, if one does by then, which writes on from \
+        let by_then = "this one or ones linked to it, if one does by then, which write on from \
                        them. Go ahead?";
         assert!(asks(&t, &act).unwrap().ends_with(by_then), "{act:?}");
     }
@@ -112,8 +112,8 @@ fn what_the_loom_gives_shares_or_joins_waits_for_a_yes() {
         made("loom", &[Switch(view::READ, false), field, Button(view::TOGETHER, "Write")])
     };
     let begins = "it sends the beginning above and the pages here nearest it (none of this \
-                  device's own files) to the device that shares a language model, this one or \
-                  one linked to it, which writes on from them. Go ahead?";
+                  device's own files) to the devices of yours that share a language model, this \
+                  one or ones linked to it, which write on from them. Go ahead?";
     let asked = |t: &Task, act: &Act| held(t, act, "Clicking").unwrap();
     let t = near("my goats", true);
     for act in [click(view::TOGETHER), enter(0)] {
@@ -127,9 +127,16 @@ fn what_the_loom_gives_shares_or_joins_waits_for_a_yes() {
     let (why, shown) = asked(&near("", false), &click(view::TOGETHER));
     assert!(why.contains("it sends how it begins and the pages") && shown.is_empty(), "{why}");
     let unseen = asked(&made("loom", &[Field(view::BEGIN, "my goats", true)]), &enter(0));
-    assert!(unseen.1 == "my goats" && unseen.0.contains("among them if its switch there is on"));
+    assert!(
+        unseen.1 == "my goats"
+            && unseen.0.contains("to the first alone, if its switch there is on")
+    );
     let own = made("loom", &[Switch(view::READ, true), Button(view::TOGETHER, "Write")]);
-    assert!(asked(&own, &click(view::TOGETHER)).0.contains("own text files among them)"));
+    assert!(
+        asked(&own, &click(view::TOGETHER))
+            .0
+            .contains("own text files among them, to the first alone)")
+    );
     let long = ["g".repeat(510), "\u{2026}".into()].concat();
     let refused = guard(&near(&long, true), &click(view::TOGETHER), "Clicking");
     assert!(matches!(&refused, Some(Held::No(why)) if why.starts_with("E0916")), "{refused:?}");

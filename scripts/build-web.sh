@@ -47,6 +47,11 @@ else
   read -r -a flags <<<"${RUSTFLAGS:-}"
 fi
 flags+=("--remap-path-prefix=$cargo_home=/cargo")
+# Cargo keeps no record of RUSTC_WRAPPER (tools/same, below), so a crate it built
+# before the wrapper, or before the wrapper last changed, it would not build
+# again: this flag, which remaps a path no file has, is its record. Its number
+# goes up whenever tools/same changes what it makes.
+flags+=("--remap-path-prefix=/same/1=/same/1")
 CARGO_ENCODED_RUSTFLAGS=$(IFS=$'\x1f'; printf '%s' "${flags[*]}")
 export CARGO_ENCODED_RUSTFLAGS
 
@@ -61,9 +66,8 @@ if [ -z "${COMPUSOPHY_BUILD:-}" ]; then
 fi
 export COMPUSOPHY_BUILD
 
-cargo build -p compusophy-os --release --target wasm32-unknown-unknown
-# Ask cargo where it put the build: CARGO_TARGET_DIR, CARGO_BUILD_TARGET_DIR
-# and build.target-dir in any config file all move it, and guessing wrong
+# Ask cargo where it builds: CARGO_TARGET_DIR, CARGO_BUILD_TARGET_DIR and
+# build.target-dir in any config file all move it, and guessing wrong
 # packages a stale os.wasm or none. JSON escapes Windows backslashes.
 target_dir=$(cargo metadata --format-version 1 --no-deps --offline | tr -d '\r' \
   | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p' | sed 's/\\\\/\\/g')
@@ -71,6 +75,15 @@ if [ -z "$target_dir" ]; then
   echo "ERROR: cargo metadata did not report a target directory" >&2
   exit 1
 fi
+# One commit, the same bytes on every machine (tools/same): rustc runs through
+# it, which gives Cargo's metadata hash nothing of the machine's own and writes
+# every source path with forward slashes. Built first, for this machine.
+env -u RUSTC_WRAPPER cargo build -q -p same --release
+same="$target_dir/release/same"
+[ -f "$same.exe" ] && same="$same.exe"
+export RUSTC_WRAPPER="$same"
+
+cargo build -p compusophy-os --release --target wasm32-unknown-unknown
 wasm="$target_dir/wasm32-unknown-unknown/release/os.wasm"
 if [ ! -f "$wasm" ]; then
   echo "ERROR: the build left no $wasm" >&2
@@ -184,7 +197,8 @@ for p in terminal sh agent toolbox studio assistant system pool fractal circles 
   # measured the slow first code (16 MB/s against 1.7 GB/s). Nor Circles, whose members do one
   # thing all day: every pipeline costs their search 5 to 20 % of its speed to save 10 KB. Nor
   # the loom, whose node trains all day, for the same reason.
-  case $p in gauge | circles | loom) ;; *) optimize "dist/bin/$p.wasm" ;; esac
+  # Those three lose only what no browser reads (names, producers, features), byte for byte.
+  case $p in gauge | circles | loom) "$same" strip "dist/bin/$p.wasm" ;; *) optimize "dist/bin/$p.wasm" ;; esac
 done
 
 # The files a page that mounts the OS as a cartridge (os::cartridge) serves beside itself, one a

@@ -1,0 +1,12 @@
+[package]
+name = "same"
+description = "A build-time wrapper around rustc (RUSTC_WRAPPER) so that one commit builds the same bytes on every machine: Cargo's metadata hash, which moves functions about, is made of nothing the machine adds, and every source path is written with forward slashes. Never shipped."
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
