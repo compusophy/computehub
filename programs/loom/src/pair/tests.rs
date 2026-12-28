@@ -332,6 +332,13 @@ fn no_records_break_the_reader() {
         // (What has come of them says whole tokens alone.)
         assert_eq!(said(&sent), text.len());
         assert!(said(&sent[..sent.len() - 1]) < text.len());
+        // Read as they come, a byte at a time, from where the whole tokens ended: the same.
+        let (mut read_so_far, mut whole) = (0, 0);
+        for end in 1..=sent.len() {
+            let (more, at) = said_from(&sent[..end], whole);
+            (read_so_far, whole) = (read_so_far + more, at);
+            assert_eq!(read_so_far, said(&sent[..end]), "{end} of {sent:?}");
+        }
         let bits = Pair::over(4).read(&text, &lists, |at, row| {
             row.fill(1.0);
             row[at % 4] = 0.0;

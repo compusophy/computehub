@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use loom::pair::{FORM, Lists, said};
+use loom::pair::{FORM, Lists, said_from};
 use loom::tape::{CHUNK, Use, role};
 use uiwire::pool::Read;
 
@@ -60,7 +60,9 @@ struct Asking {
     name: u64,
     common: bool,
     records: Vec<u8>,
+    /// The bytes of text the whole tokens of the records say, and where those tokens end.
     read: usize,
+    whole: usize,
     heard: u64,
 }
 
@@ -296,7 +298,8 @@ impl Pool {
         v.last += 1;
         let (ask, name, common) = (v.last, next.name, next.common);
         let records = Vec::new();
-        v.asking = Some(Asking { link, ask, name, common, records, read: 0, heard: now });
+        let (read, whole) = (0, 0);
+        v.asking = Some(Asking { link, ask, name, common, records, read, whole, heard: now });
         self.pair_ask(link, ask, text, now);
     }
 
@@ -307,7 +310,10 @@ impl Pool {
         a.heard = now;
         if at as usize == a.records.len() && a.records.len() + part.len() <= LISTS {
             a.records.extend_from_slice(part);
-            a.read = said(&a.records);
+            // (Only what came since the last whole token is read: a device that sends its
+            // records a byte at a time costs this one no more than one that sends them at once.)
+            let (more, whole) = said_from(&a.records, a.whole);
+            (a.read, a.whole) = (a.read + more, whole);
         }
     }
 

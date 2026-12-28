@@ -468,6 +468,9 @@ fn the_firsts_likeliest_way_is_waited_for() {
             None => mend.lost(&asks[0]),
         }
         assert_eq!((mend.text(), mend.helped, mend.out()), (&*of(is), 1, 0), "{first:?}");
+        // Whose piece it is: the first's, or the one held back for it, which came before.
+        let by = if is == right { 0 } else { 1 };
+        assert_eq!(mend.by, Some(by), "{first:?}");
     }
     // Where the first is gone, the next is the one that wrote it.
     let mut mend = Mend::with(3, begin, begin.len());

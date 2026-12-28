@@ -348,6 +348,8 @@ struct Better {
     wrong: Option<Wrong>,
     text: String,
     to: usize,
+    /// Which model wrote the piece.
+    by: usize,
 }
 
 /// A program being mended.
@@ -376,6 +378,9 @@ pub struct Mend {
     pub tries: u32,
     pub helped: u32,
     pub left: u32,
+    /// The model whose piece was put in last (a piece held back for the first model's may be put
+    /// in when another's comes, so it need not be the one that came last).
+    pub by: Option<usize>,
 }
 
 impl Mend {
@@ -393,7 +398,7 @@ impl Mend {
         #[rustfmt::skip]
         let mend = Mend {
             text: text.into(), begun, wrong, asked, out: 0, turn: 0, again, first: None,
-            held: None, seen, spent, tries: 0, helped: 0, left: 0,
+            held: None, seen, spent, tries: 0, helped: 0, left: 0, by: None,
         };
         mend
     }
@@ -614,7 +619,7 @@ impl Mend {
             return;
         }
         self.out -= 1;
-        let better = self.with_piece(ask, piece);
+        let better = self.with_piece(ask, piece).map(|b| Better { by: ask.kind, ..b });
         self.settle(ask, better);
     }
 
@@ -692,7 +697,7 @@ impl Mend {
             let wrong = run(&text, &mut self.spent);
             let (far, right) = (came(&text, &wrong), wrong.is_none());
             if far.1 >= was.1.min(2) && best.as_ref().is_none_or(|b| far > b.far) {
-                best = Some(Better { far, wrong, text, to });
+                best = Some(Better { far, wrong, text, to, by: 0 });
             }
             if right {
                 break;
@@ -714,7 +719,7 @@ impl Mend {
             self.begun = (self.begun + b.text.len()).saturating_sub(self.text.len());
         }
         self.seen.push(seen(&b.text, &b.wrong));
-        (self.text, self.wrong) = (b.text, b.wrong);
+        (self.text, self.wrong, self.by) = (b.text, b.wrong, Some(b.by));
         self.asked.iter_mut().filter(|n| **n != GONE).for_each(|n| *n = 0);
         self.again.iter_mut().for_each(Vec::clear);
         (self.out, self.turn, self.first) = (0, self.turn + 1, None);

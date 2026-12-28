@@ -281,7 +281,12 @@ fn mended(
                 on.way,
                 tail.last().unwrap_or(&""),
                 tail.first().unwrap_or(&""),
-                if better { format!("HELPED: {:?}", mend.wrong()) } else { "no".into() }
+                match (better, mend.by) {
+                    // (A piece held back may be put in when another comes: whose it is.)
+                    (true, Some(by)) => format!("HELPED, model {by}'s piece: {:?}", mend.wrong()),
+                    (true, None) => format!("HELPED: {:?}", mend.wrong()),
+                    _ => "no".into(),
+                }
             );
         }
     })?;

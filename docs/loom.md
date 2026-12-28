@@ -1697,7 +1697,9 @@ helps it all the same:
 | judged (8 KB) | 2.246 | 1.681 | 1.614 | 4.0% |
 | tested (8 KB) | 2.081 | 1.572 | 1.483 | 5.7% |
 
-**A 7B** (Qwen2.5-Coder-7B, briefly, on the PC; few texts, so the figures are rough):
+**A 7B** (Qwen2.5-Coder-7B, briefly, on the PC; few texts, so the figures are rough; this table and
+the one above were read with looks, where the model is asked what follows inside a token, unlike the
+gate's: without them the first row is 17.35%, our notes beside the 0.5B 3.8% and 5.4%):
 
 | bits a byte | node | 7B alone | the two | fewer |
 |---|---|---|---|---|
@@ -1933,10 +1935,12 @@ three threads to a model):
 | of 48 | as written | mended |
 |---|---|---|
 | compile and run without stopping | 36 | **46** |
-| nothing wrong the device can see | 28 | **40** |
+| nothing wrong the device can see | 26 | **38** |
 | pass the task's own check | 8 | 8 |
 
-So being run is worth ten programs in 48 that someone can open and use, for about a seventh of the
+(Read again on 2026-12-28 by a reader who wrote none of it: the first count was made with an older
+checker for 24 of the programs, which said 28 and 40; the device's checker as it ships says 26 and
+38, the same twelve more.) So being run is worth ten programs in 48 that someone can open and use, for about a seventh of the
 tokens the writing took, and none that does all it was asked: that is not something a run can tell.
 Of the 20 that something was wrong with, 12 came out with nothing wrong, 3 better, 3 as they were,
 and 2 still do not run (one divides by a box nobody has typed in, the other shows nothing).
@@ -1949,8 +1953,12 @@ and 2 still do not run (one divides by a box nobody has typed in, the other show
 | tries | 51 | 114 | 61 |
 | tokens written | 3,679 | 9,791 | 4,031 |
 
-Not one piece the 0.5B wrote was kept. (The first two elevens differ in two programs, one each way,
-both by pieces of the 3B, which are not the same each time.) Nor is a second 3B shown to save time:
+Two pieces the 0.5B wrote were kept, in 2 of the 18 programs; the first two elevens differ in just
+those two, one each way. (This said at first that not one was: the log named the model whose piece
+had just come, where the device had put in one held back from the 0.5B while it waited. A reader who
+wrote none of it found that on 2026-12-28; the log now names whose piece is put in, `Mend::by`.)
+In one the 0.5B's piece came to nothing wrong by writing the whole window twice; in the other it led
+where nothing the 3B wrote could go on, which the 3B alone had not. Nor is a second 3B shown to save time:
 with nothing else running, five of the programs took one server 357 seconds and two 427, for both
 were on one PC, and most of that is a model reading the pages it is shown, which each has to do. Two
 real devices would not slow each other; how much sooner they would be is not measured. So this shows
@@ -1991,11 +1999,16 @@ others are nearest to.
 | the 3B, four: any (nothing chooses better) | 28 |
 | GLM, one answer | **107** |
 | GLM and the eight, nearest the others | 41.3 |
-| GLM and the eight, GLM's unless it does not run clean | 105.2 |
+| GLM and the eight, GLM's unless it does not run clean | **108.2** |
+| GLM and the eight, nearest the others, GLM's vote weighed as five more | 109.2 |
 | GLM and the eight: any | 112 |
 
-- **Weak models voting beside a strong one do harm.** Eight wrong programs agree with each other,
-  and outvote the right one. No weight given to GLM's vote beats taking its answer.
+- **Weak models voting as equals beside a strong one do harm.** Eight wrong programs agree with each
+  other, and outvote the right one. Weighed so that GLM's vote counts for more, and with GLM's answer
+  put aside only where it does not run, they add a task or two: 108.2 and 109.2 where GLM alone
+  passes 107. (This said at first that no weight beat GLM's answer, and gave 105.2 for the rule
+  above: the script that counted it put GLM's answer aside wherever the device saw anything wrong
+  with it, not only where it did not run. A reader who wrote none of it recounted, 2026-12-28.)
 - **Even the best choice would add little there**: 5 tasks in 246, for eight more programs written.
 - Among equals, being run is worth a third more passes. Being near the others too is not shown to
   add: better than one at random on 15 tasks, worse on 6 (p = 0.08), and against one that runs
@@ -2045,10 +2058,12 @@ and two 4 KB chunks of this project's notes the node holds out, so the figures a
 | our notes, the model shown others of them | 0.05% | **0.3%** | 0.4% |
 | the same, the device holding the rest of the docs | 0.05% | **0.66%** | 0.9% |
 
-And where the 0.5B gate was passed (above), the 72 texts with its real lists: the node alone
-1.102 bits a byte where it was 1.328, the two 0.719 where they were 0.740: **18.1% fewer** than
-the 0.5B alone on the 40 judged texts (15.7% before) and **20.2%** on the 32 tested (16.2%); all 72
-better. On our own notes beside the 0.5B, 4.9% and 6.4% fewer (4.0% and 5.7%). The node's own
+And where the 0.5B gate was passed (above), the 72 texts with the same lists and the same seed as
+that table: the node alone 1.103 bits a byte where it was 1.328, the two 0.692 where they were
+0.740: **21.2% fewer** than the 0.5B alone on the 40 judged texts (15.7% before) and **22.6%** on
+the 32 tested (16.2%); all 72 better. (This said 18.1% and 20.2% at first, from the shorter lists
+the laptop holds, set beside the table's figures from the longer ones: not like for like, as a
+reader who wrote none of it found; the figures here are read again like for like.) On our own notes beside the 0.5B, 4.9% and 6.4% fewer (4.0% and 5.7%). The node's own
 figure on a tab's first window, 1.196 bits a byte where its weave read 1.376; in a browser the
 Loom window read 1.192.
 

@@ -221,8 +221,19 @@ pub fn record(places: &[Place], looks: &[(u8, Place)]) -> Vec<u8> {
 
 /// The bytes of text said by the whole tokens at the front of `records`, the rest not come yet.
 pub fn said(records: &[u8]) -> usize {
-    let mut sent = Sent(records);
-    std::iter::from_fn(|| sent.token().ok()).map(|t| t.len()).sum()
+    said_from(records, 0).0
+}
+
+/// The bytes of text said by the whole tokens of `records` from `from` on (where the whole
+/// tokens before it end), and where these end: records that come in parts are read once each.
+pub fn said_from(records: &[u8], from: usize) -> (usize, usize) {
+    let mut sent = Sent(records.get(from..).unwrap_or(&[]));
+    let (mut bytes, mut end) = (0, from);
+    while let Ok(token) = sent.token() {
+        bytes += token.len();
+        end = records.len() - sent.0.len();
+    }
+    (bytes, end)
 }
 
 /// Bytes that came, read from the front.

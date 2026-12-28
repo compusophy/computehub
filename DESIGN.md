@@ -1879,22 +1879,32 @@ plan"). One question at a time, each step shown before the next is begun, no dep
    piece that is wrong, each its own way (`docs/loom.md`, "The device runs what they wrote").
    Of 48 programs 36 ran as written and 46 run once mended; no more of them are right (8 pass the
    task's own check, before and after): what was asked is still the model's, or the node's, to know.
-   Models do not vote on whole programs: beside a strong one, many weak ones that agree do harm.
+   Models do not vote as equals on whole programs: beside a strong one, many weak ones that agree do
+   harm (weighed toward the strong one, a task or two in 246 more).
 3. **A better node.** Built (2026-12-28; `docs/loom.md`, "Recall"). Beside a strong model the
    node's reader decides what a weak device is worth, and the node saw little of what only it
    holds. Now it remembers all of it, at every length (`programs/recall`): every place of what it
    learns from, sorted by the text before it, so what followed any run is counted by a binary
    search; one row more of its weave, never what a stranger gave. Beside the 7B shown nothing
    21.5% fewer bits where it was 17.8%; shown the seed, 4.0% where 3.0%; beside the 0.5B on 72
-   texts 18 to 20% where 16%. Shown others of the device's own notes, 0.3%, and 0.66% when the
+   texts 21 to 23% where 16%. Shown others of the device's own notes, 0.3%, and 0.66% when the
    device holds the rest of the docs: what a device adds now grows with what it holds.
 4. **The seed: a colony that can build itself.** A swarm runs without its maker, so what it runs
    must one day be made by it too: not the desktop, but the loom's node and a compiler as small
    as Oberon's (about 2,900 lines), written in a language it compiles itself, ours, with nothing
    depended on. First the one figure that decides it: how much slower the node reads when no
-   optimizer has been over it. Builds that come out the same on every machine come before
-   strangers' builds are taken (this PC's and Vercel's agree in none of 16 programs: source
-   paths written with `\` or `/`, and functions in another order).
+   optimizer has been over it. Measured 2026-12-28 on the old laptop, the node with its recall,
+   reading a tab's first window: 199 µs a byte optimized as it ships, 1,680 with no optimizer at
+   all (8.4 times), 227 with the lightest of rustc's (1.14 times); building its recall 2.6 s, 17.6
+   and 3.0. The figure is the same to the last bit at every level. So the seed's compiler need not
+   optimize much, but must do the little that the lightest level does (keep values out of memory,
+   fold small calls), or the node reads at an eighth of its speed. Builds that come out the same on every machine come before
+   strangers' builds are taken. This PC's and Vercel's agreed in 2 of 19 files; built through
+   `tools/same` (2026-12-28: Cargo's metadata hash made of nothing the machine adds, every source
+   path written with `/`, the sections no browser reads taken off) they agree in 18: every program
+   and the program worker, byte for byte. The OS's own module still differs in 189 bytes of
+   542,400, all of them order (strings, the table of functions), after wasm-opt, which gives the
+   same bytes twice here: likely binaryen built for Windows against for Linux; not yet tested.
 5. **The computer that is only a node** (below), which the seed is for.
 
 What was here before the plan, some of it built since:
