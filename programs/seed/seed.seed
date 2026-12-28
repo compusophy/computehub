@@ -1,0 +1,2018 @@
+// The seed's compiler, in the seed (s1).
+//
+// It reads a program in the seed's language on standard input and writes its wasm module to
+// standard output; or the first fault it finds, `E<code> @<byte>: <what>`, and ends with 1. It
+// writes what the compiler in Rust (s0, programs/seed/src) writes, byte for byte, and so, built by
+// s0, it builds itself into the same bytes. Read it beside s0: the same parts, in the same order.
+
+// ------------------------------------------------------------------------------------ text
+
+fn eq(a: [byte], b: [byte]) -> bool {
+    if a.len != b.len {
+        return false;
+    }
+    let i = 0;
+    while i < a.len {
+        if a[i] != b[i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn append(out: [byte], s: [byte]) {
+    let i = 0;
+    while i < s.len {
+        push(out, s[i]);
+        i = i + 1;
+    }
+}
+
+fn slice(s: [byte], from: int, to: int) -> [byte] {
+    let out = new [byte](0);
+    let i = from;
+    while i < to {
+        push(out, s[i]);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn num(n: int) -> [byte] {
+    if n == 0 {
+        return "0";
+    }
+    let neg = n < 0;
+    let digits = new [byte](0);
+    while n != 0 {
+        let d = n % 10;
+        if d < 0 {
+            d = 0 - d;
+        }
+        push(digits, byte(d + 48));
+        n = n / 10;
+    }
+    let out = new [byte](0);
+    if neg {
+        push(out, '-');
+    }
+    let i = digits.len - 1;
+    while i >= 0 {
+        push(out, digits[i]);
+        i = i - 1;
+    }
+    return out;
+}
+
+// The first fault: said, and the run ends with 1.
+fn die(code: int, at: int, what: [byte]) {
+    let m = new [byte](0);
+    append(m, "E");
+    append(m, num(code));
+    append(m, " @");
+    append(m, num(at));
+    append(m, ": ");
+    append(m, what);
+    push(m, '\n');
+    write(m);
+    exit(1);
+}
+
+// ------------------------------------------------------------------------------------ words
+
+// kind: 1 a name, 2 a whole number (n), 3 a float (n: its bits), 4 a byte (n), 5 a string, 6 a
+// mark, 7 the end.
+struct Tok { kind: int, at: int, n: int, text: [byte] }
+
+fn tok(kind: int, at: int, n: int, text: [byte]) -> Tok {
+    return Tok { kind: kind, at: at, n: n, text: text };
+}
+
+fn alpha(c: byte) -> bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+fn digit(c: byte) -> bool {
+    return c >= '0' && c <= '9';
+}
+
+fn hex(c: byte) -> int {
+    if digit(c) {
+        return int(c) - 48;
+    }
+    if c >= 'a' && c <= 'f' {
+        return int(c) - 87;
+    }
+    if c >= 'A' && c <= 'F' {
+        return int(c) - 55;
+    }
+    return -1;
+}
+
+// The marks of two bytes: -> == != <= >= && || << >>.
+fn two(a: byte, b: byte) -> bool {
+    if a == '-' && b == '>' {
+        return true;
+    }
+    if b == '=' && (a == '=' || a == '!' || a == '<' || a == '>') {
+        return true;
+    }
+    return a == b && (a == '&' || a == '|' || a == '<' || a == '>');
+}
+
+fn one(c: byte) -> bool {
+    let marks = "+-*/%<>=!&|^(){}[],:;.";
+    let i = 0;
+    while i < marks.len {
+        if marks[i] == c {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// A number at `i` onto `out`; where it ends.
+fn number(b: [byte], i: int, out: [Tok]) -> int {
+    let at = i;
+    let max = 0x7fff_ffff_ffff_ffff;
+    if b[i] == '0' && i + 1 < b.len && (b[i + 1] == 'x' || b[i + 1] == 'X') {
+        i = i + 2;
+        let n = 0;
+        let digits = 0;
+        while i < b.len && (hex(b[i]) >= 0 || b[i] == '_') {
+            if b[i] != '_' {
+                digits = digits + 1;
+                n = n << 4 | hex(b[i]);
+            }
+            i = i + 1;
+        }
+        if digits == 0 || digits > 16 {
+            die(202, at, "a whole number in hex of 1 to 16 digits");
+        }
+        push(out, tok(2, at, n, ""));
+        return i;
+    }
+    let n = 0;
+    let big = false;
+    while i < b.len && (digit(b[i]) || b[i] == '_') {
+        if b[i] != '_' {
+            let d = int(b[i]) - 48;
+            if n > (max - d) / 10 {
+                big = true;
+            } else {
+                n = n * 10 + d;
+            }
+        }
+        i = i + 1;
+    }
+    let isfloat = i + 1 < b.len && b[i] == '.' && digit(b[i + 1]);
+    if !isfloat {
+        if big {
+            die(202, at, "a whole number past 64 bits");
+        }
+        push(out, tok(2, at, n, ""));
+        return i;
+    }
+    i = i + 1;
+    let frac = 0;
+    while i < b.len && digit(b[i]) {
+        let d = int(b[i]) - 48;
+        if n > (max - d) / 10 {
+            big = true;
+        } else {
+            n = n * 10 + d;
+        }
+        frac = frac + 1;
+        i = i + 1;
+    }
+    let exp = 0;
+    if i < b.len && (b[i] == 'e' || b[i] == 'E') {
+        i = i + 1;
+        let neg = i < b.len && b[i] == '-';
+        if i < b.len && (b[i] == '+' || b[i] == '-') {
+            i = i + 1;
+        }
+        let e = 0;
+        while i < b.len && digit(b[i]) {
+            e = e * 10 + (int(b[i]) - 48);
+            if e > 10000 {
+                e = 10000;
+            }
+            i = i + 1;
+        }
+        if neg {
+            exp = 0 - e;
+        } else {
+            exp = e;
+        }
+    }
+    // One exact operation: the digits as a whole number up to 2^53, times or over ten to at most
+    // 22, which a double holds exactly; rounded once, so the same bits on every compiler.
+    let e = exp - frac;
+    if big || n > 9007199254740992 || e < -22 || e > 22 {
+        die(207, at, "a float is read exactly: its digits up to 2^53, times or over ten to at most 22");
+    }
+    let mag = e;
+    if mag < 0 {
+        mag = 0 - mag;
+    }
+    let ten = 1.0;
+    let k = 0;
+    while k < mag {
+        ten = ten * 10.0;
+        k = k + 1;
+    }
+    let x = float(n);
+    if e >= 0 {
+        x = x * ten;
+    } else {
+        x = x / ten;
+    }
+    push(out, tok(3, at, bits(x), ""));
+    return i;
+}
+
+// A string or a byte in quotes at `i` onto `out`; where it ends.
+fn quoted(b: [byte], i: int, out: [Tok]) -> int {
+    let at = i;
+    let q = b[i];
+    i = i + 1;
+    let bytes = new [byte](0);
+    while true {
+        if i >= b.len {
+            die(203, at, "a quote never closed");
+        }
+        let x = b[i];
+        i = i + 1;
+        if x == q {
+            break;
+        }
+        if x == '\\' {
+            if i >= b.len {
+                die(203, at, "a quote never closed");
+            }
+            let e = b[i];
+            i = i + 1;
+            if e == 'n' {
+                x = '\n';
+            } else if e == 't' {
+                x = '\t';
+            } else if e == 'r' {
+                x = '\r';
+            } else if e == '0' {
+                x = '\0';
+            } else if e == '\\' || e == '"' || e == '\'' {
+                x = e;
+            } else {
+                die(204, i - 2, "an escape that is none");
+            }
+        } else if x == '\n' && q == '\'' {
+            die(203, at, "a quote never closed");
+        }
+        push(bytes, x);
+    }
+    if q == '"' {
+        push(out, tok(5, at, 0, bytes));
+    } else if bytes.len == 1 {
+        push(out, tok(4, at, int(bytes[0]), ""));
+    } else {
+        die(205, at, "a byte in quotes is one byte");
+    }
+    return i;
+}
+
+fn words(b: [byte]) -> [Tok] {
+    let out = new [Tok](0);
+    let i = 0;
+    while i < b.len {
+        let c = b[i];
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+            i = i + 1;
+        } else if c == '/' && i + 1 < b.len && b[i + 1] == '/' {
+            while i < b.len && b[i] != '\n' {
+                i = i + 1;
+            }
+        } else if alpha(c) {
+            let from = i;
+            while i < b.len && (alpha(b[i]) || digit(b[i])) {
+                i = i + 1;
+            }
+            push(out, tok(1, from, 0, slice(b, from, i)));
+        } else if digit(c) {
+            i = number(b, i, out);
+        } else if c == '"' || c == '\'' {
+            i = quoted(b, i, out);
+        } else if i + 1 < b.len && two(c, b[i + 1]) {
+            push(out, tok(6, i, 0, slice(b, i, i + 2)));
+            i = i + 2;
+        } else if one(c) {
+            push(out, tok(6, i, 0, slice(b, i, i + 1)));
+            i = i + 1;
+        } else {
+            die(206, i, "a byte no word begins with");
+        }
+    }
+    push(out, tok(7, b.len, 0, ""));
+    return out;
+}
+
+// ------------------------------------------------------------------------------------ grammar
+
+// A type as written: an array of `inner`, or a name.
+struct TE { arr: bool, name: [byte], inner: TE, at: int }
+
+// kind: 1 a whole number (n), 2 a float (n: its bits), 3 a bool (n), 4 a byte (n), 5 a string
+// (text), 6 a name (text), 7 a mark before (text, a), 8 a mark between (text, a, b), 9 a call
+// (text, args), 10 an element (a, b), 11 a field (a, text), 12 new (te, a), 13 a struct (text,
+// fnames, args).
+struct Ex { kind: int, at: int, n: int, text: [byte], a: int, b: int, args: [int], te: TE, fnames: [[byte]] }
+
+// kind: 1 let (name, te if typed, e), 2 a value given (e, v), 3 if (e, body, other), 4 while (e,
+// body), 5 return (e, or -1), 6 break, 7 continue, 8 an expression (e).
+struct St { kind: int, at: int, name: [byte], te: TE, typed: bool, e: int, v: int, body: [St], other: [St] }
+
+struct Fd { name: [byte], pnames: [[byte]], ptypes: [TE], ret: TE, hasret: bool, body: [St], at: int }
+
+struct Sd { name: [byte], fnames: [[byte]], ftypes: [TE], at: int }
+
+struct P { t: [Tok], i: int, exprs: [Ex], fns: [Fd], structs: [Sd] }
+
+fn is(p: P, m: [byte]) -> bool {
+    let t = p.t[p.i];
+    return t.kind == 6 && eq(t.text, m);
+}
+
+fn eat(p: P, m: [byte]) -> bool {
+    if is(p, m) {
+        p.i = p.i + 1;
+        return true;
+    }
+    return false;
+}
+
+fn word(p: P, w: [byte]) -> bool {
+    let t = p.t[p.i];
+    return t.kind == 1 && eq(t.text, w);
+}
+
+fn keyword(p: P, w: [byte]) -> bool {
+    if word(p, w) {
+        p.i = p.i + 1;
+        return true;
+    }
+    return false;
+}
+
+fn reserved(w: [byte]) -> bool {
+    return eq(w, "fn") || eq(w, "struct") || eq(w, "let") || eq(w, "if") || eq(w, "else")
+        || eq(w, "while") || eq(w, "return") || eq(w, "break") || eq(w, "continue")
+        || eq(w, "true") || eq(w, "false") || eq(w, "new");
+}
+
+fn wrong(p: P, wanted: [byte]) {
+    let m = new [byte](0);
+    append(m, wanted);
+    append(m, " was wanted here");
+    die(301, p.t[p.i].at, m);
+}
+
+fn expect(p: P, m: [byte]) {
+    if !eat(p, m) {
+        let w = new [byte](0);
+        append(w, "`");
+        append(w, m);
+        append(w, "`");
+        wrong(p, w);
+    }
+}
+
+fn name(p: P) -> [byte] {
+    let t = p.t[p.i];
+    if t.kind == 1 && !reserved(t.text) {
+        p.i = p.i + 1;
+        return t.text;
+    }
+    wrong(p, "a name");
+    return "";
+}
+
+fn ptype(p: P) -> TE {
+    if eat(p, "[") {
+        let inner = ptype(p);
+        expect(p, "]");
+        return TE { arr: true, inner: inner };
+    }
+    let at = p.t[p.i].at;
+    return TE { arr: false, name: name(p), at: at };
+}
+
+fn pfunc(p: P) -> Fd {
+    let at = p.t[p.i].at;
+    p.i = p.i + 1;
+    let n = name(p);
+    expect(p, "(");
+    let pnames = new [[byte]](0);
+    let ptypes = new [TE](0);
+    while !eat(p, ")") {
+        push(pnames, name(p));
+        expect(p, ":");
+        push(ptypes, ptype(p));
+        if !is(p, ")") {
+            expect(p, ",");
+        }
+    }
+    let f = Fd { name: n, pnames: pnames, ptypes: ptypes, hasret: false, at: at };
+    if eat(p, "->") {
+        f.ret = ptype(p);
+        f.hasret = true;
+    }
+    f.body = pblock(p);
+    return f;
+}
+
+fn pstruct(p: P) -> Sd {
+    let at = p.t[p.i].at;
+    p.i = p.i + 1;
+    let n = name(p);
+    expect(p, "{");
+    let fnames = new [[byte]](0);
+    let ftypes = new [TE](0);
+    while !eat(p, "}") {
+        push(fnames, name(p));
+        expect(p, ":");
+        push(ftypes, ptype(p));
+        if !is(p, "}") {
+            expect(p, ",");
+        }
+    }
+    return Sd { name: n, fnames: fnames, ftypes: ftypes, at: at };
+}
+
+fn pblock(p: P) -> [St] {
+    expect(p, "{");
+    let out = new [St](0);
+    while !eat(p, "}") {
+        push(out, pstmt(p));
+    }
+    return out;
+}
+
+fn pstmt(p: P) -> St {
+    let at = p.t[p.i].at;
+    if keyword(p, "let") {
+        let s = St { kind: 1, at: at, name: name(p), typed: false };
+        if eat(p, ":") {
+            s.te = ptype(p);
+            s.typed = true;
+        }
+        expect(p, "=");
+        s.e = pexpr(p, false);
+        expect(p, ";");
+        return s;
+    }
+    if word(p, "if") {
+        return pif(p);
+    }
+    if keyword(p, "while") {
+        let cond = pexpr(p, true);
+        return St { kind: 4, at: at, e: cond, body: pblock(p) };
+    }
+    if keyword(p, "return") {
+        let s = St { kind: 5, at: at, e: -1 };
+        if !is(p, ";") {
+            s.e = pexpr(p, false);
+        }
+        expect(p, ";");
+        return s;
+    }
+    if keyword(p, "break") {
+        expect(p, ";");
+        return St { kind: 6, at: at };
+    }
+    if keyword(p, "continue") {
+        expect(p, ";");
+        return St { kind: 7, at: at };
+    }
+    let e = pexpr(p, false);
+    if eat(p, "=") {
+        let v = pexpr(p, false);
+        expect(p, ";");
+        return St { kind: 2, at: at, e: e, v: v };
+    }
+    expect(p, ";");
+    return St { kind: 8, at: at, e: e };
+}
+
+fn pif(p: P) -> St {
+    let at = p.t[p.i].at;
+    p.i = p.i + 1;
+    let cond = pexpr(p, true);
+    let then = pblock(p);
+    let other = new [St](0);
+    if keyword(p, "else") {
+        if word(p, "if") {
+            push(other, pif(p));
+        } else {
+            other = pblock(p);
+        }
+    }
+    return St { kind: 3, at: at, e: cond, body: then, other: other };
+}
+
+fn add(p: P, e: Ex) -> int {
+    push(p.exprs, e);
+    return p.exprs.len - 1;
+}
+
+// The marks between two values by how tightly they bind, loosest first.
+fn level_of(n: int, o: [byte]) -> bool {
+    if n == 0 {
+        return eq(o, "||");
+    }
+    if n == 1 {
+        return eq(o, "&&");
+    }
+    if n == 2 {
+        return eq(o, "==") || eq(o, "!=") || eq(o, "<") || eq(o, "<=") || eq(o, ">") || eq(o, ">=");
+    }
+    if n == 3 {
+        return eq(o, "|");
+    }
+    if n == 4 {
+        return eq(o, "^");
+    }
+    if n == 5 {
+        return eq(o, "&");
+    }
+    if n == 6 {
+        return eq(o, "<<") || eq(o, ">>");
+    }
+    if n == 7 {
+        return eq(o, "+") || eq(o, "-");
+    }
+    return eq(o, "*") || eq(o, "/") || eq(o, "%");
+}
+
+// An expression; `bare`: in a condition, where `Name {` begins the block, not a struct.
+fn pexpr(p: P, bare: bool) -> int {
+    return plevel(p, 0, bare);
+}
+
+fn plevel(p: P, n: int, bare: bool) -> int {
+    if n == 9 {
+        return punary(p, bare);
+    }
+    let left = plevel(p, n + 1, bare);
+    while true {
+        let t = p.t[p.i];
+        if t.kind != 6 || !level_of(n, t.text) {
+            return left;
+        }
+        p.i = p.i + 1;
+        let right = plevel(p, n + 1, bare);
+        left = add(p, Ex { kind: 8, at: t.at, text: t.text, a: left, b: right });
+    }
+    return left;
+}
+
+fn punary(p: P, bare: bool) -> int {
+    let at = p.t[p.i].at;
+    if eat(p, "-") {
+        let e = punary(p, bare);
+        return add(p, Ex { kind: 7, at: at, text: "-", a: e });
+    }
+    if eat(p, "!") {
+        let e = punary(p, bare);
+        return add(p, Ex { kind: 7, at: at, text: "!", a: e });
+    }
+    return ppostfix(p, bare);
+}
+
+fn ppostfix(p: P, bare: bool) -> int {
+    let e = pprimary(p, bare);
+    while true {
+        let at = p.t[p.i].at;
+        if eat(p, "[") {
+            let i = pexpr(p, false);
+            expect(p, "]");
+            e = add(p, Ex { kind: 10, at: at, a: e, b: i });
+        } else if eat(p, ".") {
+            let f = name(p);
+            e = add(p, Ex { kind: 11, at: at, a: e, text: f });
+        } else {
+            return e;
+        }
+    }
+    return e;
+}
+
+fn pprimary(p: P, bare: bool) -> int {
+    let t = p.t[p.i];
+    let at = t.at;
+    if t.kind == 2 {
+        p.i = p.i + 1;
+        return add(p, Ex { kind: 1, at: at, n: t.n });
+    }
+    if t.kind == 3 {
+        p.i = p.i + 1;
+        return add(p, Ex { kind: 2, at: at, n: t.n });
+    }
+    if t.kind == 4 {
+        p.i = p.i + 1;
+        return add(p, Ex { kind: 4, at: at, n: t.n });
+    }
+    if t.kind == 5 {
+        p.i = p.i + 1;
+        return add(p, Ex { kind: 5, at: at, text: t.text });
+    }
+    if t.kind == 6 && eq(t.text, "(") {
+        p.i = p.i + 1;
+        let e = pexpr(p, false);
+        expect(p, ")");
+        return e;
+    }
+    if t.kind == 1 && (eq(t.text, "true") || eq(t.text, "false")) {
+        p.i = p.i + 1;
+        let v = 0;
+        if eq(t.text, "true") {
+            v = 1;
+        }
+        return add(p, Ex { kind: 3, at: at, n: v });
+    }
+    if t.kind == 1 && eq(t.text, "new") {
+        p.i = p.i + 1;
+        expect(p, "[");
+        let te = ptype(p);
+        expect(p, "]");
+        expect(p, "(");
+        let len = pexpr(p, false);
+        expect(p, ")");
+        return add(p, Ex { kind: 12, at: at, te: te, a: len });
+    }
+    if t.kind == 1 && !reserved(t.text) {
+        p.i = p.i + 1;
+        if eat(p, "(") {
+            let args = new [int](0);
+            while !eat(p, ")") {
+                push(args, pexpr(p, false));
+                if !is(p, ")") {
+                    expect(p, ",");
+                }
+            }
+            return add(p, Ex { kind: 9, at: at, text: t.text, args: args });
+        }
+        if !bare && is(p, "{") {
+            p.i = p.i + 1;
+            let fnames = new [[byte]](0);
+            let vals = new [int](0);
+            while !eat(p, "}") {
+                push(fnames, name(p));
+                expect(p, ":");
+                push(vals, pexpr(p, false));
+                if !is(p, "}") {
+                    expect(p, ",");
+                }
+            }
+            return add(p, Ex { kind: 13, at: at, text: t.text, fnames: fnames, args: vals });
+        }
+        return add(p, Ex { kind: 6, at: at, text: t.text });
+    }
+    wrong(p, "a value");
+    return 0;
+}
+
+fn program(toks: [Tok]) -> P {
+    let p = P { t: toks, i: 0, exprs: new [Ex](0), fns: new [Fd](0), structs: new [Sd](0) };
+    while p.t[p.i].kind != 7 {
+        if word(p, "fn") {
+            push(p.fns, pfunc(p));
+        } else if word(p, "struct") {
+            push(p.structs, pstruct(p));
+        } else {
+            wrong(p, "a `fn` or a `struct`");
+        }
+    }
+    return p;
+}
+
+// ------------------------------------------------------------------------------------ wasm
+
+fn op(c: [byte], x: int) {
+    push(c, byte(x));
+}
+
+fn uleb(c: [byte], n: int) {
+    while true {
+        let b = n & 127;
+        n = n >> 7;
+        if n == 0 {
+            push(c, byte(b));
+            return;
+        }
+        push(c, byte(b | 128));
+    }
+}
+
+fn sleb(c: [byte], n: int) {
+    while true {
+        let b = n & 127;
+        n = n >> 7;
+        if (n == 0 && b & 64 == 0) || (n == -1 && b & 64 != 0) {
+            push(c, byte(b));
+            return;
+        }
+        push(c, byte(b | 128));
+    }
+}
+
+fn bytes(c: [byte], b: [byte]) {
+    uleb(c, b.len);
+    append(c, b);
+}
+
+fn section(out: [byte], id: int, body: [byte]) {
+    op(out, id);
+    bytes(out, body);
+}
+
+fn i32c(c: [byte], n: int) {
+    op(c, 0x41);
+    sleb(c, n);
+}
+
+fn i64c(c: [byte], n: int) {
+    op(c, 0x42);
+    sleb(c, n);
+}
+
+// A float constant, from its bits.
+fn f64b(c: [byte], b: int) {
+    op(c, 0x44);
+    let k = 0;
+    while k < 8 {
+        push(c, byte(b >> (8 * k) & 255));
+        k = k + 1;
+    }
+}
+
+fn with(c: [byte], o: int, n: int) {
+    op(c, o);
+    uleb(c, n);
+}
+
+fn get(c: [byte], l: int) {
+    with(c, 0x20, l);
+}
+
+fn set(c: [byte], l: int) {
+    with(c, 0x21, l);
+}
+
+fn tee(c: [byte], l: int) {
+    with(c, 0x22, l);
+}
+
+fn gget(c: [byte], g: int) {
+    with(c, 0x23, g);
+}
+
+fn gset(c: [byte], g: int) {
+    with(c, 0x24, g);
+}
+
+fn call(c: [byte], f: int) {
+    with(c, 0x10, f);
+}
+
+fn br(c: [byte], d: int) {
+    with(c, 0x0c, d);
+}
+
+fn brif(c: [byte], d: int) {
+    with(c, 0x0d, d);
+}
+
+fn open(c: [byte], kind: int, t: int) {
+    op(c, kind);
+    op(c, t);
+}
+
+fn end(c: [byte]) {
+    op(c, 0x0b);
+}
+
+fn mem(c: [byte], o: int, align: int, offset: int) {
+    op(c, o);
+    uleb(c, align);
+    uleb(c, offset);
+}
+
+fn copy(c: [byte]) {
+    op(c, 0xfc);
+    op(c, 0x0a);
+    op(c, 0);
+    op(c, 0);
+}
+
+// ------------------------------------------------------------------------------------ types
+
+// A value's type: 0 nothing, 1 int, 2 float, 3 byte, 4 bool; an array of element type k of the
+// module's list 8 + 2k; struct k 9 + 2k.
+
+fn val(t: int) -> int {
+    if t == 0 {
+        return 0;
+    }
+    if t == 1 {
+        return 0x7e;
+    }
+    if t == 2 {
+        return 0x7c;
+    }
+    return 0x7f;
+}
+
+fn size(t: int) -> int {
+    if t == 1 || t == 2 {
+        return 8;
+    }
+    if t == 3 || t == 4 {
+        return 1;
+    }
+    return 4;
+}
+
+fn load(t: int) -> int {
+    if t == 1 {
+        return 0x29;
+    }
+    if t == 2 {
+        return 0x2b;
+    }
+    if t == 3 || t == 4 {
+        return 0x2d;
+    }
+    return 0x28;
+}
+
+fn store(t: int) -> int {
+    if t == 1 {
+        return 0x37;
+    }
+    if t == 2 {
+        return 0x39;
+    }
+    if t == 3 || t == 4 {
+        return 0x3a;
+    }
+    return 0x36;
+}
+
+fn align(t: int) -> int {
+    if t == 1 || t == 2 {
+        return 3;
+    }
+    if t == 3 || t == 4 {
+        return 0;
+    }
+    return 2;
+}
+
+// ------------------------------------------------------------------------------------ the module
+
+// The program, the array types used, each struct's fields' names and types, each function's
+// parameters' and result's types, the strings.
+struct M { p: P, arrays: [int], snames: [[[byte]]], stypes: [[int]], sparams: [[int]], srets: [int], strings: [[byte]] }
+
+// A function being written: its locals' wasm types (its parameters first); the names in reach,
+// their locals and types, `nlen` of them; the labels it is inside (0 other, 1 a loop's way out,
+// 2 a loop's top), `llen` of them; its code; its result's type; the locals an element's address is
+// worked out in, and those a pushed value waits in (-1: none yet).
+struct F { locals: [byte], nn: [[byte]], nl: [int], nt: [int], nlen: int, labels: [int], llen: int, code: [byte], ret: int, ta: int, ti: int, h32: int, h64: int, hf: int }
+
+fn messages() -> [[byte]] {
+    let m = new [[byte]](0);
+    push(m, "seed: an index past the end\n");
+    push(m, "seed: a division by zero\n");
+    push(m, "seed: out of memory\n");
+    push(m, "seed: a float that is no whole number in reach\n");
+    push(m, "seed: a byte out of 0 to 255\n");
+    push(m, "seed: a struct or array never made\n");
+    push(m, "seed: a function that ended without its value\n");
+    push(m, "seed: an array of a length below zero\n");
+    push(m, "seed: could not write\n");
+    push(m, "seed: could not read\n");
+    return m;
+}
+
+fn array_of(m: M, elem: int) -> int {
+    let k = 0;
+    while k < m.arrays.len {
+        if m.arrays[k] == elem {
+            return 8 + 2 * k;
+        }
+        k = k + 1;
+    }
+    push(m.arrays, elem);
+    return 8 + 2 * (m.arrays.len - 1);
+}
+
+fn elem_of(m: M, t: int) -> int {
+    if t >= 8 && t % 2 == 0 {
+        return m.arrays[(t - 8) / 2];
+    }
+    return -1;
+}
+
+// Where string `i` is laid out: each a header of 12 bytes and its bytes, on 8 bytes.
+fn string_at(m: M, i: int) -> int {
+    let at = 1024;
+    let k = 0;
+    while k < i {
+        at = at + (12 + m.strings[k].len + 7) / 8 * 8;
+        k = k + 1;
+    }
+    return at;
+}
+
+fn string(m: M, s: [byte]) -> int {
+    let k = 0;
+    while k < m.strings.len {
+        if eq(m.strings[k], s) {
+            return string_at(m, k);
+        }
+        k = k + 1;
+    }
+    push(m.strings, s);
+    return string_at(m, m.strings.len - 1);
+}
+
+fn message(m: M, code: int) -> int {
+    return string_at(m, code - 101);
+}
+
+fn fail(m: M, c: [byte], code: int) {
+    i32c(c, code);
+    i32c(c, message(m, code));
+    call(c, 6);
+}
+
+fn builtin(n: [byte]) -> bool {
+    return eq(n, "read") || eq(n, "write") || eq(n, "exit") || eq(n, "push") || eq(n, "int")
+        || eq(n, "float") || eq(n, "byte") || eq(n, "sqrt") || eq(n, "bits");
+}
+
+fn resolve(m: M, te: TE) -> int {
+    if te.arr {
+        return array_of(m, resolve(m, te.inner));
+    }
+    if eq(te.name, "int") {
+        return 1;
+    }
+    if eq(te.name, "float") {
+        return 2;
+    }
+    if eq(te.name, "byte") {
+        return 3;
+    }
+    if eq(te.name, "bool") {
+        return 4;
+    }
+    let k = 0;
+    while k < m.p.structs.len {
+        if eq(m.p.structs[k].name, te.name) {
+            return 9 + 2 * k;
+        }
+        k = k + 1;
+    }
+    die(405, te.at, "no such type");
+    return 0;
+}
+
+fn local(f: F, t: int) -> int {
+    let v = val(t);
+    if v == 0 {
+        v = 0x7f;
+    }
+    push(f.locals, byte(v));
+    return f.locals.len - 1;
+}
+
+fn name_push(f: F, n: [byte], l: int, t: int) {
+    if f.nlen < f.nn.len {
+        f.nn[f.nlen] = n;
+        f.nl[f.nlen] = l;
+        f.nt[f.nlen] = t;
+    } else {
+        push(f.nn, n);
+        push(f.nl, l);
+        push(f.nt, t);
+    }
+    f.nlen = f.nlen + 1;
+}
+
+fn lookup(f: F, n: [byte]) -> int {
+    let k = f.nlen - 1;
+    while k >= 0 {
+        if eq(f.nn[k], n) {
+            return k;
+        }
+        k = k - 1;
+    }
+    return -1;
+}
+
+fn label_push(f: F, l: int) {
+    if f.llen < f.labels.len {
+        f.labels[f.llen] = l;
+    } else {
+        push(f.labels, l);
+    }
+    f.llen = f.llen + 1;
+}
+
+// The local a pushed value of type `t` waits in.
+fn held(f: F, t: int) -> int {
+    let v = val(t);
+    if v == 0x7e {
+        if f.h64 < 0 {
+            f.h64 = local(f, t);
+        }
+        return f.h64;
+    }
+    if v == 0x7c {
+        if f.hf < 0 {
+            f.hf = local(f, t);
+        }
+        return f.hf;
+    }
+    if f.h32 < 0 {
+        f.h32 = local(f, t);
+    }
+    return f.h32;
+}
+
+fn module(p: P) -> [byte] {
+    let m = M { p: p, arrays: new [int](0), snames: new [[[byte]]](0), stypes: new [[int]](0), sparams: new [[int]](0), srets: new [int](0), strings: messages() };
+    let i = 0;
+    while i < p.structs.len {
+        let j = 0;
+        while j < i {
+            if eq(p.structs[j].name, p.structs[i].name) {
+                die(401, p.structs[i].at, "a struct made twice");
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < p.structs.len {
+        let s = p.structs[i];
+        let names = new [[byte]](0);
+        let types = new [int](0);
+        let k = 0;
+        while k < s.fnames.len {
+            let j = 0;
+            while j < names.len {
+                if eq(names[j], s.fnames[k]) {
+                    die(402, s.at, "two fields of one name");
+                }
+                j = j + 1;
+            }
+            let t = resolve(m, s.ftypes[k]);
+            push(names, s.fnames[k]);
+            push(types, t);
+            k = k + 1;
+        }
+        push(m.snames, names);
+        push(m.stypes, types);
+        i = i + 1;
+    }
+    i = 0;
+    while i < p.fns.len {
+        let f = p.fns[i];
+        let j = 0;
+        let twice = builtin(f.name);
+        while j < i {
+            if eq(p.fns[j].name, f.name) {
+                twice = true;
+            }
+            j = j + 1;
+        }
+        if twice {
+            die(403, f.at, "a function made twice");
+        }
+        let params = new [int](0);
+        let k = 0;
+        while k < f.ptypes.len {
+            push(params, resolve(m, f.ptypes[k]));
+            k = k + 1;
+        }
+        let ret = 0;
+        if f.hasret {
+            ret = resolve(m, f.ret);
+        }
+        push(m.sparams, params);
+        push(m.srets, ret);
+        i = i + 1;
+    }
+    let main = -1;
+    i = 0;
+    while i < p.fns.len {
+        if main < 0 && eq(p.fns[i].name, "main") {
+            main = i;
+        }
+        i = i + 1;
+    }
+    if main < 0 {
+        die(404, 0, "a program has `fn main()`, which takes nothing and gives nothing");
+    }
+    if m.sparams[main].len != 0 || m.srets[main] != 0 {
+        die(404, 0, "a program has `fn main()`, which takes nothing and gives nothing");
+    }
+    let blocals = new [[byte]](0);
+    let bcodes = new [[byte]](0);
+    i = 0;
+    while i < p.fns.len {
+        let f = function(m, i);
+        push(blocals, slice(f.locals, p.fns[i].pnames.len, f.locals.len));
+        push(bcodes, f.code);
+        i = i + 1;
+    }
+    return finish(m, main + 14, blocals, bcodes);
+}
+
+fn function(m: M, i: int) -> F {
+    let fd = m.p.fns[i];
+    let f = F { locals: new [byte](0), nn: new [[byte]](0), nl: new [int](0), nt: new [int](0), nlen: 0, labels: new [int](0), llen: 0, code: new [byte](0), ret: m.srets[i], ta: -1, ti: -1, h32: -1, h64: -1, hf: -1 };
+    let k = 0;
+    while k < fd.pnames.len {
+        let t = m.sparams[i][k];
+        let l = local(f, t);
+        name_push(f, fd.pnames[k], l, t);
+        k = k + 1;
+    }
+    eblock(m, f, fd.body);
+    if f.ret != 0 {
+        fail(m, f.code, 107);
+        op(f.code, 0x00);
+    }
+    return f;
+}
+
+fn eblock(m: M, f: F, body: [St]) {
+    let mark = f.nlen;
+    let i = 0;
+    while i < body.len {
+        estmt(m, f, body[i]);
+        i = i + 1;
+    }
+    f.nlen = mark;
+}
+
+fn estmt(m: M, f: F, s: St) {
+    let c = f.code;
+    if s.kind == 1 {
+        let got = eexpr(m, f, s.e);
+        if s.typed {
+            let want = resolve(m, s.te);
+            if want != got {
+                die(406, s.at, "a value of another type");
+            }
+        }
+        if got == 0 {
+            die(407, s.at, "a name would hold nothing");
+        }
+        let l = local(f, got);
+        set(c, l);
+        name_push(f, s.name, l, got);
+    } else if s.kind == 2 {
+        eassign(m, f, s.e, s.v);
+    } else if s.kind == 3 {
+        econd(m, f, s.e);
+        open(c, 0x04, 0x40);
+        label_push(f, 0);
+        eblock(m, f, s.body);
+        if s.other.len > 0 {
+            op(c, 0x05);
+            eblock(m, f, s.other);
+        }
+        f.llen = f.llen - 1;
+        end(c);
+    } else if s.kind == 4 {
+        open(c, 0x02, 0x40);
+        open(c, 0x03, 0x40);
+        label_push(f, 1);
+        label_push(f, 2);
+        econd(m, f, s.e);
+        op(c, 0x45);
+        brif(c, 1);
+        eblock(m, f, s.body);
+        br(c, 0);
+        end(c);
+        end(c);
+        f.llen = f.llen - 2;
+    } else if s.kind == 5 {
+        let got = 0;
+        if s.e >= 0 {
+            got = eexpr(m, f, s.e);
+        }
+        if got != f.ret {
+            die(406, s.at, "what is given back is of another type");
+        }
+        op(c, 0x0f);
+    } else if s.kind == 6 || s.kind == 7 {
+        let want = 1;
+        if s.kind == 7 {
+            want = 2;
+        }
+        let at = f.llen - 1;
+        while at >= 0 && f.labels[at] != want {
+            at = at - 1;
+        }
+        if at < 0 {
+            die(408, s.at, "`break` and `continue` are for inside a `while`");
+        }
+        br(c, f.llen - 1 - at);
+    } else {
+        if eexpr(m, f, s.e) != 0 {
+            op(c, 0x1a);
+        }
+    }
+}
+
+fn econd(m: M, f: F, e: int) {
+    let t = eexpr(m, f, e);
+    if t != 4 {
+        die(406, m.p.exprs[e].at, "a condition is a bool");
+    }
+}
+
+fn eassign(m: M, f: F, target: int, v: int) {
+    let x = m.p.exprs[target];
+    if x.kind == 6 {
+        let k = lookup(f, x.text);
+        if k < 0 {
+            die(409, x.at, "no such name here");
+        }
+        let got = eexpr(m, f, v);
+        if got != f.nt[k] {
+            die(406, x.at, "a value of another type");
+        }
+        set(f.code, f.nl[k]);
+    } else if x.kind == 10 {
+        let t = eelement(m, f, x.a, x.b);
+        let got = eexpr(m, f, v);
+        if got != t {
+            die(406, x.at, "a value of another type");
+        }
+        mem(f.code, store(t), align(t), 0);
+    } else if x.kind == 11 {
+        let st = eexpr(m, f, x.a);
+        let k = efield(m, f, st, x.text, x.at);
+        let ft = m.stypes[(st - 9) / 2][k];
+        let got = eexpr(m, f, v);
+        if got != ft {
+            die(406, x.at, "a value of another type");
+        }
+        mem(f.code, store(ft), align(ft), 8 * k);
+    } else {
+        die(410, x.at, "only a name, an element or a field is given a value");
+    }
+}
+
+// The address of element `i` of array `a` onto the stack; its type.
+fn eelement(m: M, f: F, a: int, i: int) -> int {
+    let t = eexpr(m, f, a);
+    let elem = elem_of(m, t);
+    if elem < 0 {
+        die(411, m.p.exprs[a].at, "no array");
+    }
+    let it = eexpr(m, f, i);
+    if it != 1 {
+        die(406, m.p.exprs[i].at, "an index is an int");
+    }
+    if f.ta < 0 {
+        push(f.locals, byte(0x7f));
+        push(f.locals, byte(0x7e));
+        f.ta = f.locals.len - 2;
+        f.ti = f.locals.len - 1;
+    }
+    let null = message(m, 106);
+    let index = message(m, 101);
+    let c = f.code;
+    set(c, f.ti);
+    tee(c, f.ta);
+    op(c, 0x45);
+    open(c, 0x04, 0x40);
+    i32c(c, 106);
+    i32c(c, null);
+    call(c, 6);
+    end(c);
+    get(c, f.ti);
+    get(c, f.ta);
+    mem(c, 0x28, 2, 0);
+    op(c, 0xad);
+    op(c, 0x5a);
+    open(c, 0x04, 0x40);
+    i32c(c, 101);
+    i32c(c, index);
+    call(c, 6);
+    end(c);
+    get(c, f.ta);
+    mem(c, 0x28, 2, 8);
+    get(c, f.ti);
+    op(c, 0xa7);
+    let sz = size(elem);
+    if sz == 4 {
+        i32c(c, 2);
+        op(c, 0x74);
+    } else if sz == 8 {
+        i32c(c, 3);
+        op(c, 0x74);
+    }
+    op(c, 0x6a);
+    return elem;
+}
+
+// A struct of type `t` on the stack, made sure of; the place of its field `n`.
+fn efield(m: M, f: F, t: int, n: [byte], at: int) -> int {
+    if t < 9 || t % 2 == 0 {
+        die(412, at, "no such field");
+    }
+    let names = m.snames[(t - 9) / 2];
+    let k = 0;
+    while k < names.len && !eq(names[k], n) {
+        k = k + 1;
+    }
+    if k == names.len {
+        die(412, at, "no such field");
+    }
+    call(f.code, 9);
+    return k;
+}
+
+fn eexpr(m: M, f: F, e: int) -> int {
+    let x = m.p.exprs[e];
+    let at = x.at;
+    let c = f.code;
+    if x.kind == 1 {
+        i64c(c, x.n);
+        return 1;
+    }
+    if x.kind == 2 {
+        f64b(c, x.n);
+        return 2;
+    }
+    if x.kind == 3 {
+        i32c(c, x.n);
+        return 4;
+    }
+    if x.kind == 4 {
+        i32c(c, x.n);
+        return 3;
+    }
+    if x.kind == 5 {
+        let addr = string(m, x.text);
+        i32c(c, addr);
+        return array_of(m, 3);
+    }
+    if x.kind == 6 {
+        let k = lookup(f, x.text);
+        if k < 0 {
+            die(409, at, "no such name here");
+        }
+        get(c, f.nl[k]);
+        return f.nt[k];
+    }
+    if x.kind == 7 {
+        let got = eexpr(m, f, x.a);
+        if eq(x.text, "-") {
+            if got == 1 {
+                i64c(c, -1);
+                op(c, 0x7e);
+            } else if got == 2 {
+                op(c, 0x9a);
+            } else {
+                die(406, at, "what `-` is before is no number");
+            }
+            return got;
+        }
+        if got != 4 {
+            die(406, at, "what `!` is before is no bool");
+        }
+        op(c, 0x45);
+        return 4;
+    }
+    if x.kind == 8 {
+        return ebinary(m, f, x.text, x.a, x.b, at);
+    }
+    if x.kind == 9 {
+        return ecall(m, f, x.text, x.args, at);
+    }
+    if x.kind == 10 {
+        let t = eelement(m, f, x.a, x.b);
+        mem(c, load(t), align(t), 0);
+        return t;
+    }
+    if x.kind == 11 {
+        let t = eexpr(m, f, x.a);
+        if elem_of(m, t) >= 0 && eq(x.text, "len") {
+            call(c, 9);
+            mem(c, 0x28, 2, 0);
+            op(c, 0xad);
+            return 1;
+        }
+        let k = efield(m, f, t, x.text, at);
+        let ft = m.stypes[(t - 9) / 2][k];
+        mem(c, load(ft), align(ft), 8 * k);
+        return ft;
+    }
+    if x.kind == 12 {
+        let elem = resolve(m, x.te);
+        let nt = eexpr(m, f, x.a);
+        if nt != 1 {
+            die(406, m.p.exprs[x.a].at, "a length is an int");
+        }
+        i32c(c, size(elem));
+        call(c, 4);
+        return array_of(m, elem);
+    }
+    let s = 0;
+    while s < m.p.structs.len && !eq(m.p.structs[s].name, x.text) {
+        s = s + 1;
+    }
+    if s == m.p.structs.len {
+        die(405, at, "no such struct");
+    }
+    let dn = m.snames[s];
+    let dt = m.stypes[s];
+    let tmp = local(f, 9 + 2 * s);
+    let n = dn.len;
+    if n < 1 {
+        n = 1;
+    }
+    i32c(c, 8 * n);
+    call(c, 3);
+    set(c, tmp);
+    let i = 0;
+    while i < x.fnames.len {
+        let fname = x.fnames[i];
+        let j = 0;
+        while j < i {
+            if eq(x.fnames[j], fname) {
+                die(414, at, "a field given twice");
+            }
+            j = j + 1;
+        }
+        let k = 0;
+        while k < dn.len && !eq(dn[k], fname) {
+            k = k + 1;
+        }
+        if k == dn.len {
+            die(412, at, "no such field");
+        }
+        get(c, tmp);
+        let got = eexpr(m, f, x.args[i]);
+        if got != dt[k] {
+            die(406, m.p.exprs[x.args[i]].at, "a field of another type");
+        }
+        mem(c, store(got), align(got), 8 * k);
+        i = i + 1;
+    }
+    get(c, tmp);
+    return 9 + 2 * s;
+}
+
+fn compares(o: [byte]) -> bool {
+    return eq(o, "==") || eq(o, "!=") || eq(o, "<") || eq(o, "<=") || eq(o, ">") || eq(o, ">=");
+}
+
+// The instruction of mark `o` between two values of type `t` (0: none).
+fn instruction(t: int, o: [byte]) -> int {
+    if t == 1 {
+        if eq(o, "+") { return 0x7c; }
+        if eq(o, "-") { return 0x7d; }
+        if eq(o, "*") { return 0x7e; }
+        if eq(o, "&") { return 0x83; }
+        if eq(o, "|") { return 0x84; }
+        if eq(o, "^") { return 0x85; }
+        if eq(o, "<<") { return 0x86; }
+        if eq(o, ">>") { return 0x87; }
+        if eq(o, "==") { return 0x51; }
+        if eq(o, "!=") { return 0x52; }
+        if eq(o, "<") { return 0x53; }
+        if eq(o, ">") { return 0x55; }
+        if eq(o, "<=") { return 0x57; }
+        if eq(o, ">=") { return 0x59; }
+        return 0;
+    }
+    if t == 2 {
+        if eq(o, "+") { return 0xa0; }
+        if eq(o, "-") { return 0xa1; }
+        if eq(o, "*") { return 0xa2; }
+        if eq(o, "/") { return 0xa3; }
+        if eq(o, "==") { return 0x61; }
+        if eq(o, "!=") { return 0x62; }
+        if eq(o, "<") { return 0x63; }
+        if eq(o, ">") { return 0x64; }
+        if eq(o, "<=") { return 0x65; }
+        if eq(o, ">=") { return 0x66; }
+        return 0;
+    }
+    if t == 3 || t == 4 {
+        if eq(o, "==") { return 0x46; }
+        if eq(o, "!=") { return 0x47; }
+    }
+    if t == 3 {
+        if eq(o, "<") { return 0x49; }
+        if eq(o, ">") { return 0x4b; }
+        if eq(o, "<=") { return 0x4d; }
+        if eq(o, ">=") { return 0x4f; }
+    }
+    if t == 4 {
+        if eq(o, "&") { return 0x71; }
+        if eq(o, "|") { return 0x72; }
+        if eq(o, "^") { return 0x73; }
+    }
+    return 0;
+}
+
+fn ebinary(m: M, f: F, o: [byte], l: int, r: int, at: int) -> int {
+    let c = f.code;
+    if eq(o, "&&") || eq(o, "||") {
+        econd(m, f, l);
+        open(c, 0x04, 0x7f);
+        if eq(o, "&&") {
+            econd(m, f, r);
+            op(c, 0x05);
+            i32c(c, 0);
+        } else {
+            i32c(c, 1);
+            op(c, 0x05);
+            econd(m, f, r);
+        }
+        end(c);
+        return 4;
+    }
+    let lt = eexpr(m, f, l);
+    let rt = eexpr(m, f, r);
+    if lt != rt {
+        die(406, at, "the two sides are of other types");
+    }
+    if lt == 1 && eq(o, "/") {
+        call(c, 10);
+        return 1;
+    }
+    if lt == 1 && eq(o, "%") {
+        call(c, 11);
+        return 1;
+    }
+    let code = instruction(lt, o);
+    if code == 0 {
+        die(415, at, "a mark not for that type");
+    }
+    op(c, code);
+    if compares(o) {
+        return 4;
+    }
+    return lt;
+}
+
+fn count(args: [int], n: int, at: int) {
+    if args.len != n {
+        die(416, at, "a call given another number of values");
+    }
+}
+
+fn ecall(m: M, f: F, n: [byte], args: [int], at: int) -> int {
+    let c = f.code;
+    if eq(n, "read") {
+        count(args, 0, at);
+        call(c, 8);
+        return array_of(m, 3);
+    }
+    if eq(n, "write") {
+        count(args, 1, at);
+        let t = eexpr(m, f, args[0]);
+        let want = array_of(m, 3);
+        if t != want {
+            die(406, at, "what is written is [byte]");
+        }
+        call(c, 7);
+        return 0;
+    }
+    if eq(n, "exit") {
+        count(args, 1, at);
+        let t = eexpr(m, f, args[0]);
+        if t != 1 {
+            die(406, at, "an exit code is an int");
+        }
+        op(c, 0xa7);
+        call(c, 2);
+        return 0;
+    }
+    if eq(n, "push") {
+        count(args, 2, at);
+        let t = eexpr(m, f, args[0]);
+        let elem = elem_of(m, t);
+        if elem < 0 {
+            die(411, at, "no array");
+        }
+        let v = eexpr(m, f, args[1]);
+        if v != elem {
+            die(406, at, "what is pushed is of another type");
+        }
+        let tv = held(f, elem);
+        set(c, tv);
+        i32c(c, size(elem));
+        call(c, 5);
+        get(c, tv);
+        mem(c, store(elem), align(elem), 0);
+        return 0;
+    }
+    if eq(n, "int") || eq(n, "float") || eq(n, "byte") || eq(n, "sqrt") || eq(n, "bits") {
+        count(args, 1, at);
+        let t = eexpr(m, f, args[0]);
+        if (eq(n, "int") && t == 1) || (eq(n, "float") && t == 2) || (eq(n, "byte") && t == 3) {
+        } else if eq(n, "int") && t == 2 {
+            call(c, 12);
+        } else if eq(n, "int") && (t == 3 || t == 4) {
+            op(c, 0xad);
+        } else if eq(n, "float") && t == 1 {
+            op(c, 0xb9);
+        } else if eq(n, "float") && t == 3 {
+            op(c, 0xb8);
+        } else if eq(n, "byte") && t == 1 {
+            call(c, 13);
+        } else if eq(n, "sqrt") && t == 2 {
+            op(c, 0x9f);
+        } else if eq(n, "bits") && t == 2 {
+            op(c, 0xbd);
+        } else {
+            die(417, at, "a conversion not for that type");
+        }
+        if eq(n, "int") || eq(n, "bits") {
+            return 1;
+        }
+        if eq(n, "byte") {
+            return 3;
+        }
+        return 2;
+    }
+    let i = 0;
+    while i < m.p.fns.len && !eq(m.p.fns[i].name, n) {
+        i = i + 1;
+    }
+    if i == m.p.fns.len {
+        die(418, at, "no such function");
+    }
+    let params = m.sparams[i];
+    count(args, params.len, at);
+    let k = 0;
+    while k < args.len {
+        let got = eexpr(m, f, args[k]);
+        if got != params[k] {
+            die(406, m.p.exprs[args[k]].at, "an argument of another type");
+        }
+        k = k + 1;
+    }
+    call(c, 14 + i);
+    return m.srets[i];
+}
+
+// ------------------------------------------------------------------------------------ the runtime
+
+// A function of the runtime: its parameters', results' and locals' wasm types, and its code.
+struct Helper { params: [byte], results: [byte], locals: [byte], code: [byte] }
+
+fn types(a: int, b: int, c: int, d: int, n: int) -> [byte] {
+    let out = new [byte](0);
+    if n > 0 { push(out, byte(a)); }
+    if n > 1 { push(out, byte(b)); }
+    if n > 2 { push(out, byte(c)); }
+    if n > 3 { push(out, byte(d)); }
+    return out;
+}
+
+// The runtime's functions, as s0 writes them.
+fn runtime(m: M) -> [Helper] {
+    let out = new [Helper](0);
+    let oom = message(m, 103);
+    let null = message(m, 106);
+    let I = 0x7f;
+    let L = 0x7e;
+    // alloc(size) -> address
+    let c = new [byte](0);
+    gget(c, 0); set(c, 1);
+    get(c, 1); get(c, 0); op(c, 0x6a); i32c(c, 7); op(c, 0x6a); i32c(c, -8); op(c, 0x71); set(c, 2);
+    get(c, 2); get(c, 1); op(c, 0x49); open(c, 0x04, 0x40); i32c(c, 103); i32c(c, oom); call(c, 6); end(c);
+    open(c, 0x02, 0x40); open(c, 0x03, 0x40);
+    get(c, 2); op(c, 0x3f); op(c, 0x00); i32c(c, 16); op(c, 0x74); op(c, 0x4d); brif(c, 1);
+    get(c, 2); op(c, 0x3f); op(c, 0x00); i32c(c, 16); op(c, 0x74); op(c, 0x6b); i32c(c, 65535); op(c, 0x6a); i32c(c, 16); op(c, 0x76);
+    op(c, 0x40); op(c, 0x00); i32c(c, -1); op(c, 0x46); open(c, 0x04, 0x40); i32c(c, 103); i32c(c, oom); call(c, 6); end(c);
+    br(c, 0); end(c); end(c);
+    get(c, 2); gset(c, 0); get(c, 1);
+    push(out, Helper { params: types(I, 0, 0, 0, 1), results: types(I, 0, 0, 0, 1), locals: types(I, I, 0, 0, 2), code: c });
+    // arr_new(n, esize) -> array of n zeros
+    let neg = message(m, 108);
+    c = new [byte](0);
+    get(c, 0); i64c(c, 0); op(c, 0x53); open(c, 0x04, 0x40); i32c(c, 108); i32c(c, neg); call(c, 6); end(c);
+    get(c, 0); get(c, 1); op(c, 0xad); op(c, 0x7e); i64c(c, 0x7fff_ffff); op(c, 0x56);
+    open(c, 0x04, 0x40); i32c(c, 103); i32c(c, oom); call(c, 6); end(c);
+    i32c(c, 12); call(c, 3); set(c, 2);
+    get(c, 2); get(c, 0); op(c, 0xa7); mem(c, 0x36, 2, 0);
+    get(c, 2); get(c, 0); op(c, 0xa7); mem(c, 0x36, 2, 4);
+    get(c, 2); get(c, 0); op(c, 0xa7); get(c, 1); op(c, 0x6c); call(c, 3); mem(c, 0x36, 2, 8);
+    get(c, 2);
+    push(out, Helper { params: types(L, I, 0, 0, 2), results: types(I, 0, 0, 0, 1), locals: types(I, 0, 0, 0, 1), code: c });
+    // push_slot(array, esize) -> address of a new last element
+    c = new [byte](0);
+    get(c, 0); op(c, 0x45); open(c, 0x04, 0x40); i32c(c, 106); i32c(c, null); call(c, 6); end(c);
+    get(c, 0); mem(c, 0x28, 2, 0); set(c, 2); get(c, 0); mem(c, 0x28, 2, 4); set(c, 3);
+    get(c, 2); get(c, 3); op(c, 0x46); open(c, 0x04, 0x40);
+    get(c, 3); i32c(c, 1); op(c, 0x74); tee(c, 4); i32c(c, 4); op(c, 0x49); open(c, 0x04, 0x40); i32c(c, 4); set(c, 4); end(c);
+    get(c, 4); get(c, 1); op(c, 0x6c); call(c, 3); set(c, 5);
+    get(c, 5); get(c, 0); mem(c, 0x28, 2, 8); get(c, 2); get(c, 1); op(c, 0x6c); copy(c);
+    get(c, 0); get(c, 4); mem(c, 0x36, 2, 4); get(c, 0); get(c, 5); mem(c, 0x36, 2, 8);
+    end(c);
+    get(c, 0); get(c, 2); i32c(c, 1); op(c, 0x6a); mem(c, 0x36, 2, 0);
+    get(c, 0); mem(c, 0x28, 2, 8); get(c, 2); get(c, 1); op(c, 0x6c); op(c, 0x6a);
+    push(out, Helper { params: types(I, I, 0, 0, 2), results: types(I, 0, 0, 0, 1), locals: types(I, I, I, I, 4), code: c });
+    // fail(code, message)
+    c = new [byte](0);
+    i32c(c, 16); get(c, 1); mem(c, 0x28, 2, 8); mem(c, 0x36, 2, 0);
+    i32c(c, 20); get(c, 1); mem(c, 0x28, 2, 0); mem(c, 0x36, 2, 0);
+    i32c(c, 2); i32c(c, 16); i32c(c, 1); i32c(c, 24); call(c, 0); op(c, 0x1a);
+    get(c, 0); call(c, 2); op(c, 0x00);
+    push(out, Helper { params: types(I, I, 0, 0, 2), results: types(0, 0, 0, 0, 0), locals: types(0, 0, 0, 0, 0), code: c });
+    // write(bytes)
+    let wrote = message(m, 109);
+    c = new [byte](0);
+    get(c, 0); op(c, 0x45); open(c, 0x04, 0x40); i32c(c, 106); i32c(c, null); call(c, 6); end(c);
+    get(c, 0); mem(c, 0x28, 2, 8); set(c, 1); get(c, 0); mem(c, 0x28, 2, 0); set(c, 2);
+    open(c, 0x02, 0x40); open(c, 0x03, 0x40);
+    get(c, 2); op(c, 0x45); brif(c, 1);
+    i32c(c, 16); get(c, 1); mem(c, 0x36, 2, 0); i32c(c, 20); get(c, 2); mem(c, 0x36, 2, 0);
+    i32c(c, 1); i32c(c, 16); i32c(c, 1); i32c(c, 24); call(c, 0);
+    i32c(c, 24); mem(c, 0x28, 2, 0); op(c, 0x45); op(c, 0x72);
+    open(c, 0x04, 0x40); i32c(c, 109); i32c(c, wrote); call(c, 6); end(c);
+    get(c, 1); i32c(c, 24); mem(c, 0x28, 2, 0); op(c, 0x6a); set(c, 1);
+    get(c, 2); i32c(c, 24); mem(c, 0x28, 2, 0); op(c, 0x6b); set(c, 2);
+    br(c, 0); end(c); end(c);
+    push(out, Helper { params: types(I, 0, 0, 0, 1), results: types(0, 0, 0, 0, 0), locals: types(I, I, 0, 0, 2), code: c });
+    // read() -> all of standard input
+    let rd = message(m, 110);
+    c = new [byte](0);
+    i64c(c, 0); i32c(c, 1); call(c, 4); set(c, 0);
+    open(c, 0x02, 0x40); open(c, 0x03, 0x40);
+    get(c, 0); mem(c, 0x28, 2, 4); get(c, 0); mem(c, 0x28, 2, 0); op(c, 0x6b); i32c(c, 4096); op(c, 0x49);
+    open(c, 0x04, 0x40);
+    get(c, 0); mem(c, 0x28, 2, 4); i32c(c, 1); op(c, 0x74); i32c(c, 4096); op(c, 0x6a); tee(c, 2); call(c, 3); set(c, 3);
+    get(c, 3); get(c, 0); mem(c, 0x28, 2, 8); get(c, 0); mem(c, 0x28, 2, 0); copy(c);
+    get(c, 0); get(c, 2); mem(c, 0x36, 2, 4); get(c, 0); get(c, 3); mem(c, 0x36, 2, 8);
+    end(c);
+    i32c(c, 16); get(c, 0); mem(c, 0x28, 2, 8); get(c, 0); mem(c, 0x28, 2, 0); op(c, 0x6a); mem(c, 0x36, 2, 0);
+    i32c(c, 20); get(c, 0); mem(c, 0x28, 2, 4); get(c, 0); mem(c, 0x28, 2, 0); op(c, 0x6b); mem(c, 0x36, 2, 0);
+    i32c(c, 0); i32c(c, 16); i32c(c, 1); i32c(c, 24); call(c, 1);
+    open(c, 0x04, 0x40); i32c(c, 110); i32c(c, rd); call(c, 6); end(c);
+    i32c(c, 24); mem(c, 0x28, 2, 0); tee(c, 1); op(c, 0x45); brif(c, 1);
+    get(c, 0); get(c, 0); mem(c, 0x28, 2, 0); get(c, 1); op(c, 0x6a); mem(c, 0x36, 2, 0);
+    br(c, 0); end(c); end(c);
+    get(c, 0);
+    push(out, Helper { params: types(0, 0, 0, 0, 0), results: types(I, 0, 0, 0, 1), locals: types(I, I, I, I, 4), code: c });
+    // nonnull(p) -> p
+    c = new [byte](0);
+    get(c, 0); op(c, 0x45); open(c, 0x04, 0x40); i32c(c, 106); i32c(c, null); call(c, 6); end(c);
+    get(c, 0);
+    push(out, Helper { params: types(I, 0, 0, 0, 1), results: types(I, 0, 0, 0, 1), locals: types(0, 0, 0, 0, 0), code: c });
+    // idiv(a, b), irem(a, b)
+    let div = message(m, 102);
+    let rem = 0;
+    while rem < 2 {
+        c = new [byte](0);
+        get(c, 1); op(c, 0x50); open(c, 0x04, 0x40); i32c(c, 102); i32c(c, div); call(c, 6); end(c);
+        get(c, 1); i64c(c, -1); op(c, 0x51); open(c, 0x04, 0x7e);
+        if rem == 1 {
+            i64c(c, 0);
+        } else {
+            i64c(c, 0); get(c, 0); op(c, 0x7d);
+        }
+        op(c, 0x05); get(c, 0); get(c, 1);
+        if rem == 1 {
+            op(c, 0x81);
+        } else {
+            op(c, 0x7f);
+        }
+        end(c);
+        push(out, Helper { params: types(L, L, 0, 0, 2), results: types(L, 0, 0, 0, 1), locals: types(0, 0, 0, 0, 0), code: c });
+        rem = rem + 1;
+    }
+    // ftoi(x)
+    let fl = message(m, 104);
+    c = new [byte](0);
+    get(c, 0); get(c, 0); op(c, 0x62);
+    get(c, 0); f64b(c, 0xc3e0_0000_0000_0000); op(c, 0x63); op(c, 0x72);
+    get(c, 0); f64b(c, 0x43e0_0000_0000_0000); op(c, 0x66); op(c, 0x72);
+    open(c, 0x04, 0x40); i32c(c, 104); i32c(c, fl); call(c, 6); end(c);
+    get(c, 0); op(c, 0xb0);
+    push(out, Helper { params: types(0x7c, 0, 0, 0, 1), results: types(L, 0, 0, 0, 1), locals: types(0, 0, 0, 0, 0), code: c });
+    // itob(n)
+    let by = message(m, 105);
+    c = new [byte](0);
+    get(c, 0); i64c(c, 255); op(c, 0x56); open(c, 0x04, 0x40); i32c(c, 105); i32c(c, by); call(c, 6); end(c);
+    get(c, 0); op(c, 0xa7);
+    push(out, Helper { params: types(L, 0, 0, 0, 1), results: types(I, 0, 0, 0, 1), locals: types(0, 0, 0, 0, 0), code: c });
+    return out;
+}
+
+// ------------------------------------------------------------------------------------ the bytes
+
+// Signature `p` -> `r` in the list `ps`, `rs`: its place, put there if new.
+fn signature(ps: [[byte]], rs: [[byte]], p: [byte], r: [byte]) -> int {
+    let k = 0;
+    while k < ps.len {
+        if eq(ps[k], p) && eq(rs[k], r) {
+            return k;
+        }
+        k = k + 1;
+    }
+    push(ps, p);
+    push(rs, r);
+    return ps.len - 1;
+}
+
+fn finish(m: M, start: int, blocals: [[byte]], bcodes: [[byte]]) -> [byte] {
+    let rt = runtime(m);
+    let ps = new [[byte]](0);
+    let rs = new [[byte]](0);
+    let I = 0x7f;
+    let rw = signature(ps, rs, types(I, I, I, I, 4), types(I, 0, 0, 0, 1));
+    let ex = signature(ps, rs, types(I, 0, 0, 0, 1), types(0, 0, 0, 0, 0));
+    let funcs = new [int](0);
+    let i = 0;
+    while i < rt.len {
+        push(funcs, signature(ps, rs, rt[i].params, rt[i].results));
+        i = i + 1;
+    }
+    i = 0;
+    while i < m.sparams.len {
+        let p = new [byte](0);
+        let k = 0;
+        while k < m.sparams[i].len {
+            let v = val(m.sparams[i][k]);
+            if v != 0 {
+                push(p, byte(v));
+            }
+            k = k + 1;
+        }
+        let r = new [byte](0);
+        if m.srets[i] != 0 {
+            push(r, byte(val(m.srets[i])));
+        }
+        push(funcs, signature(ps, rs, p, r));
+        i = i + 1;
+    }
+    let out = new [byte](0);
+    op(out, 0); op(out, 0x61); op(out, 0x73); op(out, 0x6d);
+    op(out, 1); op(out, 0); op(out, 0); op(out, 0);
+    let b = new [byte](0);
+    uleb(b, ps.len);
+    i = 0;
+    while i < ps.len {
+        op(b, 0x60);
+        bytes(b, ps[i]);
+        bytes(b, rs[i]);
+        i = i + 1;
+    }
+    section(out, 1, b);
+    b = new [byte](0);
+    uleb(b, 3);
+    bytes(b, "wasi_snapshot_preview1");
+    bytes(b, "fd_write");
+    op(b, 0);
+    uleb(b, rw);
+    bytes(b, "wasi_snapshot_preview1");
+    bytes(b, "fd_read");
+    op(b, 0);
+    uleb(b, rw);
+    bytes(b, "wasi_snapshot_preview1");
+    bytes(b, "proc_exit");
+    op(b, 0);
+    uleb(b, ex);
+    section(out, 2, b);
+    b = new [byte](0);
+    uleb(b, funcs.len);
+    i = 0;
+    while i < funcs.len {
+        uleb(b, funcs[i]);
+        i = i + 1;
+    }
+    section(out, 3, b);
+    // The data: every string as an array, then the heap.
+    let data = new [byte](0);
+    i = 0;
+    while i < m.strings.len {
+        let s = m.strings[i];
+        let at = 1024 + data.len;
+        word32(data, s.len);
+        word32(data, s.len);
+        word32(data, at + 12);
+        append(data, s);
+        while data.len % 8 != 0 {
+            push(data, '\0');
+        }
+        i = i + 1;
+    }
+    let heap = 1024 + data.len;
+    b = new [byte](0);
+    op(b, 1);
+    op(b, 0);
+    uleb(b, (heap + 65535) / 65536);
+    section(out, 5, b);
+    b = new [byte](0);
+    op(b, 1);
+    op(b, 0x7f);
+    op(b, 1);
+    op(b, 0x41);
+    sleb(b, heap);
+    op(b, 0x0b);
+    section(out, 6, b);
+    b = new [byte](0);
+    uleb(b, 2);
+    bytes(b, "memory");
+    op(b, 2);
+    op(b, 0);
+    bytes(b, "_start");
+    op(b, 0);
+    uleb(b, start);
+    section(out, 7, b);
+    b = new [byte](0);
+    uleb(b, rt.len + bcodes.len);
+    i = 0;
+    while i < rt.len {
+        body(b, rt[i].locals, rt[i].code);
+        i = i + 1;
+    }
+    i = 0;
+    while i < bcodes.len {
+        body(b, blocals[i], bcodes[i]);
+        i = i + 1;
+    }
+    section(out, 10, b);
+    b = new [byte](0);
+    op(b, 1);
+    op(b, 0);
+    op(b, 0x41);
+    sleb(b, 1024);
+    op(b, 0x0b);
+    bytes(b, data);
+    section(out, 11, b);
+    return out;
+}
+
+// A whole number of 32 bits, low byte first.
+fn word32(out: [byte], n: int) {
+    let k = 0;
+    while k < 4 {
+        push(out, byte(n >> (8 * k) & 255));
+        k = k + 1;
+    }
+}
+
+// A function's body: its locals in runs of one type, its code, the end.
+fn body(out: [byte], locals: [byte], code: [byte]) {
+    let runs = new [int](0);
+    let kinds = new [byte](0);
+    let i = 0;
+    while i < locals.len {
+        if kinds.len > 0 && kinds[kinds.len - 1] == locals[i] {
+            runs[runs.len - 1] = runs[runs.len - 1] + 1;
+        } else {
+            push(runs, 1);
+            push(kinds, locals[i]);
+        }
+        i = i + 1;
+    }
+    let b = new [byte](0);
+    uleb(b, runs.len);
+    i = 0;
+    while i < runs.len {
+        uleb(b, runs[i]);
+        push(b, kinds[i]);
+        i = i + 1;
+    }
+    append(b, code);
+    op(b, 0x0b);
+    bytes(out, b);
+}
+
+// ------------------------------------------------------------------------------------ main
+
+fn main() {
+    let src = read();
+    let p = program(words(src));
+    write(module(p));
+}

@@ -52,14 +52,28 @@ fn main() {
 - **Statements:** `let`, assignment (to a local, an element, a field), `if`/`else`, `while`,
   `break`, `continue`, `return`.
 - **Built in:** `read()` (all of standard input as `[byte]`), `write(bytes)`, `exit(code)`,
-  `push(array, value)`, `a.len`, `new [T](n)` (n zeros), the conversions `int(x)`, `float(x)`,
-  `byte(x)`, and `sqrt(x)`. A string literal is a `[byte]`.
+  `push(array, value)` (the value made first, then its place), `a.len`, `new [T](n)` (n zeros),
+  the conversions `int(x)`, `float(x)`, `byte(x)`, `bits(x)` (a float's 64 bits) and `sqrt(x)`. A
+  string literal is a `[byte]`; a whole number may be written in hex (`0x7f`, any 64 bits).
+- **A float literal is read exactly**: its digits as one whole number up to 2^53, times or over ten
+  to at most 22, which one IEEE operation rounds once. Every compiler of the seed reads it by that
+  arithmetic and nothing else, so to the same bits; one written past that is refused.
 - **Every failure is coded** (the constitution's rule 7): an index out of bounds, a division by
   zero, a float that does not fit an int, memory exhausted and fuel spent each stop the program
   with its own code; nothing goes on wrong but clean.
 
 The memory is one heap that only grows: the compiler is a run that ends. The node runs for days,
 so arenas it can reset come with it, not before.
+
+## What it is for
+
+The colony is meant to be a cooperative: devices give compute, and earn the use of its models by
+what they gave. That needs two things no market supplies by itself. Work must have a measure that
+does not depend on the hardware that did it, and a device's claim to have done it must be cheap for
+any other to check. The seed gives both. Its builds are the same bytes on every device, and the
+machine counts every instruction a program runs, the same count everywhere. The models it is for are
+the loom's: any device at any size adds what only it knows, and they share predictions, never
+weights.
 
 ## The road
 
@@ -93,4 +107,16 @@ so arenas it can reset come with it, not before.
   **the seed, which optimizes nothing, 350 ms (1.28 times)**; rustc not optimizing 754 ms (2.75
   times). The engine does what an optimizer would, where every value is a local. With the bounds
   check called as a function for every element, the seed took 375 ms; it is written in place now.
-- Next: s1, the compiler in the seed itself.
+- **2026-12-28: s1, the compiler in the seed itself** (`programs/seed/seed.seed`, 2,018 lines).
+  s0 builds it into a module of 32,852 bytes; that module, given its own source, writes the same
+  32,852 bytes, and what it writes does so again: the seed compiles itself. It does so in the
+  machine and in V8 alike (in V8, 18 ms for its 55 KB of source). It writes what s0 writes for
+  every test program, byte for byte, and finds the same fault at the same byte in each of 30
+  faulty ones. Three things came into the language for it: whole numbers in hex, `bits`, and float
+  literals read exactly; and `push` now makes the value before its place.
+- **A build is a receipt.** s1 builds itself in 64,565,606 units of fuel, the same on every run
+  and every device; given one less it stops, and nothing is half built. So work a device does for
+  the colony (a build, a run) has a measure no machine's speed changes, and a stranger's claim to
+  have done it is checked by doing it again and getting the same bytes for the same fuel: what a
+  cooperative where devices earn by the compute they give would count, and how it would trust it.
+- Next: the node in the seed, beginning with what its figure is made of.

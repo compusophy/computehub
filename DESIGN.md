@@ -1911,7 +1911,9 @@ plan"). One question at a time, each step shown before the next is begun, no dep
    language, its first compiler (in Rust, to a wasm module that runs as a WASI program) and a
    machine that runs such a module with fuel. Compiled by it, a sieve of 20 million primes runs in
    V8 1.28 times as long as rustc's optimized build, and in under half the time of rustc's
-   unoptimized one: the engine optimizes what keeps its values in locals.
+   unoptimized one: the engine optimizes what keeps its values in locals. Then s1, the compiler written in the
+   seed (2,018 lines): built by s0 it builds itself into the same 32,852 bytes, on the machine and
+   in V8, in 64,565,606 units of fuel every time, a receipt any device can check by building again.
 5. **The computer that is only a node** (below), which the seed is for.
 
 What was here before the plan, some of it built since:

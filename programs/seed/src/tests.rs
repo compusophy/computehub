@@ -152,6 +152,48 @@ fn main() {
 }
 
 #[test]
+fn hex_bits_and_floats_read_exactly() {
+    let src = [
+        SHOW,
+        "
+fn main() {
+    write(show(0xff));
+    write(\" \");
+    write(show(0x7fff_ffff_ffff_ffff));
+    write(\" \");
+    write(show(0xffff_ffff_ffff_ffff));
+    write(\" \");
+    write(show(bits(1.5)));
+    write(\" \");
+    write(show(bits(0.1) - 0x3fb999999999999a));
+}
+",
+    ]
+    .concat();
+    assert_eq!(out(&src), "255 9223372036854775807 -1 4609434218613702656 0");
+    // Read as one exact operation: as Rust reads them, to the last bit.
+    for text in [
+        "0.1",
+        "1.5",
+        "3.14159",
+        "2.5e-3",
+        "123456789.125",
+        "900719925474099.2",
+        "1.0e22",
+        "7.0e-21",
+    ] {
+        let words = crate::lex::words(text).expect(text);
+        let crate::lex::Kind::Float(x) = words[0].kind else { panic!("{text}") };
+        assert_eq!(x.to_bits(), text.parse::<f64>().unwrap().to_bits(), "{text}");
+    }
+    for text in ["9007199254740993.0", "1.0e24", "0.1e-22", "12345678901234567890.0"] {
+        assert_eq!(crate::lex::words(text).unwrap_err().code, 207, "{text}");
+    }
+    assert_eq!(crate::lex::words("0x").unwrap_err().code, 202);
+    assert_eq!(crate::lex::words("0x1_0000_0000_0000_0000").unwrap_err().code, 202);
+}
+
+#[test]
 fn every_failure_is_coded() {
     let fails = [
         ("fn main() { let a = new [int](3); let x = a[3]; }", codes::INDEX),
@@ -208,4 +250,136 @@ fn the_same_source_gives_the_same_module() {
     assert_eq!(compile(&src), compile(&src));
     let wasm = compile(&src).unwrap();
     assert_eq!(&wasm[..8], b"\0asm\x01\0\0\0");
+}
+
+/// The seed's compiler in the seed itself (s1).
+const S1: &str = include_str!("../seed.seed");
+
+/// What s1, built as `s1`, makes of `src`: its module, or its first fault's code and place.
+fn by_s1(s1: &[u8], src: &str) -> Result<Vec<u8>, (u32, u32)> {
+    let r = run(s1, src.as_bytes(), 20_000_000_000).unwrap_or_else(|t| panic!("s1 stopped: {t:?}"));
+    if r.code == 0 {
+        return Ok(r.out);
+    }
+    let said = String::from_utf8_lossy(&r.out).into_owned();
+    let fault = said.strip_prefix('E').and_then(|s| {
+        let (code, rest) = s.split_once(" @")?;
+        let (at, _) = rest.split_once(':')?;
+        Some((code.parse().ok()?, at.parse().ok()?))
+    });
+    Err(fault.unwrap_or_else(|| panic!("s1 ended with {}: {said}", r.code)))
+}
+
+/// Programs that compile, of every kind the tests above try.
+fn programs() -> Vec<String> {
+    let mut out: Vec<String> = [
+        "fn main() { write(\"hello, seed\\n\"); }",
+        "fn main() { while true { let a = new [int](10000000); } }",
+        "fn main() { exit(7); write(\"never\"); }",
+        "struct P { a: int } fn main() { let ps = new [P](1); let x = ps[0].a; }",
+        "fn f(x: int) -> int { if x > 0 { return 1; } } fn main() { let y = f(0); }",
+        "fn main() { let x = int(1.0 / 0.0); let y = byte(255); let z = float('a'); }",
+        "fn main() { let f = 0.5; let g = -f; let b = !true || 1.5 >= f && 'a' < 'b'; let s = sqrt(2.0); let n = bits(s) >> 3 ^ 5 & 0xff | 1 << 2; }",
+        "struct A { x: int, b: [byte], c: A } fn main() { let a = A { x: 1, b: \"q\" }; a.c = a; a.c.c.x = 2; push(a.b, 'r'); let k = a.b.len % 3; }",
+    ]
+    .map(str::to_string)
+    .to_vec();
+    for body in [
+        "fn fib(n: int) -> int { if n < 2 { return n; } return fib(n - 1) + fib(n - 2); } fn main() { let i = 0; while i < 10 { write(show(fib(i))); i = i + 1; if i == 7 { continue; } if i > 8 { break; } } }",
+        "struct Count { byte: byte, n: int } fn main() { let text = read(); let counts = new [Count](0); push(counts, Count { byte: text[0], n: 1 }); write(show(counts[0].n)); }",
+        "fn main() { let s = 0.0; let i = 1; while i <= 100 { s = s + 1.0 / float(i * i); i = i + 1; } write(show(int(s * 1000000.0))); write(show(-7 / 2)); write(show(-7 % 2)); }",
+    ] {
+        out.push([SHOW, body].concat());
+    }
+    out.push(S1.to_string());
+    out
+}
+
+#[test]
+fn s1_writes_what_s0_writes() {
+    let s1 = compile(S1).expect("s0 compiles s1");
+    for src in programs().iter().take(11) {
+        let want = compile(src).expect("s0 compiles it");
+        let got = by_s1(&s1, src).unwrap_or_else(|e| panic!("s1 refused {src}: {e:?}"));
+        assert!(
+            got == want,
+            "s1 wrote {} bytes where s0 wrote {}, first apart at {:?}: {src}",
+            got.len(),
+            want.len(),
+            got.iter().zip(&want).position(|(a, b)| a != b)
+        );
+    }
+}
+
+#[test]
+fn s1_finds_the_faults_s0_finds() {
+    let s1 = compile(S1).expect("s0 compiles s1");
+    let bad = [
+        "fn main() { let x = y; }",
+        "fn main() { let x: int = 1.5; }",
+        "fn main() { write(5); }",
+        "fn main() { break; }",
+        "fn f() {} fn f() {}",
+        "fn g() {}",
+        "fn main() { let x = 1 +; }",
+        "fn main() { let s = \"open; }",
+        "struct A { x: int } fn main() { let a = A { y: 1 }; }",
+        "fn main() { let x = 1 + 2.0; }",
+        "fn main() { let x = 1.0e24; }",
+        "fn main() { let x = 0x; }",
+        "fn main() { let x = 99999999999999999999; }",
+        "fn main() { let c = 'ab'; }",
+        "fn main() { let c = '\\q'; }",
+        "fn main() { let c = #; }",
+        "struct A { x: int } struct A { y: int }",
+        "struct A { x: int, x: int } fn main() {}",
+        "fn main() { let a: Nope = 1; }",
+        "fn main() { let x = main(); }",
+        "fn main() { 1 = 2; }",
+        "fn main() { let x = 5; let y = x[0]; }",
+        "fn main() { let x = 5; let y = x.q; }",
+        "struct A { x: int } fn main() { let a = A { x: 1, x: 2 }; }",
+        "fn main() { let x = true + false; }",
+        "fn main() { let x = read(1); }",
+        "fn main() { let x = sqrt(1); }",
+        "fn main() { let x = nope(1); }",
+        "fn main(x: int) {}",
+        "fn push() {} fn main() {}",
+    ];
+    for src in bad {
+        let e = compile(src).expect_err(src);
+        assert_eq!(by_s1(&s1, src), Err((e.code, e.at)), "{src}: s0 says {e}");
+    }
+}
+
+#[test]
+fn s1_builds_itself() {
+    // s0 builds s1; s1 builds itself; the same bytes.
+    let s1 = compile(S1).expect("s0 compiles s1");
+    let s2 = by_s1(&s1, S1).expect("s1 compiles itself");
+    assert!(
+        s2 == s1,
+        "s1 built itself into {} bytes, s0 built it into {}, first apart at {:?}",
+        s2.len(),
+        s1.len(),
+        s2.iter().zip(&s1).position(|(a, b)| a != b)
+    );
+    // And what it built builds it again, the same.
+    assert!(by_s1(&s2, S1).expect("s2 compiles s1") == s2);
+}
+
+/// A build is a receipt anyone can check: the same source gives the same module and costs the same
+/// fuel, on any device, however fast; so work a device did for others is counted in fuel, and a
+/// stranger's claim of it is checked by doing it again.
+#[test]
+fn a_build_costs_the_same_fuel_everywhere() {
+    let s1 = compile(S1).expect("s0 compiles s1");
+    let a = run(&s1, S1.as_bytes(), 20_000_000_000).expect("s1 runs");
+    let b = run(&s1, S1.as_bytes(), 20_000_000_000).expect("s1 runs");
+    assert_eq!((a.code, a.fuel), (b.code, b.fuel));
+    assert!(a.out == s1 && a.fuel > 1_000_000, "{} fuel", a.fuel);
+    println!("s1 builds itself in {} fuel", a.fuel);
+    // Given less than it takes, it stops, and says so: no build is half made.
+    assert_eq!(run(&s1, S1.as_bytes(), a.fuel - 1), Err(Trap::Fuel));
+    assert_eq!(run(&s1, S1.as_bytes(), a.fuel).map(|r| r.fuel), Ok(a.fuel));
 }

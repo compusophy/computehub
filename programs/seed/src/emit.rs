@@ -165,12 +165,32 @@ struct F {
     ret: Ty,
     /// The two locals an element's address is worked out in (an array, an index), once needed.
     scratch: Option<(u32, u32)>,
+    /// The local a value being pushed waits in while its place is made, one for each wasm type
+    /// (i32, i64, f64), once needed.
+    held: [Option<u32>; 3],
 }
 
 impl F {
     fn local(&mut self, t: Ty) -> u32 {
         self.locals.push(val(t).unwrap_or(I32));
         (self.locals.len() - 1) as u32
+    }
+
+    /// The local a pushed value of type `t` waits in.
+    fn held(&mut self, t: Ty) -> u32 {
+        let k = match val(t) {
+            Some(I64) => 1,
+            Some(F64) => 2,
+            _ => 0,
+        };
+        match self.held[k] {
+            Some(l) => l,
+            None => {
+                let l = self.local(t);
+                self.held[k] = Some(l);
+                l
+            }
+        }
     }
 
     fn lookup(&self, name: &str) -> Option<(u32, Ty)> {
@@ -233,7 +253,8 @@ pub fn module(ast: &Ast) -> Result<Vec<u8>, Error> {
 }
 
 /// The functions every program has.
-const BUILTINS: [&str; 8] = ["read", "write", "exit", "push", "int", "float", "byte", "sqrt"];
+const BUILTINS: [&str; 9] =
+    ["read", "write", "exit", "push", "int", "float", "byte", "sqrt", "bits"];
 
 impl M<'_> {
     fn ty(&mut self, t: &TypeExpr) -> Result<Ty, Error> {
@@ -298,6 +319,7 @@ impl M<'_> {
             code: Code::default(),
             ret: sig.ret,
             scratch: None,
+            held: [None; 3],
         };
         for ((name, _), t) in params.iter().zip(&sig.params) {
             let l = f.local(*t);
@@ -733,16 +755,18 @@ impl M<'_> {
                 let Some(elem) = self.types.elem(t) else {
                     return Err(Error::at(411, at, &format!("{} is no array", self.show(t))));
                 };
-                f.code.i32c(size(elem) as i32).call(PUSH_SLOT);
+                // The value first, then its place: a value whose making grows the array would
+                // else be written where the array was.
                 let v = self.expr(f, args[1])?;
                 if v != elem {
                     return Err(self.wrong(at, elem, v, "what is pushed"));
                 }
+                let tv = f.held(elem);
                 let (_, store, align) = access(elem);
-                f.code.mem(store, align, 0);
+                f.code.set(tv).i32c(size(elem) as i32).call(PUSH_SLOT).get(tv).mem(store, align, 0);
                 Ty::Void
             }
-            "int" | "float" | "byte" | "sqrt" => {
+            "int" | "float" | "byte" | "sqrt" | "bits" => {
                 count(1)?;
                 let t = self.expr(f, args[0])?;
                 match (name, t) {
@@ -753,6 +777,7 @@ impl M<'_> {
                     ("float", Ty::Byte) => _ = f.code.op(0xb8),
                     ("byte", Ty::Int) => _ = f.code.call(ITOB),
                     ("sqrt", Ty::Float) => _ = f.code.op(0x9f),
+                    ("bits", Ty::Float) => _ = f.code.op(0xbd),
                     _ => {
                         return Err(Error::at(
                             417,
@@ -762,7 +787,7 @@ impl M<'_> {
                     }
                 }
                 match name {
-                    "int" => Ty::Int,
+                    "int" | "bits" => Ty::Int,
                     "byte" => Ty::Byte,
                     _ => Ty::Float,
                 }

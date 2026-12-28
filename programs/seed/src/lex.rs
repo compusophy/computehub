@@ -27,6 +27,63 @@ const MARKS: [&str; 31] = [
     "!", "&", "|", "^", "(", ")", "{", "}", "[", "]", ",", ":", ";", ".",
 ];
 
+/// What a float written past what is read exactly is told.
+const EXACT: &str = "a float is read exactly: its digits as one whole number up to 2^53, times or over ten to at most 22";
+
+/// The number at `i` of `b`: its digits as one whole number (none past 64 bits), how many of them
+/// follow the point, the exponent written (none if past reach), whether it is a float, and where
+/// it ends. Underscores between digits are passed over.
+fn number(b: &[u8], mut i: usize) -> (Option<u64>, i64, Option<i64>, bool, usize) {
+    let mut n = Some(0u64);
+    let digit = |n: &mut Option<u64>, d: u8| {
+        *n = n.and_then(|n| n.checked_mul(10)).and_then(|n| n.checked_add(u64::from(d - b'0')));
+    };
+    while let Some(&d) = b.get(i).filter(|d| d.is_ascii_digit() || **d == b'_') {
+        if d != b'_' {
+            digit(&mut n, d);
+        }
+        i += 1;
+    }
+    let float = b.get(i) == Some(&b'.') && b.get(i + 1).is_some_and(u8::is_ascii_digit);
+    let (mut frac, mut exp) = (0i64, Some(0i64));
+    if float {
+        i += 1;
+        while let Some(&d) = b.get(i).filter(|d| d.is_ascii_digit()) {
+            digit(&mut n, d);
+            frac += 1;
+            i += 1;
+        }
+        if matches!(b.get(i), Some(b'e' | b'E')) {
+            i += 1;
+            let neg = b.get(i) == Some(&b'-');
+            if matches!(b.get(i), Some(b'+' | b'-')) {
+                i += 1;
+            }
+            let mut e = 0i64;
+            while let Some(&d) = b.get(i).filter(|d| d.is_ascii_digit()) {
+                e = (e * 10 + i64::from(d - b'0')).min(10_000);
+                i += 1;
+            }
+            exp = Some(if neg { -e } else { e });
+        }
+    }
+    (n, frac, exp, float, i)
+}
+
+/// The float `n` times ten to `exp - frac`, if one IEEE operation gives it exactly rounded: `n`
+/// at most 2^53 and the power at most 22 (ten to 22 is a double exactly). Every compiler of the
+/// seed reads a float so, and so to the same bits.
+pub fn exact(n: Option<u64>, frac: i64, exp: Option<i64>) -> Option<f64> {
+    let (n, e) = (n?, exp? - frac);
+    if n > 1 << 53 || !(-22..=22).contains(&e) {
+        return None;
+    }
+    let mut ten = 1.0f64;
+    (0..e.abs()).for_each(|_| ten *= 10.0);
+    let x = n as f64;
+    Some(if e >= 0 { x * ten } else { x / ten })
+}
+
 /// `src` cut into words, the last [`Kind::End`].
 pub fn words(src: &str) -> Result<Vec<Tok>, Error> {
     let b = src.as_bytes();
@@ -46,37 +103,34 @@ pub fn words(src: &str) -> Result<Vec<Tok>, Error> {
                 i += 1;
             }
             out.push(Tok { kind: Kind::Name(src[from..i].to_string()), at });
-        } else if c.is_ascii_digit() {
-            let from = i;
-            while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'_') {
+        } else if c == b'0' && matches!(b.get(i + 1), Some(b'x' | b'X')) {
+            // A whole number in hex: any 64 bits, as written (0xffff_ffff_ffff_ffff is -1).
+            i += 2;
+            let (mut n, mut digits) = (0u64, 0);
+            while let Some(&h) = b.get(i).filter(|h| h.is_ascii_hexdigit() || **h == b'_') {
                 i += 1;
+                if h != b'_' {
+                    digits += 1;
+                    n = n << 4 | u64::from((h as char).to_digit(16).unwrap_or(0));
+                }
             }
-            let float = b.get(i) == Some(&b'.') && b.get(i + 1).is_some_and(u8::is_ascii_digit);
+            if digits == 0 || digits > 16 {
+                return Err(Error::at(202, at, "a whole number in hex of 1 to 16 digits"));
+            }
+            out.push(Tok { kind: Kind::Int(n as i64), at });
+        } else if c.is_ascii_digit() {
+            let (n, frac, exp, float, end) = number(b, i);
+            i = end;
             if float {
-                i += 1;
-                while i < b.len() && b[i].is_ascii_digit() {
-                    i += 1;
-                }
-                if matches!(b.get(i), Some(b'e' | b'E')) {
-                    i += 1;
-                    if matches!(b.get(i), Some(b'+' | b'-')) {
-                        i += 1;
-                    }
-                    while i < b.len() && b[i].is_ascii_digit() {
-                        i += 1;
-                    }
-                }
-                let text: String = src[from..i].chars().filter(|c| *c != '_').collect();
-                let x = text
-                    .parse::<f64>()
-                    .map_err(|_| Error::at(201, at, "a number that is no number"))?;
-                out.push(Tok { kind: Kind::Float(x), at });
+                out.push(Tok {
+                    kind: Kind::Float(exact(n, frac, exp).ok_or(Error::at(207, at, EXACT))?),
+                    at,
+                });
             } else {
-                let text: String = src[from..i].chars().filter(|c| *c != '_').collect();
-                let n = text
-                    .parse::<i64>()
-                    .map_err(|_| Error::at(202, at, "a whole number past 64 bits"))?;
-                out.push(Tok { kind: Kind::Int(n), at });
+                // (As written, past 64 bits: no whole number.)
+                let n = n.filter(|n| *n <= i64::MAX as u64);
+                let n = n.ok_or(Error::at(202, at, "a whole number past 64 bits"))?;
+                out.push(Tok { kind: Kind::Int(n as i64), at });
             }
         } else if c == b'"' || c == b'\'' {
             i += 1;

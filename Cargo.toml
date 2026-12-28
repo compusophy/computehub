@@ -192,6 +192,14 @@ opt-level = 3
 [profile.release.package.compusophy-weave]
 opt-level = 3
 
+# The seed's machine runs the seed's compiler on its own source in tests: an interpreter, a step
+# for every instruction.
+[profile.dev.package.compusophy-seed]
+opt-level = 3
+
+[profile.release.package.compusophy-seed]
+opt-level = 3
+
 # Recall looks every byte up in all a node holds, and reads some of it again before it reads.
 [profile.dev.package.compusophy-recall]
 opt-level = 3
