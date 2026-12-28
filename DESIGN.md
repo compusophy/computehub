@@ -1902,9 +1902,12 @@ plan"). One question at a time, each step shown before the next is begun, no dep
    strangers' builds are taken. This PC's and Vercel's agreed in 2 of 19 files; built through
    `tools/same` (2026-12-28: Cargo's metadata hash made of nothing the machine adds, every source
    path written with `/`, the sections no browser reads taken off) they agree in 18: every program
-   and the program worker, byte for byte. The OS's own module still differs in 189 bytes of
-   542,400, all of them order (strings, the table of functions), after wasm-opt, which gives the
-   same bytes twice here: likely binaryen built for Windows against for Linux; not yet tested.
+   and the program worker, byte for byte. The last, the OS's own module, differed in 189 bytes of
+   order: not wasm-opt (its Linux build, given this PC's input, gives this PC's output), but rustc,
+   for on Windows Cargo gives it the arguments of a crate with many features (web-sys) in a file,
+   which the wrapper did not read, so that crate kept the machine's hash. It reads them now, and the
+   old laptop (Linux) and Vercel build all 19 files alike; this PC's OS module, names kept, came out
+   byte for byte the laptop's.
 5. **The computer that is only a node** (below), which the seed is for.
 
 What was here before the plan, some of it built since:

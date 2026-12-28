@@ -15,6 +15,9 @@
 //! machine writes it to the same path with forward slashes, and Cargo's home as `/cargo`
 //! (`--remap-path-prefix`, in a file rustc reads, `@`, as a command line could not hold them
 //! all). Anything else, and every call that compiles no crate (`rustc -vV`), passes as it is.
+//! Where Cargo gives rustc its arguments in a file (`@file`: on Windows, when the command line
+//! would be too long, as for web-sys and its hundreds of features), it reads them from there, and
+//! gives them on to rustc in a file of its own.
 //!
 //! `same strip FILE...` takes out of each wasm module the sections no browser reads and the
 //! machine writes (`name`, which names the output file and every function, `producers`,
@@ -107,6 +110,21 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The paths a source file names with `include_bytes!` or `include_str!`, as written.
+fn includes(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for mac in ["include_bytes!(\"", "include_str!(\""] {
+        let mut rest = text;
+        while let Some(at) = rest.find(mac) {
+            rest = &rest[at + mac.len()..];
+            if let Some(end) = rest.find('"') {
+                out.push(&rest[..end]);
+            }
+        }
+    }
+    out
+}
+
 /// `p` with forward slashes, and Cargo's home (`home`, written so too) as `/cargo`.
 fn plain(p: &str, home: &str) -> String {
     let p = p.replace('\\', "/");
@@ -172,6 +190,19 @@ fn main() {
         return;
     }
     let rustc = args.remove(0);
+    // Arguments Cargo put in a file, one a line, read in their place.
+    let mut filed = false;
+    let mut read = Vec::with_capacity(args.len());
+    for a in args {
+        match a.strip_prefix('@').map(std::fs::read_to_string) {
+            Some(Ok(text)) => {
+                filed = true;
+                read.extend(text.lines().map(str::to_string));
+            }
+            _ => read.push(a),
+        }
+    }
+    let mut args = read;
     if let (Some(name), Some(file)) = (values(&args, "--crate-name").pop(), root(&args).cloned()) {
         let home = std::env::var("CARGO_HOME")
             .ok()
@@ -219,13 +250,37 @@ fn main() {
             let to = plain(&written, &home);
             if to != written {
                 list.push_str(&format!("--remap-path-prefix={written}={to}\n"));
+                // A file it includes, which rustc names by joining the path written to the
+                // file's folder with this machine's separator (`src\../x`), named as another
+                // machine names it: the prefix rustc strips is matched part by part, so either
+                // separator is the same path to it, and what replaces it is written as given.
+                let text = std::fs::read_to_string(f).unwrap_or_default();
+                let folder = to.rsplit_once('/').map_or("", |(d, _)| d);
+                for inc in includes(&text) {
+                    let named = format!("{folder}/{inc}");
+                    list.push_str(&format!("--remap-path-prefix={named}={named}\n"));
+                }
             }
         }
         let out = values(&args, "--out-dir").pop().unwrap_or_else(|| ".".into());
-        if !list.is_empty() {
-            let path = Path::new(&out).join(format!("same-{name}-{:016x}.args", hash(&parts)));
-            if std::fs::write(&path, list).is_ok() {
-                args.push(format!("@{}", path.display()));
+        let named =
+            |kind: &str| Path::new(&out).join(format!("same-{name}-{:016x}.{kind}", hash(&parts)));
+        // What came in a file goes on in one, the remappings in it too (rustc reads no file named
+        // in a file); else the remappings alone go in one, as there may be thousands.
+        let remaps: Vec<String> = list.lines().map(str::to_string).collect();
+        let (kind, put) = match filed {
+            true => ("all", std::mem::take(&mut args).into_iter().chain(remaps).collect()),
+            false => ("args", remaps),
+        };
+        if !put.is_empty() {
+            let path = named(kind);
+            let text: String = put.iter().map(|a| format!("{a}\n")).collect();
+            match std::fs::write(&path, text) {
+                Ok(()) => args.push(format!("@{}", path.display())),
+                Err(e) => {
+                    eprintln!("same: {}: {e}", path.display());
+                    exit(1);
+                }
             }
         }
     }
@@ -235,5 +290,59 @@ fn main() {
             eprintln!("same: {rustc}: {e}");
             exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A module of a type section, a custom `name` section and a custom `keep` one.
+    fn module() -> Vec<u8> {
+        let mut m = b"\0asm\x01\0\0\0".to_vec();
+        m.extend([1, 4, 1, 0x60, 0, 0]);
+        m.extend([0, 7, 4]);
+        m.extend(b"name\x01\x00");
+        m.extend([0, 6, 4]);
+        m.extend(b"keep\x07");
+        m
+    }
+
+    #[test]
+    fn strip_takes_out_only_the_sections_named() {
+        let out = strip(&module(), &[b"name"]).unwrap();
+        let mut want = b"\0asm\x01\0\0\0".to_vec();
+        want.extend([1, 4, 1, 0x60, 0, 0, 0, 6, 4]);
+        want.extend(b"keep\x07");
+        assert_eq!(out, want);
+        assert_eq!(strip(&out, &[b"name"]).unwrap(), out, "twice is once");
+        assert!(strip(b"not wasm", &[b"name"]).is_err());
+        let mut cut = module();
+        cut.truncate(cut.len() - 2);
+        assert!(strip(&cut, &[b"name"]).is_err(), "a section that runs off the end");
+    }
+
+    #[test]
+    fn paths_are_written_one_way() {
+        assert_eq!(plain(r"crates\os\src\lib.rs", ""), "crates/os/src/lib.rs");
+        let home = "D:/tools/.cargo";
+        let p = r"D:\tools\.cargo\registry\src\x\lib.rs";
+        assert_eq!(plain(p, home), "/cargo/registry/src/x/lib.rs");
+        assert_eq!(plain("/rust/registry/a.rs", "/rust"), "/cargo/registry/a.rs");
+    }
+
+    #[test]
+    fn what_a_crate_is_is_read_from_its_arguments() {
+        let args: Vec<String> = ["--crate-name", "os", "--edition=2024", "crates/os/src/lib.rs"]
+            .into_iter()
+            .chain(["--cfg", "feature=\"a\"", "-C", "metadata=1", "--target", "wasm32"])
+            .map(str::to_string)
+            .collect();
+        assert_eq!(values(&args, "--crate-name"), ["os"]);
+        assert_eq!(values(&args, "--edition"), ["2024"]);
+        assert_eq!(root(&args).map(String::as_str), Some("crates/os/src/lib.rs"));
+        let text = r#"const A: &[u8] = include_bytes!("../x.ttf"); include_str!("y.txt")"#;
+        assert_eq!(includes(text), ["../x.ttf", "y.txt"]);
+        assert_ne!(hash(&["a".into(), "bc".into()]), hash(&["ab".into(), "c".into()]));
     }
 }

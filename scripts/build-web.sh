@@ -51,7 +51,7 @@ flags+=("--remap-path-prefix=$cargo_home=/cargo")
 # before the wrapper, or before the wrapper last changed, it would not build
 # again: this flag, which remaps a path no file has, is its record. Its number
 # goes up whenever tools/same changes what it makes.
-flags+=("--remap-path-prefix=/same/1=/same/1")
+flags+=("--remap-path-prefix=/same/3=/same/3")
 CARGO_ENCODED_RUSTFLAGS=$(IFS=$'\x1f'; printf '%s' "${flags[*]}")
 export CARGO_ENCODED_RUSTFLAGS
 
