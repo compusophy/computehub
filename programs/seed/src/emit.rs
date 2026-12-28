@@ -63,12 +63,11 @@ const PUSH_SLOT: u32 = 5;
 const FAIL: u32 = 6;
 const WRITE: u32 = 7;
 const READ: u32 = 8;
-const NONNULL: u32 = 9;
-const IDIV: u32 = 10;
-const IREM: u32 = 11;
-const FTOI: u32 = 12;
-const ITOB: u32 = 13;
-const RUNTIME: u32 = 14;
+const IDIV: u32 = 9;
+const IREM: u32 = 10;
+const FTOI: u32 = 11;
+const ITOB: u32 = 12;
+const RUNTIME: u32 = 13;
 
 /// Where the vector WASI reads and writes through is, and the count it says back.
 const IOV: i32 = 16;
@@ -176,6 +175,18 @@ impl F {
         (self.locals.len() - 1) as u32
     }
 
+    /// The two locals an access works in (an i32 for where, an i64 for which element), made
+    /// at the first access.
+    fn scratch(&mut self) -> (u32, u32) {
+        if let Some(s) = self.scratch {
+            return s;
+        }
+        self.locals.extend([I32, I64]);
+        let n = self.locals.len() as u32;
+        self.scratch = Some((n - 2, n - 1));
+        (n - 2, n - 1)
+    }
+
     /// The local a pushed value of type `t` waits in.
     fn held(&mut self, t: Ty) -> u32 {
         let k = match val(t) {
@@ -253,8 +264,8 @@ pub fn module(ast: &Ast) -> Result<Vec<u8>, Error> {
 }
 
 /// The functions every program has.
-const BUILTINS: [&str; 9] =
-    ["read", "write", "exit", "push", "int", "float", "byte", "sqrt", "bits"];
+const BUILTINS: [&str; 11] =
+    ["read", "write", "exit", "push", "int", "float", "byte", "sqrt", "bits", "unbits", "single"];
 
 impl M<'_> {
     fn ty(&mut self, t: &TypeExpr) -> Result<Ty, Error> {
@@ -492,11 +503,7 @@ impl M<'_> {
             return Err(self.wrong(self.at(i), Ty::Int, it, "an index"));
         }
         // The address in place, not by a call: the array made sure of, the index inside it.
-        let (ta, ti) = *f.scratch.get_or_insert_with(|| {
-            f.locals.extend([I32, I64]);
-            let n = f.locals.len() as u32;
-            (n - 2, n - 1)
-        });
+        let (ta, ti) = f.scratch();
         let (null, index) = (self.message(codes::NULL), self.message(codes::INDEX));
         let c = &mut f.code;
         c.set(ti).tee(ta).op(0x45).open(0x04, EMPTY).i32c(codes::NULL).i32c(null).call(FAIL).end();
@@ -510,6 +517,15 @@ impl M<'_> {
         }
         c.op(0x6a);
         Ok(elem)
+    }
+
+    /// The struct or array on the stack made sure of in place, not by a call (which no engine
+    /// need inline): one never made stops the program.
+    fn sure(&mut self, f: &mut F) {
+        let (ta, _) = f.scratch();
+        let null = self.message(codes::NULL);
+        let c = &mut f.code;
+        c.tee(ta).op(0x45).open(0x04, EMPTY).i32c(codes::NULL).i32c(null).call(FAIL).end().get(ta);
     }
 
     /// Where the message of `code` is.
@@ -534,7 +550,7 @@ impl M<'_> {
             return Err(Error::at(412, at, &format!("{} has no field `{name}`", self.show(t))));
         };
         let ft = fields[i].1;
-        f.code.call(NONNULL);
+        self.sure(f);
         Ok((ft, 8 * i as u32))
     }
 
@@ -602,7 +618,8 @@ impl M<'_> {
                 let t = self.expr(f, *x)?;
                 // An array's length is its field `len`.
                 if self.types.elem(t).is_some() && name == "len" {
-                    f.code.call(NONNULL).mem(0x28, 2, 0).op(0xad);
+                    self.sure(f);
+                    f.code.mem(0x28, 2, 0).op(0xad);
                     Ty::Int
                 } else {
                     let (ft, offset) = self.field_of(f, t, name, at)?;
@@ -766,7 +783,7 @@ impl M<'_> {
                 f.code.set(tv).i32c(size(elem) as i32).call(PUSH_SLOT).get(tv).mem(store, align, 0);
                 Ty::Void
             }
-            "int" | "float" | "byte" | "sqrt" | "bits" => {
+            "int" | "float" | "byte" | "sqrt" | "bits" | "unbits" | "single" => {
                 count(1)?;
                 let t = self.expr(f, args[0])?;
                 match (name, t) {
@@ -778,6 +795,9 @@ impl M<'_> {
                     ("byte", Ty::Int) => _ = f.code.call(ITOB),
                     ("sqrt", Ty::Float) => _ = f.code.op(0x9f),
                     ("bits", Ty::Float) => _ = f.code.op(0xbd),
+                    ("unbits", Ty::Int) => _ = f.code.op(0xbf),
+                    // (Rounded to 32 bits and back: what arithmetic in 32-bit floats keeps.)
+                    ("single", Ty::Float) => _ = f.code.op(0xb6).op(0xbb),
                     _ => {
                         return Err(Error::at(
                             417,
@@ -914,11 +934,6 @@ impl M<'_> {
         c.br(0).end().end();
         c.get(0);
         out.push((vec![], vec![I32], vec![I32, I32, I32, I32], c));
-        // nonnull(p) -> p, made sure it was made.
-        let mut c = Code::default();
-        c.get(0).op(0x45).open(0x04, EMPTY).i32c(codes::NULL).i32c(null).call(FAIL).end();
-        c.get(0);
-        out.push((vec![I32], vec![I32], vec![], c));
         // idiv(a, b), irem(a, b): by zero ends the program; by -1 wraps as the rest of int does.
         let div = msg(self, codes::DIVIDE);
         for rem in [false, true] {

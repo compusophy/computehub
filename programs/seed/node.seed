@@ -1,0 +1,787 @@
+// The loom's node, in the seed: what its figure is made of, so far its counts and its weave.
+//
+// It reads, on standard input, the chunks a node learns from and the windows it judges by (each
+// a count, then each one's length and bytes, as 32-bit numbers low byte first) and writes the
+// figure a node keeping no card makes of them: the bits its weave spends on the judged text, given
+// its counts' row before each byte. It writes `bits <the f64's bits> digest <the weave's digest>`;
+// both are what the loom in Rust makes, to the last bit (programs/seed/src/tests.rs holds it).
+// Every operation is one IEEE's basic ones rounds alike everywhere, in the order Rust does it.
+
+// ------------------------------------------------------------------------------------ text
+
+fn append(out: [byte], s: [byte]) {
+    let i = 0;
+    while i < s.len {
+        push(out, s[i]);
+        i = i + 1;
+    }
+}
+
+fn num(n: int) -> [byte] {
+    if n == 0 {
+        return "0";
+    }
+    let neg = n < 0;
+    let digits = new [byte](0);
+    while n != 0 {
+        let d = n % 10;
+        if d < 0 {
+            d = 0 - d;
+        }
+        push(digits, byte(d + 48));
+        n = n / 10;
+    }
+    let out = new [byte](0);
+    if neg {
+        push(out, '-');
+    }
+    let i = digits.len - 1;
+    while i >= 0 {
+        push(out, digits[i]);
+        i = i - 1;
+    }
+    return out;
+}
+
+// ------------------------------------------------------------------------------------ fx
+
+// The weave's own logarithm and exponential (programs/weave/src/fx.rs): only IEEE's basic
+// operations and bits, so every device rounds them alike. Their coefficients, 1 / (2j + 3) and
+// 1 / k!, are written as their bits, each series summed in the order Rust sums it.
+
+fn finite(x: float) -> bool {
+    return x - x == 0.0;
+}
+
+fn ln(x: float) -> float {
+    if x != x || x < 0.0 {
+        return unbits(0x7ff8_0000_0000_0000);
+    }
+    if x == 0.0 {
+        return unbits(0xfff0_0000_0000_0000);
+    }
+    if x == unbits(0x7ff0_0000_0000_0000) {
+        return x;
+    }
+    let e = 0;
+    if x < unbits(0x0010_0000_0000_0000) {
+        x = x * unbits(0x4350_0000_0000_0000);
+        e = -54;
+    }
+    let b = bits(x);
+    e = e + (b >> 52 & 0x7ff) - 1023;
+    let m = unbits(b & 0x000f_ffff_ffff_ffff | 0x3ff0_0000_0000_0000);
+    if m > unbits(0x3ff6_a09e_667f_3bcd) {
+        m = m * 0.5;
+        e = e + 1;
+    }
+    let s = (m - 1.0) / (m + 1.0);
+    let z = s * s;
+    let p = unbits(0x3fa4_7ae1_47ae_147b);
+    p = unbits(0x3fa6_42c8_590b_2164) + z * p;
+    p = unbits(0x3fa8_6186_1861_8618) + z * p;
+    p = unbits(0x3faa_f286_bca1_af28) + z * p;
+    p = unbits(0x3fae_1e1e_1e1e_1e1e) + z * p;
+    p = unbits(0x3fb1_1111_1111_1111) + z * p;
+    p = unbits(0x3fb3_b13b_13b1_3b14) + z * p;
+    p = unbits(0x3fb7_45d1_745d_1746) + z * p;
+    p = unbits(0x3fbc_71c7_1c71_c71c) + z * p;
+    p = unbits(0x3fc2_4924_9249_2492) + z * p;
+    p = unbits(0x3fc9_9999_9999_999a) + z * p;
+    p = unbits(0x3fd5_5555_5555_5555) + z * p;
+    p = 1.0 + z * p;
+    let ef = float(e);
+    return ef * unbits(0x3fe6_2e42_fee0_0000) + (ef * unbits(0x3dea_39ef_3579_3c76) + 2.0 * s * p);
+}
+
+// 2^k, for k a normal number's exponent.
+fn two(k: int) -> float {
+    return unbits((k + 1023) << 52);
+}
+
+// The largest whole number not over `x` (|x| well under 2^63).
+fn floor(x: float) -> float {
+    let t = float(int(x));
+    if t > x {
+        return t - 1.0;
+    }
+    return t;
+}
+
+fn exp(x: float) -> float {
+    if x != x {
+        return x;
+    }
+    if x > 709.782712893384 {
+        return unbits(0x7ff0_0000_0000_0000);
+    }
+    if x < -745.1332191019412 {
+        return 0.0;
+    }
+    let k = floor(x * unbits(0x3ff7_1547_652b_82fe) + 0.5);
+    let r = (x - k * unbits(0x3fe6_2e42_fee0_0000)) - k * unbits(0x3dea_39ef_3579_3c76);
+    let p = unbits(0x3de6_1246_13a8_6d09);
+    p = unbits(0x3e21_eed8_eff8_d898) + r * p;
+    p = unbits(0x3e5a_e645_67f5_44e4) + r * p;
+    p = unbits(0x3e92_7e4f_b778_9f5c) + r * p;
+    p = unbits(0x3ec7_1de3_a556_c734) + r * p;
+    p = unbits(0x3efa_01a0_1a01_a01a) + r * p;
+    p = unbits(0x3f2a_01a0_1a01_a01a) + r * p;
+    p = unbits(0x3f56_c16c_16c1_6c17) + r * p;
+    p = unbits(0x3f81_1111_1111_1111) + r * p;
+    p = unbits(0x3fa5_5555_5555_5555) + r * p;
+    p = unbits(0x3fc5_5555_5555_5555) + r * p;
+    p = 0.5 + r * p;
+    p = 1.0 + r * p;
+    let y = 1.0 + r * p;
+    let ki = int(k);
+    if ki > 1023 {
+        return y * 2.0 * two(1023);
+    }
+    if ki < -1022 {
+        return y * two(ki + 64) * two(-64);
+    }
+    return y * two(ki);
+}
+
+fn log2(x: float) -> float {
+    return ln(x) * unbits(0x3ff7_1547_652b_82fe);
+}
+
+// ------------------------------------------------------------------------------------ counts
+
+// The node's counts (tiny's Ngram, order 7 over 257 tokens): for each context of up to six tokens,
+// keyed by the FNV-1a hash of their bytes (four a token, low byte first), how often it was seen
+// and how often each token followed. A table of open places; each entry keeps its order and key,
+// its total, and its tokens in order with their counts.
+
+struct Next { order: int, key: int, total: int, toks: [int], counts: [int] }
+
+// The table: each place's entry (one more than its index, 0 for none), and its order and key
+// beside it, so a probe reads three arrays and follows no entry.
+struct Counts { slots: [int], keys: [int], orders: [int], entries: [Next], n: int }
+
+fn counts_new() -> Counts {
+    return Counts { slots: new [int](1024), keys: new [int](1024), orders: new [int](1024), entries: new [Next](0), n: 7 };
+}
+
+// The key of the context `t[from..to]`.
+fn ctxkey(t: [int], from: int, to: int) -> int {
+    let h = 0xcbf2_9ce4_8422_2325;
+    let i = from;
+    while i < to {
+        let k = 0;
+        while k < 4 {
+            h = (h ^ (t[i] >> (8 * k) & 255)) * 0x0100_0000_01b3;
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return h;
+}
+
+// Where the context of `order` tokens with `key` is in the table, or the empty place it would go.
+fn place(c: Counts, order: int, key: int) -> int {
+    let slots = c.slots;
+    let keys = c.keys;
+    let orders = c.orders;
+    let mask = slots.len - 1;
+    let at = (key ^ key >> 29 ^ order * 0x9e37_79b9_7f4a_7c15) & mask;
+    while slots[at] != 0 {
+        if keys[at] == key && orders[at] == order {
+            return at;
+        }
+        at = (at + 1) & mask;
+    }
+    return at;
+}
+
+fn grow(c: Counts) {
+    let size = c.slots.len * 2;
+    c.slots = new [int](size);
+    c.keys = new [int](size);
+    c.orders = new [int](size);
+    let i = 0;
+    while i < c.entries.len {
+        let e = c.entries[i];
+        let at = place(c, e.order, e.key);
+        c.slots[at] = i + 1;
+        c.keys[at] = e.key;
+        c.orders[at] = e.order;
+        i = i + 1;
+    }
+}
+
+// The entry of a context, or -1.
+fn find(c: Counts, order: int, key: int) -> int {
+    return c.slots[place(c, order, key)] - 1;
+}
+
+// Counts `t`, one sequence: no context runs into it from what came before.
+fn count(c: Counts, t: [int]) {
+    let i = 0;
+    while i < t.len {
+        let k = 0;
+        while k < c.n && k <= i {
+            let key = ctxkey(t, i - k, i);
+            let at = place(c, k, key);
+            let x = c.slots[at];
+            if x == 0 {
+                push(c.entries, Next { order: k, key: key, total: 0, toks: new [int](0), counts: new [int](0) });
+                x = c.entries.len;
+                c.slots[at] = x;
+                c.keys[at] = key;
+                c.orders[at] = k;
+                if c.entries.len * 2 > c.slots.len {
+                    grow(c);
+                }
+            }
+            let e = c.entries[x - 1];
+            e.total = e.total + 1;
+            let w = t[i];
+            let j = 0;
+            while j < e.toks.len && e.toks[j] < w {
+                j = j + 1;
+            }
+            if j < e.toks.len && e.toks[j] == w {
+                e.counts[j] = e.counts[j] + 1;
+            } else {
+                push(e.toks, 0);
+                push(e.counts, 0);
+                let m = e.toks.len - 1;
+                while m > j {
+                    e.toks[m] = e.toks[m - 1];
+                    e.counts[m] = e.counts[m - 1];
+                    m = m - 1;
+                }
+                e.toks[j] = w;
+                e.counts[j] = 1;
+            }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+}
+
+// The chance of every token after `t[0..to]`, into `out` (257): Witten-Bell down every order seen,
+// in 32-bit floats as Rust's are (each operation in 64 bits, rounded once to 32: the same).
+fn spread(c: Counts, t: [int], to: int, out: [float]) {
+    let i = 0;
+    while i < out.len {
+        out[i] = single(1.0 / 257.0);
+        i = i + 1;
+    }
+    let k = 0;
+    while k < c.n && k <= to {
+        let at = find(c, k, ctxkey(t, to - k, to));
+        if at < 0 {
+            return;
+        }
+        let e = c.entries[at];
+        let kinds = single(float(e.toks.len));
+        let all = single(single(float(e.total)) + kinds);
+        let r = single(kinds / all);
+        i = 0;
+        while i < out.len {
+            out[i] = single(out[i] * r);
+            i = i + 1;
+        }
+        let j = 0;
+        while j < e.toks.len {
+            let w = e.toks[j];
+            out[w] = single(out[w] + single(single(float(e.counts[j])) / all));
+            j = j + 1;
+        }
+        k = k + 1;
+    }
+}
+
+// ------------------------------------------------------------------------------------ the weave
+
+// The weave (programs/weave/src/weave.rs): the node's rows, and two made of them (their sum,
+// weighed by what each gave lately, and the most any gives), each over a floor of its own raised
+// to a weight learned as it reads, multiplied with a constant for each byte.
+
+// (`sum`, `most` and `s` are room for each byte's working, made once: nothing is ever freed.)
+struct Weave { own: int, w: [float], a: [float], f: [float], k: [float], p: [float], t: int, v: [float], rows: [float], l: [float], q: [float], m: [float], d: [float], chol: [float], g: [float], x: [float], given: bool, digest: int, sum: [float], most: [float], s: [float] }
+
+fn zeros(n: int) -> [float] {
+    let out = new [float](0);
+    let i = 0;
+    while i < n {
+        push(out, 0.0);
+        i = i + 1;
+    }
+    return out;
+}
+
+fn weave_new(rows: int) -> Weave {
+    let own = rows;
+    if own < 1 {
+        own = 1;
+    }
+    let n = own + 2;
+    let start = 1.0 / float(own);
+    let w = zeros(n);
+    let a = zeros(n);
+    let f = zeros(n);
+    let i = 0;
+    while i < n {
+        if i < own {
+            w[i] = start;
+            a[i] = start;
+        }
+        f[i] = 1.0e-5;
+        i = i + 1;
+    }
+    let p = zeros(n * n);
+    i = 0;
+    while i < n {
+        p[i * n + i] = 400.0;
+        i = i + 1;
+    }
+    let v = zeros(own);
+    i = 0;
+    while i < own {
+        v[i] = start;
+        i = i + 1;
+    }
+    return Weave { own: own, w: w, a: a, f: f, k: zeros(256), p: p, t: 0, v: v, rows: zeros(n * 256), l: zeros(n * 256), q: zeros(256), m: zeros(n), d: zeros(n), chol: zeros(n * n), g: zeros(n), x: zeros(n), given: false, digest: 0xcbf2_9ce4_8422_2325, sum: zeros(256), most: zeros(256), s: zeros(256) };
+}
+
+fn fmax(a: float, b: float) -> float {
+    if b > a {
+        return b;
+    }
+    return a;
+}
+
+fn clamp(x: float, lo: float, hi: float) -> float {
+    if x < lo {
+        return lo;
+    }
+    if x > hi {
+        return hi;
+    }
+    return x;
+}
+
+// The chance of each next byte from the node's `rows` (each 257: the bytes, then the end).
+// (What the loops read most is taken out of the weave into locals first.)
+fn chances(wv: Weave, given: [float]) {
+    let own = wv.own;
+    let n = own + 2;
+    let least = single(1.0e-9);
+    let rows = wv.rows;
+    let i = 0;
+    while i < own {
+        let b = 0;
+        while b < 256 {
+            let x = given[i * 257 + b];
+            if x - x != 0.0 || x < least {
+                x = least;
+            }
+            rows[i * 256 + b] = x;
+            b = b + 1;
+        }
+        i = i + 1;
+    }
+    let sum = wv.sum;
+    let most = wv.most;
+    let v = wv.v;
+    let b = 0;
+    while b < 256 {
+        sum[b] = 0.0;
+        most[b] = 0.0;
+        b = b + 1;
+    }
+    i = 0;
+    while i < own {
+        let vi = v[i];
+        let at = i * 256;
+        let b = 0;
+        while b < 256 {
+            let x = rows[at + b];
+            sum[b] = sum[b] + vi * x;
+            if x > most[b] {
+                most[b] = x;
+            }
+            b = b + 1;
+        }
+        i = i + 1;
+    }
+    let whole = 0.0;
+    b = 0;
+    while b < 256 {
+        whole = whole + most[b];
+        b = b + 1;
+    }
+    b = 0;
+    while b < 256 {
+        rows[own * 256 + b] = single(sum[b]);
+        rows[(own + 1) * 256 + b] = single(most[b] / whole);
+        b = b + 1;
+    }
+    let l = wv.l;
+    let f = wv.f;
+    i = 0;
+    while i < n * 256 {
+        l[i] = ln(rows[i] + f[i / 256]);
+        i = i + 1;
+    }
+    let s = wv.s;
+    let k = wv.k;
+    b = 0;
+    while b < 256 {
+        s[b] = k[b];
+        b = b + 1;
+    }
+    let w = wv.w;
+    i = 0;
+    while i < n {
+        let wi = w[i];
+        let at = i * 256;
+        b = 0;
+        while b < 256 {
+            s[b] = s[b] + wi * l[at + b];
+            b = b + 1;
+        }
+        i = i + 1;
+    }
+    let top = unbits(0xffef_ffff_ffff_ffff);
+    b = 0;
+    while b < 256 {
+        if s[b] > top {
+            top = s[b];
+        }
+        b = b + 1;
+    }
+    let q = wv.q;
+    let all = 0.0;
+    b = 0;
+    while b < 256 {
+        q[b] = exp(s[b] - top);
+        all = all + q[b];
+        b = b + 1;
+    }
+    b = 0;
+    while b < 256 {
+        q[b] = q[b] / all;
+        b = b + 1;
+    }
+    wv.given = true;
+}
+
+// The bits the chances given spent on byte `c`, which came; and the weave learns from it.
+fn came(wv: Weave, c: int) -> float {
+    if !wv.given {
+        return 8.0;
+    }
+    wv.given = false;
+    let q = wv.q;
+    let spent = -log2(fmax(q[c], unbits(0x01a5_6e1f_c2f8_f359)));
+    wv.digest = (wv.digest ^ bits(spent)) * 0x0100_0000_01b3;
+    let n = wv.own + 2;
+    let rows = wv.rows;
+    let f = wv.f;
+    let w = wv.w;
+    // The floors.
+    let i = 0;
+    while i < n {
+        let at = f[i];
+        let from = i * 256;
+        let held = 0.0;
+        let b = 0;
+        while b < 256 {
+            held = held + q[b] * (at / (rows[from + b] + at));
+            b = b + 1;
+        }
+        let slope = w[i] * (held - at / (rows[from + c] + at));
+        let next = clamp(at * exp(-1.0 * slope), 1.0e-9, 0.1);
+        if finite(next) {
+            f[i] = next;
+        } else {
+            f[i] = 1.0e-5;
+        }
+        i = i + 1;
+    }
+    // The constants.
+    let k = wv.k;
+    let b = 0;
+    while b < 256 {
+        let one = 0.0;
+        if b == c {
+            one = 1.0;
+        }
+        k[b] = k[b] - 0.03 * (q[b] - one);
+        if !finite(k[b]) {
+            k[b] = 0.0;
+        }
+        b = b + 1;
+    }
+    let l = wv.l;
+    let m = wv.m;
+    i = 0;
+    while i < n {
+        let from = i * 256;
+        let s = 0.0;
+        b = 0;
+        while b < 256 {
+            s = s + q[b] * l[from + b];
+            b = b + 1;
+        }
+        m[i] = s;
+        i = i + 1;
+    }
+    if wv.t % 16 == 0 {
+        curvature(wv);
+    }
+    weights(wv, c);
+    share(wv, c);
+    wv.t = wv.t + 1;
+    return spent;
+}
+
+fn fade() -> float {
+    let a = 0.999 * 0.999;
+    let b = a * a;
+    let c = b * b;
+    return c * c;
+}
+
+fn curvature(wv: Weave) {
+    let n = wv.own + 2;
+    let f = fade();
+    let i = 0;
+    while i < n * n {
+        wv.p[i] = wv.p[i] * f;
+        i = i + 1;
+    }
+    let b = 0;
+    while b < 256 {
+        let q = wv.q[b];
+        i = 0;
+        while i < n {
+            wv.d[i] = wv.l[i * 256 + b] - wv.m[i];
+            i = i + 1;
+        }
+        i = 0;
+        while i < n {
+            let x = 16.0 * q * wv.d[i];
+            let j = 0;
+            while j <= i {
+                wv.p[i * n + j] = wv.p[i * n + j] + x * wv.d[j];
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+        b = b + 1;
+    }
+    i = 0;
+    while i < n {
+        wv.p[i * n + i] = wv.p[i * n + i] + (1.0 - f) * 100.0;
+        let j = 0;
+        while j < i {
+            wv.p[j * n + i] = wv.p[i * n + j];
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+}
+
+// Solves p x = g by Cholesky (programs/weave/src/lin.rs); false where p is not positive definite.
+fn solve(wv: Weave, n: int) -> bool {
+    let a = wv.p;
+    let l = wv.chol;
+    let x = wv.x;
+    let i = 0;
+    while i < n {
+        let j = 0;
+        while j <= i {
+            let s = a[i * n + j];
+            let k = 0;
+            while k < j {
+                s = s - l[i * n + k] * l[j * n + k];
+                k = k + 1;
+            }
+            if i == j {
+                if s <= 0.0 || !finite(s) {
+                    return false;
+                }
+                l[i * n + i] = sqrt(s);
+            } else {
+                l[i * n + j] = s / l[j * n + j];
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < n {
+        let s = wv.g[i];
+        let k = 0;
+        while k < i {
+            s = s - l[i * n + k] * x[k];
+            k = k + 1;
+        }
+        x[i] = s / l[i * n + i];
+        i = i + 1;
+    }
+    i = n - 1;
+    while i >= 0 {
+        let s = x[i];
+        let k = i + 1;
+        while k < n {
+            s = s - l[k * n + i] * x[k];
+            k = k + 1;
+        }
+        x[i] = s / l[i * n + i];
+        i = i - 1;
+    }
+    return true;
+}
+
+fn weights(wv: Weave, c: int) {
+    let n = wv.own + 2;
+    let i = 0;
+    while i < n {
+        wv.g[i] = wv.m[i] - wv.l[i * 256 + c];
+        i = i + 1;
+    }
+    let solved = solve(wv, n);
+    let part = fmax(1.0 / float(wv.t + 1), 1.0 - 0.9998);
+    let start = 1.0 / float(wv.own);
+    let home = wv.t >= 2000;
+    i = 0;
+    while i < n {
+        let by = 0.001 * wv.g[i];
+        if solved {
+            by = by + 8.0 * wv.x[i];
+        }
+        wv.w[i] = clamp(wv.w[i] - by, -1.0, 8.0);
+        wv.a[i] = wv.a[i] + part * (wv.w[i] - wv.a[i]);
+        if home {
+            wv.w[i] = wv.w[i] + 0.008 * (wv.a[i] - wv.w[i]);
+        }
+        let first = 0.0;
+        if i < wv.own {
+            first = start;
+        }
+        if !finite(wv.w[i]) {
+            wv.w[i] = first;
+        }
+        if !finite(wv.a[i]) {
+            wv.a[i] = first;
+        }
+        i = i + 1;
+    }
+}
+
+fn share(wv: Weave, c: int) {
+    let all = 0.0;
+    let i = 0;
+    while i < wv.own {
+        all = all + wv.v[i] * wv.rows[i * 256 + c];
+        i = i + 1;
+    }
+    all = fmax(all, unbits(0x01a5_6e1f_c2f8_f359));
+    i = 0;
+    while i < wv.own {
+        wv.v[i] = (1.0 - 0.2) * wv.v[i] * wv.rows[i * 256 + c] / all + 0.2 / float(wv.own);
+        i = i + 1;
+    }
+}
+
+// A text ended: the sum row's weights start equal again, and past 2,000 bytes the weights go
+// home to their long-run average.
+fn weave_end(wv: Weave) {
+    let i = 0;
+    while i < wv.own {
+        wv.v[i] = 1.0 / float(wv.own);
+        i = i + 1;
+    }
+    if wv.t >= 2000 {
+        i = 0;
+        while i < wv.own + 2 {
+            wv.w[i] = wv.a[i];
+            i = i + 1;
+        }
+    }
+    wv.given = false;
+}
+
+// ------------------------------------------------------------------------------------ the node
+
+// A 32-bit number, low byte first, at `at` of `b`.
+fn word(b: [byte], at: int) -> int {
+    return int(b[at]) | int(b[at + 1]) << 8 | int(b[at + 2]) << 16 | int(b[at + 3]) << 24;
+}
+
+// The texts given: a count, then each one's length and bytes; each as a node reads it, an end
+// token (256) and then its bytes.
+struct Texts { all: [[int]], at: int }
+
+fn texts(b: [byte], at: int) -> Texts {
+    let out = new [[int]](0);
+    let n = word(b, at);
+    at = at + 4;
+    let i = 0;
+    while i < n {
+        let len = word(b, at);
+        at = at + 4;
+        let t = new [int](0);
+        push(t, 256);
+        let j = 0;
+        while j < len {
+            push(t, int(b[at + j]));
+            j = j + 1;
+        }
+        at = at + len;
+        push(out, t);
+        i = i + 1;
+    }
+    return Texts { all: out, at: at };
+}
+
+fn main() {
+    let input = read();
+    let learned = texts(input, 0);
+    let judged = texts(input, learned.at);
+    let counts = counts_new();
+    let i = 0;
+    while i < learned.all.len {
+        count(counts, learned.all[i]);
+        i = i + 1;
+    }
+    let wv = weave_new(1);
+    let row = zeros(257);
+    let least = single(1.0e-9);
+    let total = 0.0;
+    i = 0;
+    while i < judged.all.len {
+        let w = judged.all[i];
+        let j = 1;
+        while j < w.len {
+            spread(counts, w, j, row);
+            let b = 0;
+            while b < 257 {
+                if row[b] < least {
+                    row[b] = least;
+                }
+                b = b + 1;
+            }
+            chances(wv, row);
+            total = total + came(wv, w[j]);
+            j = j + 1;
+        }
+        weave_end(wv);
+        i = i + 1;
+    }
+    let out = new [byte](0);
+    append(out, "bits ");
+    append(out, num(bits(total)));
+    append(out, " digest ");
+    append(out, num(wv.digest));
+    append(out, "\n");
+    write(out);
+}

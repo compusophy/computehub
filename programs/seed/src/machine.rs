@@ -926,6 +926,14 @@ impl Vm<'_> {
                     let x = self.pop();
                     self.push(b(x as f64));
                 }
+                0xb6 => {
+                    let x = f(self.pop()) as f32;
+                    self.push(u64::from(x.to_bits()));
+                }
+                0xbb => {
+                    let x = f32::from_bits(self.pop() as u32);
+                    self.push(b(f64::from(x)));
+                }
                 0xbd | 0xbf => {}
                 0xfc => {
                     let sub = r.u32()?;

@@ -166,11 +166,18 @@ fn main() {
     write(show(bits(1.5)));
     write(\" \");
     write(show(bits(0.1) - 0x3fb999999999999a));
+    write(\" \");
+    write(show(bits(unbits(0x3ff8_0000_0000_0000) * 2.0)));
+    write(\" \");
+    write(show(bits(single(0.1))));
 }
 ",
     ]
     .concat();
-    assert_eq!(out(&src), "255 9223372036854775807 -1 4609434218613702656 0");
+    assert_eq!(
+        out(&src),
+        "255 9223372036854775807 -1 4609434218613702656 0 4613937818241073152 4591870180174331904"
+    );
     // Read as one exact operation: as Rust reads them, to the last bit.
     for text in [
         "0.1",
@@ -279,7 +286,7 @@ fn programs() -> Vec<String> {
         "struct P { a: int } fn main() { let ps = new [P](1); let x = ps[0].a; }",
         "fn f(x: int) -> int { if x > 0 { return 1; } } fn main() { let y = f(0); }",
         "fn main() { let x = int(1.0 / 0.0); let y = byte(255); let z = float('a'); }",
-        "fn main() { let f = 0.5; let g = -f; let b = !true || 1.5 >= f && 'a' < 'b'; let s = sqrt(2.0); let n = bits(s) >> 3 ^ 5 & 0xff | 1 << 2; }",
+        "fn main() { let f = 0.5; let g = -f; let b = !true || 1.5 >= f && 'a' < 'b'; let s = sqrt(2.0); let n = bits(s) >> 3 ^ 5 & 0xff | 1 << 2; let u = single(unbits(n)); }",
         "struct A { x: int, b: [byte], c: A } fn main() { let a = A { x: 1, b: \"q\" }; a.c = a; a.c.c.x = 2; push(a.b, 'r'); let k = a.b.len % 3; }",
     ]
     .map(str::to_string)
@@ -382,4 +389,56 @@ fn a_build_costs_the_same_fuel_everywhere() {
     // Given less than it takes, it stops, and says so: no build is half made.
     assert_eq!(run(&s1, S1.as_bytes(), a.fuel - 1), Err(Trap::Fuel));
     assert_eq!(run(&s1, S1.as_bytes(), a.fuel).map(|r| r.fuel), Ok(a.fuel));
+}
+
+/// The node in the seed (`node.seed`), so far its counts and its weave.
+const NODE: &str = include_str!("../node.seed");
+
+/// The texts as `node.seed` reads them: a count, then each one's length and bytes.
+fn texts(all: &[&[u8]], out: &mut Vec<u8>) {
+    out.extend((all.len() as u32).to_le_bytes());
+    for t in all {
+        out.extend((t.len() as u32).to_le_bytes());
+        out.extend_from_slice(t);
+    }
+}
+
+/// What the loom's node in Rust makes of the same texts with its counts' row alone: the bits
+/// its weave spends on the judged ones, and its digest.
+fn by_rust(learn: &[&[u8]], judge: &[&[u8]]) -> (u64, u64) {
+    let tokens = |t: &[u8]| -> Vec<u32> {
+        std::iter::once(256).chain(t.iter().map(|&b| u32::from(b))).collect()
+    };
+    let mut counts = tiny::Ngram::new(7, 257);
+    learn.iter().for_each(|t| counts.count(&tokens(t)));
+    let (mut wv, mut bits, mut row) = (weave::Weave::new(1), 0.0, vec![0f32; 257]);
+    for t in judge {
+        let w = tokens(t);
+        for j in 1..w.len() {
+            counts.spread(&w[..j], &mut row);
+            wv.chances(weave::Rows::dense(&row));
+            bits += wv.came(w[j] as u8);
+        }
+        wv.end();
+    }
+    (bits.to_bits(), wv.digest())
+}
+
+#[test]
+fn the_node_in_the_seed_reads_as_the_node_in_rust() {
+    let tape = include_bytes!("../../../web/tape/seed.txt");
+    let chunks: Vec<&[u8]> = tape.chunks(700).collect();
+    // Past 2,000 bytes judged, so the weights' going home is held to Rust's too.
+    let (learn, judge) = (&chunks[..40], &chunks[40..43]);
+    let mut input = Vec::new();
+    texts(learn, &mut input);
+    texts(judge, &mut input);
+    let node = compile(NODE).expect("s0 compiles the node");
+    let got = run(&node, &input, 20_000_000_000).expect("the node runs");
+    let (bits, digest) = by_rust(learn, judge);
+    let want = format!("bits {} digest {}\n", bits as i64, digest as i64);
+    assert_eq!(String::from_utf8_lossy(&got.out), want);
+    assert_eq!(got.code, 0);
+    let bytes: usize = judge.iter().map(|t| t.len()).sum();
+    println!("{} fuel; {:.2} bits a byte", got.fuel, f64::from_bits(bits) / bytes as f64);
 }

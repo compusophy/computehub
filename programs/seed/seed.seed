@@ -961,7 +961,8 @@ fn fail(m: M, c: [byte], code: int) {
 
 fn builtin(n: [byte]) -> bool {
     return eq(n, "read") || eq(n, "write") || eq(n, "exit") || eq(n, "push") || eq(n, "int")
-        || eq(n, "float") || eq(n, "byte") || eq(n, "sqrt") || eq(n, "bits");
+        || eq(n, "float") || eq(n, "byte") || eq(n, "sqrt") || eq(n, "bits") || eq(n, "unbits")
+        || eq(n, "single");
 }
 
 fn resolve(m: M, te: TE) -> int {
@@ -1141,7 +1142,7 @@ fn module(p: P) -> [byte] {
         push(bcodes, f.code);
         i = i + 1;
     }
-    return finish(m, main + 14, blocals, bcodes);
+    return finish(m, main + 13, blocals, bcodes);
 }
 
 fn function(m: M, i: int) -> F {
@@ -1294,12 +1295,7 @@ fn eelement(m: M, f: F, a: int, i: int) -> int {
     if it != 1 {
         die(406, m.p.exprs[i].at, "an index is an int");
     }
-    if f.ta < 0 {
-        push(f.locals, byte(0x7f));
-        push(f.locals, byte(0x7e));
-        f.ta = f.locals.len - 2;
-        f.ti = f.locals.len - 1;
-    }
+    scratch(f);
     let null = message(m, 106);
     let index = message(m, 101);
     let c = f.code;
@@ -1337,6 +1333,31 @@ fn eelement(m: M, f: F, a: int, i: int) -> int {
     return elem;
 }
 
+// The two locals an access works in, made at the first access.
+fn scratch(f: F) {
+    if f.ta < 0 {
+        push(f.locals, byte(0x7f));
+        push(f.locals, byte(0x7e));
+        f.ta = f.locals.len - 2;
+        f.ti = f.locals.len - 1;
+    }
+}
+
+// The struct or array on the stack made sure of in place, not by a call.
+fn sure(m: M, f: F) {
+    scratch(f);
+    let null = message(m, 106);
+    let c = f.code;
+    tee(c, f.ta);
+    op(c, 0x45);
+    open(c, 0x04, 0x40);
+    i32c(c, 106);
+    i32c(c, null);
+    call(c, 6);
+    end(c);
+    get(c, f.ta);
+}
+
 // A struct of type `t` on the stack, made sure of; the place of its field `n`.
 fn efield(m: M, f: F, t: int, n: [byte], at: int) -> int {
     if t < 9 || t % 2 == 0 {
@@ -1350,7 +1371,7 @@ fn efield(m: M, f: F, t: int, n: [byte], at: int) -> int {
     if k == names.len {
         die(412, at, "no such field");
     }
-    call(f.code, 9);
+    sure(m, f);
     return k;
 }
 
@@ -1420,7 +1441,7 @@ fn eexpr(m: M, f: F, e: int) -> int {
     if x.kind == 11 {
         let t = eexpr(m, f, x.a);
         if elem_of(m, t) >= 0 && eq(x.text, "len") {
-            call(c, 9);
+            sure(m, f);
             mem(c, 0x28, 2, 0);
             op(c, 0xad);
             return 1;
@@ -1563,11 +1584,11 @@ fn ebinary(m: M, f: F, o: [byte], l: int, r: int, at: int) -> int {
         die(406, at, "the two sides are of other types");
     }
     if lt == 1 && eq(o, "/") {
-        call(c, 10);
+        call(c, 9);
         return 1;
     }
     if lt == 1 && eq(o, "%") {
-        call(c, 11);
+        call(c, 10);
         return 1;
     }
     let code = instruction(lt, o);
@@ -1633,12 +1654,13 @@ fn ecall(m: M, f: F, n: [byte], args: [int], at: int) -> int {
         mem(c, store(elem), align(elem), 0);
         return 0;
     }
-    if eq(n, "int") || eq(n, "float") || eq(n, "byte") || eq(n, "sqrt") || eq(n, "bits") {
+    if eq(n, "int") || eq(n, "float") || eq(n, "byte") || eq(n, "sqrt") || eq(n, "bits")
+        || eq(n, "unbits") || eq(n, "single") {
         count(args, 1, at);
         let t = eexpr(m, f, args[0]);
         if (eq(n, "int") && t == 1) || (eq(n, "float") && t == 2) || (eq(n, "byte") && t == 3) {
         } else if eq(n, "int") && t == 2 {
-            call(c, 12);
+            call(c, 11);
         } else if eq(n, "int") && (t == 3 || t == 4) {
             op(c, 0xad);
         } else if eq(n, "float") && t == 1 {
@@ -1646,11 +1668,16 @@ fn ecall(m: M, f: F, n: [byte], args: [int], at: int) -> int {
         } else if eq(n, "float") && t == 3 {
             op(c, 0xb8);
         } else if eq(n, "byte") && t == 1 {
-            call(c, 13);
+            call(c, 12);
         } else if eq(n, "sqrt") && t == 2 {
             op(c, 0x9f);
         } else if eq(n, "bits") && t == 2 {
             op(c, 0xbd);
+        } else if eq(n, "unbits") && t == 1 {
+            op(c, 0xbf);
+        } else if eq(n, "single") && t == 2 {
+            op(c, 0xb6);
+            op(c, 0xbb);
         } else {
             die(417, at, "a conversion not for that type");
         }
@@ -1679,7 +1706,7 @@ fn ecall(m: M, f: F, n: [byte], args: [int], at: int) -> int {
         }
         k = k + 1;
     }
-    call(c, 14 + i);
+    call(c, 13 + i);
     return m.srets[i];
 }
 
@@ -1783,11 +1810,6 @@ fn runtime(m: M) -> [Helper] {
     br(c, 0); end(c); end(c);
     get(c, 0);
     push(out, Helper { params: types(0, 0, 0, 0, 0), results: types(I, 0, 0, 0, 1), locals: types(I, I, I, I, 4), code: c });
-    // nonnull(p) -> p
-    c = new [byte](0);
-    get(c, 0); op(c, 0x45); open(c, 0x04, 0x40); i32c(c, 106); i32c(c, null); call(c, 6); end(c);
-    get(c, 0);
-    push(out, Helper { params: types(I, 0, 0, 0, 1), results: types(I, 0, 0, 0, 1), locals: types(0, 0, 0, 0, 0), code: c });
     // idiv(a, b), irem(a, b)
     let div = message(m, 102);
     let rem = 0;

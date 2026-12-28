@@ -376,6 +376,10 @@ dependencies = [
 [[package]]
 name = "compusophy-seed"
 version = "0.1.0"
+dependencies = [
+ "compusophy-tiny",
+ "compusophy-weave",
+]
 
 [[package]]
 name = "compusophy-sh"

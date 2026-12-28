@@ -12,3 +12,8 @@ repository.workspace = true
 name = "seed"
 
 [dependencies]
+
+[dev-dependencies]
+# Only to hold the node in the seed to the node in Rust, bit for bit: the counts and the weave.
+compusophy-tiny.workspace = true
+compusophy-weave.workspace = true

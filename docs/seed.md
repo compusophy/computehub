@@ -53,7 +53,8 @@ fn main() {
   `break`, `continue`, `return`.
 - **Built in:** `read()` (all of standard input as `[byte]`), `write(bytes)`, `exit(code)`,
   `push(array, value)` (the value made first, then its place), `a.len`, `new [T](n)` (n zeros),
-  the conversions `int(x)`, `float(x)`, `byte(x)`, `bits(x)` (a float's 64 bits) and `sqrt(x)`. A
+  the conversions `int(x)`, `float(x)`, `byte(x)`, `bits(x)` (a float's 64 bits), `unbits(n)` (the
+  float of 64 bits), `single(x)` (rounded to a 32-bit float and back) and `sqrt(x)`. A
   string literal is a `[byte]`; a whole number may be written in hex (`0x7f`, any 64 bits).
 - **A float literal is read exactly**: its digits as one whole number up to 2^53, times or over ten
   to at most 22, which one IEEE operation rounds once. Every compiler of the seed reads it by that
@@ -63,7 +64,9 @@ fn main() {
   with its own code; nothing goes on wrong but clean.
 
 The memory is one heap that only grows: the compiler is a run that ends. The node runs for days,
-so arenas it can reset come with it, not before.
+so arenas it can reset come with it, not before. Until then a program makes its working room once
+and uses it again: the node in the seed, making three arrays for each byte it read, took 5.4
+seconds where making them once takes 1.2, for V8 grew its memory thousands of times.
 
 ## What it is for
 
@@ -96,7 +99,7 @@ weights.
 ## Where it stands
 
 - **2026-12-28: s0 and the machine.** `seed::compile` reads the language above whole and writes a
-  module of a few kilobytes (the runtime is 12 small functions: the heap, arrays, bounds, reading,
+  module of a few kilobytes (the runtime is 10 small functions: the heap, arrays, bounds, reading,
   writing, the coded failures). `seed::machine::run` runs it with fuel. The tests compile and run
   programs that print, loop, call themselves, count the bytes of their input in arrays of structs,
   grow an array to 100,000 bytes as they read, work in floats, and end with each of the ten
@@ -107,16 +110,30 @@ weights.
   **the seed, which optimizes nothing, 350 ms (1.28 times)**; rustc not optimizing 754 ms (2.75
   times). The engine does what an optimizer would, where every value is a local. With the bounds
   check called as a function for every element, the seed took 375 ms; it is written in place now.
-- **2026-12-28: s1, the compiler in the seed itself** (`programs/seed/seed.seed`, 2,018 lines).
-  s0 builds it into a module of 32,852 bytes; that module, given its own source, writes the same
-  32,852 bytes, and what it writes does so again: the seed compiles itself. It does so in the
-  machine and in V8 alike (in V8, 18 ms for its 55 KB of source). It writes what s0 writes for
+- **2026-12-28: s1, the compiler in the seed itself** (`programs/seed/seed.seed`, 2,040 lines).
+  s0 builds it into a module of 39,740 bytes; that module, given its own source, writes the same
+  39,740 bytes, and what it writes does so again: the seed compiles itself. It does so in the
+  machine and in V8 alike (in V8, 15 to 20 ms for its 55 KB of source). It writes what s0 writes for
   every test program, byte for byte, and finds the same fault at the same byte in each of 30
   faulty ones. Three things came into the language for it: whole numbers in hex, `bits`, and float
   literals read exactly; and `push` now makes the value before its place.
-- **A build is a receipt.** s1 builds itself in 64,565,606 units of fuel, the same on every run
+- **A build is a receipt.** s1 builds itself in 62,780,734 units of fuel, the same on every run
   and every device; given one less it stops, and nothing is half built. So work a device does for
   the colony (a build, a run) has a measure no machine's speed changes, and a stranger's claim to
   have done it is checked by doing it again and getting the same bytes for the same fuel: what a
   cooperative where devices earn by the compute they give would count, and how it would trust it.
-- Next: the node in the seed, beginning with what its figure is made of.
+- **2026-12-28: the node in the seed begins** (`programs/seed/node.seed`, 787 lines): its counts
+  (what followed each context of up to six tokens, Witten-Bell down the orders, in 32-bit floats
+  as the Rust's are) and its weave (each row's logarithm over its floor, woven by weights learned
+  as it reads: the floors, the constants, the curvature, the second-order step, the sum row's
+  weights, the digest), with the weave's own `ln` and `exp`. Given the same texts it spends the
+  same bits as the Rust (tiny's counts, the weave crate) and ends with the same digest, to the last
+  bit: in the machine (the test: 2,100 bytes judged, past the 2,000 after which the weights go
+  home) and in V8 (14,000 bytes judged after 280 KB learned). In V8, the best of seven: the Rust,
+  optimized, 1,272 ms; **the seed 1,295 ms**. Its counts are a hash table where Rust's are a B-tree;
+  the weave's arithmetic is the same, operation for operation. For it a struct's field is made
+  sure of in place, as an element was, not by a call: the runtime lost the function for it, s0 and
+  s1 alike, and `unbits` (the float of 64 bits) and `single` (rounded to 32 bits and back, what
+  arithmetic in 32-bit floats keeps) came into the language.
+- Next: the recall in the seed, the node's second row; then the node's whole figure, held to the
+  Rust node's.

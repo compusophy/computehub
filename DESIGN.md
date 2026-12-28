@@ -1912,8 +1912,10 @@ plan"). One question at a time, each step shown before the next is begun, no dep
    machine that runs such a module with fuel. Compiled by it, a sieve of 20 million primes runs in
    V8 1.28 times as long as rustc's optimized build, and in under half the time of rustc's
    unoptimized one: the engine optimizes what keeps its values in locals. Then s1, the compiler written in the
-   seed (2,018 lines): built by s0 it builds itself into the same 32,852 bytes, on the machine and
-   in V8, in 64,565,606 units of fuel every time, a receipt any device can check by building again.
+   seed (2,040 lines): built by s0 it builds itself into the same 39,740 bytes, on the machine and
+   in V8, in 62,780,734 units of fuel every time, a receipt any device can check by building again.
+   Then the node in the seed began: its counts and its weave spend the same bits as the Rust's and
+   end with the same digest, to the last bit, and in V8 read as fast (1,295 ms; the Rust 1,272).
 5. **The computer that is only a node** (below), which the seed is for.
 
 What was here before the plan, some of it built since:
