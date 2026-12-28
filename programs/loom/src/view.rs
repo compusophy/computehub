@@ -775,9 +775,9 @@ impl View {
     }
 }
 
-const WRITES: &str = "Each byte is drawn from what the weave expects next, by the same counts \
-and cards it reads with, the weave going on from where its reading of the held-out text ended: \
-it writes as well as it reads, and no better. It learns from how the text begins, never from \
+const WRITES: &str = "Each byte is drawn from what the weave expects next, by the same counts, \
+cards and recall it reads with, the weave going on from where its reading of the held-out text \
+ended: it writes as well as it reads, and no better. It learns from how the text begins, never from \
 what it draws. Begun as a program can begin, it is held to the language's grammar a byte at a \
 time, never to its meaning.";
 
@@ -850,7 +850,8 @@ const NOTE: &str = "A model no one owns. Every device counts the text it holds, 
 networks that predict the next byte, and tries ways of looking at a text (the word being \
 written, the first word of the line, what this text said before), which it writes as small \
 programs and changes by chance; each is a card. A device reads and writes by a weave of its \
-cards: their chances multiplied, each raised to a weight it learns as it reads. \
+cards and its recall (what followed any run of bytes in all it holds, at any length): their \
+chances multiplied, each raised to a weight it learns as it reads. \
 None is in charge: a device keeps a card, its own or another's, only if its cards' plain mix \
 then reads its held-out text in fewer bits, credits the maker with the bits saved, and tells \
 its links what it kept. Text files in your home folder are read when this opens: what only this device knows.";

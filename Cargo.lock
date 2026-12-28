@@ -282,6 +282,7 @@ dependencies = [
  "compusophy-applang",
  "compusophy-applang-syntax",
  "compusophy-look",
+ "compusophy-recall",
  "compusophy-sha",
  "compusophy-tiny",
  "compusophy-uiwire",
@@ -354,6 +355,13 @@ name = "compusophy-profiles"
 version = "0.1.0"
 dependencies = [
  "compusophy-ui",
+]
+
+[[package]]
+name = "compusophy-recall"
+version = "0.1.0"
+dependencies = [
+ "compusophy-weave",
 ]
 
 [[package]]

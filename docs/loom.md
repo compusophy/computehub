@@ -2004,3 +2004,71 @@ others are nearest to.
 So the others are not to write whole programs. What is left for them is what the two already do in
 parts: to try, each its own way, the one place the device found wrong, where the device can tell at
 once whether it helped; and to show the pages their own devices hold.
+
+## Recall: all a device holds, at every length (2026-12-28)
+
+Step 3 of the plan: a better node. Beside a strong model the node's reader decides what a weak
+device is worth, and a node read with counts of a few bytes back and the twelve cards it keeps:
+what only it holds, which no model was trained on, it saw a little of. Cards are worth a point
+at most to a strong reader (above). So the node now remembers instead (`programs/recall`):
+
+- **Every place of all it learns from, sorted by the text before it, read backwards.** What
+  followed any run of bytes, from one to the longest ever seen before, is one stretch of that
+  array, found by binary search: the last 1 to 48 bytes, the word, the two words before, the
+  line, the line above, the bracket open, the longest run, in all it holds and in the text so far.
+  Beside the runs, small tables of what a run cannot see (the line's indent, the call a word is
+  in, the bytes above). Each sight gives a row; the rows are multiplied, each to a weight chosen
+  by how often its sight was seen and how many kinds followed, learned as it reads.
+- **Its weights are learned before it reads** by reading 64 KB of what it holds again, each chunk
+  as if never seen with all else held: without that, beside the 7B, 18.8% fewer where it now
+  gives 22.1%; a quarter of the seed gains nine tenths of what two rounds over all of it gain.
+- **One row more of the weave.** The mix keeps cards as before; the weave multiplies the counts,
+  the cards and the recall. Never what a stranger gave (a gift's chunks are not recalled), and
+  never what it wrote itself: a byte drawn is read past and no run is matched to it, or the node
+  wrote `label x == x == x == ...` to the end, its own last words being the likeliest.
+- **The same bits on every device**: the weave's own logarithm and exponential, as its gate
+  holds. Built natively over the seed in 3 to 4 seconds on the old laptop, 3.6 MB; only when a
+  reading or a writer needs it, and again only when the text it learns from changes, at most
+  4 MB of it (about 2 seconds a megabyte). The node's figure is kept while what it holds is the
+  same, and a text it writes goes on from where that reading left both weave and recall. The Loom
+  program is 33 KB larger (325 KB). A long run of one byte reads at a quarter of the speed of code.
+
+Measured beside the 7B's recorded chances (no model run): five held-out programs of the seed,
+and two 4 KB chunks of this project's notes the node holds out, so the figures are rough:
+
+| fewer bits than the 7B alone | today's node | with recall | the recall alone |
+|---|---|---|---|
+| programs, the model shown nothing | 17.8% | **21.5%** | 22.1% |
+| programs, shown the seed's nearest pages | 3.0% | **4.0%** | 4.3% |
+| our notes | 2.9% | **3.7%** | 3.8% |
+| our notes, the device holding the rest of the docs too | 2.9% | **4.3%** | 4.8% |
+| our notes, the model shown others of them | 0.05% | **0.3%** | 0.4% |
+| the same, the device holding the rest of the docs | 0.05% | **0.66%** | 0.9% |
+
+And where the 0.5B gate was passed (above), the 72 texts with its real lists: the node alone
+1.102 bits a byte where it was 1.328, the two 0.719 where they were 0.740: **18.1% fewer** than
+the 0.5B alone on the 40 judged texts (15.7% before) and **20.2%** on the 32 tested (16.2%); all 72
+better. On our own notes beside the 0.5B, 4.9% and 6.4% fewer (4.0% and 5.7%). The node's own
+figure on a tab's first window, 1.196 bits a byte where its weave read 1.376; in a browser the
+Loom window read 1.192.
+
+- **The more a device holds, the more it adds**: holding the rest of the docs doubles what the
+  node adds on our notes when the model was shown others of them. That is the thesis's direction:
+  the weak device's gift is its own text, and recall makes the gift grow with the text.
+- **The hard case is still small.** A model shown the nearest pages already holds most of what
+  recall would bring.
+- **Cards add nothing beside a strong model once the node recalls.** The recall alone reads a
+  little better beside the 7B in every case above, the weave with cards a little better alone
+  (1.176 bits a byte to 1.179). One reader is kept for both; giving the pair the recall's row
+  alone is a third of a point, for later.
+- What did not help: joining node and model by weights chosen by how long the run is or by how
+  sure either is; starting the recall's weight in the weave high (the weave finds it within a
+  text); a faster or slower rate for the pair's product.
+
+**Read by a reader who wrote none of it**, with a harness of their own that counts by looking at
+every place (bytes of zero, bytes drawn, the release block size, 48 KB of chunks): no count wrong,
+nothing that sends a person's own text anywhere, nothing that differs between devices. Changed on
+their word: what the recall holds is capped (a person's own files could have made it take a tab
+half a minute), a chunk past the cap no longer drops all after it, writing goes on from the
+reading's recall as it does from its weave, the figure kept is keyed by how much text is judged
+too, and two places are told apart by at most 512 bytes before them (no run longer told anything).

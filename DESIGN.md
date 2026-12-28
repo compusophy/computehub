@@ -1880,8 +1880,14 @@ plan"). One question at a time, each step shown before the next is begun, no dep
    Of 48 programs 36 ran as written and 46 run once mended; no more of them are right (8 pass the
    task's own check, before and after): what was asked is still the model's, or the node's, to know.
    Models do not vote on whole programs: beside a strong one, many weak ones that agree do harm.
-3. **A better node.** Beside a strong model the node's reader decides what a weak device is worth:
-   the lab's best takes 6.2% off the 7B shown the seed, where a node's mix takes 2.9%.
+3. **A better node.** Built (2026-12-28; `docs/loom.md`, "Recall"). Beside a strong model the
+   node's reader decides what a weak device is worth, and the node saw little of what only it
+   holds. Now it remembers all of it, at every length (`programs/recall`): every place of what it
+   learns from, sorted by the text before it, so what followed any run is counted by a binary
+   search; one row more of its weave, never what a stranger gave. Beside the 7B shown nothing
+   21.5% fewer bits where it was 17.8%; shown the seed, 4.0% where 3.0%; beside the 0.5B on 72
+   texts 18 to 20% where 16%. Shown others of the device's own notes, 0.3%, and 0.66% when the
+   device holds the rest of the docs: what a device adds now grows with what it holds.
 4. **The seed: a colony that can build itself.** A swarm runs without its maker, so what it runs
    must one day be made by it too: not the desktop, but the loom's node and a compiler as small
    as Oberon's (about 2,900 lines), written in a language it compiles itself, ours, with nothing

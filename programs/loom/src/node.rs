@@ -36,16 +36,20 @@
 //!
 //! **The mix keeps; the weave reads.** All of the above is by the plain mix of the node's
 //! counts and cards ([`mix`]): what it keeps, whom it credits, what it tells. What it reads
-//! and writes by is a weave of the same ([`weave`]): their chances multiplied, each raised to
-//! a weight it learns as it reads. Its figure is the bits that weave spends on the judged
-//! text ([`Node::reading`]), read from the same start every time, so that it is made of what
-//! the node holds now and nothing else. Its ways of looking read that text by counts no gift
-//! is in, as the mix's do ([`Kept`]); only its counts' row knows the gifts kept, which the
-//! gift rule holds to a tenth ([`ALL`]).
+//! and writes by is a weave of the same and one row more ([`weave`]): their chances multiplied,
+//! each raised to a weight it learns as it reads. The row more is its recall ([`recall`]): all
+//! the text it learns from, indexed so that what followed any run of bytes, of any length, is
+//! counted, never what a stranger gave ([`Node::held`]). Its figure is the bits that weave
+//! spends on the judged text ([`Node::reading`]), read from the same start every time, so that
+//! it is made of what the node holds now and nothing else. Its ways of looking read that text
+//! by counts no gift is in, as the mix's do ([`Kept`]); only its counts' row knows the gifts
+//! kept, which the gift rule holds to a tenth ([`ALL`]).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use look::Look;
+use recall::{Held, Recall};
 use tiny::{Config, Model, Ngram, Rng, Trainer};
 use weave::{Learned, Rows, Weave};
 
@@ -58,6 +62,9 @@ use crate::{VOCAB, mix};
 
 /// The least part of its bits a card must save to be kept.
 pub const MARGIN: f64 = 0.002;
+/// The most bytes a node's recall holds: indexing all of it takes about 2 seconds a megabyte on
+/// an old laptop, natively.
+pub const RECALLED: usize = 4 << 20;
 /// The steps a line may train with nothing kept before it is dropped.
 pub const RIPEN: usize = 600;
 /// The bytes of held-out text a given text is judged by: all a node holds out to judge by, up
@@ -303,6 +310,11 @@ pub struct Node {
     found: usize,
     rng: Rng,
     threads: usize,
+    /// What it learns from, as its recall holds it, by the names of the chunks it holds; and
+    /// its last figure, with its recall as the reading left it, made again only when what it
+    /// holds changed ([`Node::key`]).
+    recall: Option<(u64, Rc<Held>)>,
+    last: Option<(Reading, Recall)>,
 }
 
 impl Node {
@@ -337,6 +349,8 @@ impl Node {
             found: 0,
             rng: Rng::new(seed),
             threads,
+            recall: None,
+            last: None,
         }
     }
 
@@ -478,35 +492,89 @@ impl Node {
         order
     }
 
+    /// The rows this node's weave multiplies: its counts', each card's it keeps, and its
+    /// recall's.
+    pub(crate) fn rows(&self) -> usize {
+        2 + self.kept.len()
+    }
+
+    /// What its recall holds: every chunk it learns from but those only a gift brought (what a
+    /// stranger gave is never recalled), in their names' order, as many as [`RECALLED`] bytes
+    /// hold. Made again only when those change: indexing them and reading some of them again to
+    /// learn its weights takes seconds.
+    pub fn held(&mut self) -> Rc<Held> {
+        let gifted: BTreeSet<u64> = self.gifts.values().flatten().copied().collect();
+        let own = |n: &&u64| !gifted.contains(*n) || self.own_too.contains(*n);
+        let mut names: Vec<u64> = self.learn.iter().filter(own).copied().collect();
+        names.sort_unstable();
+        let mut room = RECALLED;
+        names.retain(|n| {
+            let len = self.tape.chunks[n].len() + 1;
+            let fits = len <= room;
+            room -= if fits { len } else { 0 };
+            fits
+        });
+        let key = names.iter().fold(0xcbf2_9ce4_8422_2325, |k, n| fnv(k, *n));
+        if let Some((had, held)) = &self.recall {
+            if *had == key {
+                return held.clone();
+            }
+        }
+        let chunks: Vec<&[u8]> = names.iter().map(|n| &self.tape.chunks[n][..]).collect();
+        let held = Rc::new(Held::new(&chunks));
+        self.recall = Some((key, held.clone()));
+        held
+    }
+
     /// This node's figure: the bits its weave spends on the judged text, given its counts'
-    /// row and then each card's, in their names' order, before each byte, and learning from
-    /// each byte as it comes (see the top). The weave begins at its fixed start, the chunks
-    /// go in their names' order, and nothing of it is kept: it is made of what the node holds
-    /// now. Its ways of looking read by the counts no gift is in, its networks a context at a
-    /// time, as the chances it keeps cards by are made.
+    /// row, then each card's in their names' order, then its recall's, before each byte, and
+    /// learning from each byte as it comes (see the top). The weave and the recall begin at
+    /// their fixed starts, the chunks go in their names' order, and nothing of it is kept: it is
+    /// made of what the node holds now (the last is given again while that is so). Its ways of
+    /// looking read by the counts no gift is in, its networks a context at a time, as the
+    /// chances it keeps cards by are made.
     pub fn reading(&mut self) -> Reading {
         self.settle();
         let key = self.key();
-        let (bits, weave) = self.follow(&self.judge, |_, _| ());
+        if let Some(last) = self.last.as_ref().filter(|r| r.0.key == key) {
+            return last.0.clone();
+        }
+        let held = self.held();
+        let (bits, weave, recall) = self.follow(&self.judge, &held, |_, _| ());
         let (digest, learned) = (weave.digest(), weave.learned());
-        Reading { bits, bytes: self.own.len(), digest, key, learned }
+        let reading = Reading { bits, bytes: self.own.len(), digest, key, learned };
+        self.last = Some((reading.clone(), recall));
+        reading
     }
 
-    /// Reads `windows` by the weave, from its fixed start, as judging writers' rows give them:
-    /// `row` is given each byte's window and the weave's row before it. The bits spent, and the
-    /// weave as it ended.
-    fn follow(&self, windows: &[Vec<u32>], mut row: impl FnMut(usize, &[f64])) -> (f64, Weave) {
-        let (mut weave, mut bits) = (Weave::new(1 + self.kept.len()), 0.0);
+    /// The recall as this node's reading of what it holds now left it, if that is `reading`.
+    pub(crate) fn recall_after(&self, reading: &Reading) -> Option<Recall> {
+        let last = self.last.as_ref().filter(|r| r.0 == *reading && reading.key == self.key());
+        last.map(|r| r.1.clone())
+    }
+
+    /// Reads `windows` by the weave and a recall of `held`, from their fixed starts, as judging
+    /// writers' rows give them: `row` is given each byte's window and the weave's row before it.
+    /// The bits spent, and the weave and the recall as they ended.
+    fn follow(
+        &self,
+        windows: &[Vec<u32>],
+        held: &Rc<Held>,
+        mut row: impl FnMut(usize, &[f64]),
+    ) -> (f64, Weave, Recall) {
+        let (mut weave, mut bits) = (Weave::new(self.rows()), 0.0);
+        let mut recall = Recall::new(held.clone());
         for (i, w) in windows.iter().enumerate() {
-            let mut judging = self.judging(w);
+            let mut judging = self.judging(w, recall);
             for &t in w.get(1..).unwrap_or(&[]) {
                 row(i, weave.chances(Rows::dense(judging.each())));
                 bits += weave.came(t as u8);
                 judging.step(t as u8);
             }
             weave.end();
+            recall = judging.into_parts().1;
         }
-        (bits, weave)
+        (bits, weave, recall)
     }
 
     /// Whether the chunk `name` is of the text every device has.
@@ -517,20 +585,21 @@ impl Node {
     /// For each of `windows` in turn, the bits this node's weave spends on it, carried from
     /// window to window from its fixed start, and the bits its plain mix spends, from fresh at
     /// each: as a live writer reads them (every way of looking by all the text the node
-    /// learns from, gifts too). For the lab and tests; each window begins with an end token,
+    /// learns from, gifts too; its recall never holds a gift). For the lab and tests; each window begins with an end token,
     /// as [`Tape::texts`] gives them.
     pub fn reads_of(&mut self, windows: &[Vec<u32>]) -> Vec<(f64, f64)> {
         self.settle();
-        let mut weave = Weave::new(1 + self.kept.len());
+        let held = self.held();
+        let (mut weave, mut recall) = (Weave::new(self.rows()), Recall::new(held));
         let mut out = Vec::with_capacity(windows.len());
         for w in windows {
-            let mut writer = self.writer_with(weave);
+            let mut writer = self.live(weave, recall);
             let mut read = (0.0, 0.0);
             for &t in w.iter().skip(1) {
                 let (woven, mixed) = writer.read(t as u8);
                 read = (read.0 + woven, read.1 + mixed);
             }
-            weave = writer.into_weave();
+            (weave, recall) = writer.into_parts();
             out.push(read);
         }
         out
@@ -540,13 +609,15 @@ impl Node {
     /// gives before it comes, read as its figure is. For the lab.
     pub fn rows_of(&mut self, windows: &[Vec<u32>], row: impl FnMut(usize, &[f64])) {
         self.settle();
-        self.follow(windows, row);
+        let held = self.held();
+        self.follow(windows, &held, row);
     }
 
     /// What this node's reading is made of, as one number (FNV-1a): the cards it keeps, in
     /// their names' order, each with the cards whose lent counts it holds; the names of the
-    /// chunks it holds; the gifts it keeps; which of their chunks are its own too; and the
-    /// texts lent it. Two nodes with one key make the same reading: so a writer begins where
+    /// chunks it holds; the gifts it keeps; which of their chunks are its own too; the texts
+    /// lent it; and how much held-out text it judges by. Two nodes with one key make the same
+    /// reading: so a writer begins where
     /// a reading of the same key ended ([`Node::writer_from`]), and the open node's reading is
     /// made only when its key changed ([`crate::member`]).
     pub fn key(&self) -> u64 {
@@ -565,6 +636,7 @@ impl Node {
         parts.extend(&self.own_too);
         parts.push(self.lent.len() as u64);
         parts.extend(self.lent.iter().map(|t| crate::tape::name(t)));
+        parts.push(self.limits.judge as u64);
         parts.into_iter().fold(0xcbf2_9ce4_8422_2325, fnv)
     }
 

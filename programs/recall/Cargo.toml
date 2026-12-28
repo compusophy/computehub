@@ -1,0 +1,15 @@
+[package]
+name = "compusophy-recall"
+description = "compusophyOS's recall: how a node of the loom remembers. Every place of the text a device holds, sorted by what stands before it, so that what followed any run of bytes, of any length, is counted by a binary search; a few small tables of words, lines and brackets; joined by a product whose weights are learned as it reads. Its floats are the weave's (fx), so the same text gives the same chances on every device."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "recall"
+
+[dependencies]
+compusophy-weave.workspace = true

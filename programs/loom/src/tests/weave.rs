@@ -28,10 +28,12 @@ fn judged(node: &Node) -> Vec<Vec<u32>> {
 
 /// The bits a product of `node`'s judging rows spends on what it judges, each row raised to
 /// the same weight (one over their number), learning nothing.
-fn equal_product(node: &Node) -> f64 {
+fn equal_product(node: &mut Node) -> f64 {
+    let held = node.held();
+    let node = &*node;
     let mut bits = 0.0;
     for w in &judged(node) {
-        let mut j = node.judging(w);
+        let mut j = node.judging(w, recall::Recall::new(held.clone()));
         for &t in &w[1..] {
             let rows = j.each().to_vec();
             let n = rows.len() / VOCAB;
@@ -52,7 +54,7 @@ fn the_weave_reads_in_fewer_bits_than_the_mix() {
     let mut node = named_node();
     let (mix, bytes) = node.bits();
     let reading = node.reading();
-    let product = equal_product(&node);
+    let product = equal_product(&mut node);
     // (0.789 of the mix's bits, and 0.567 of a product's whose weights learn nothing.)
     assert_eq!(reading.bytes, bytes);
     assert!(reading.bits <= 0.9 * mix, "{} against the mix's {mix}", reading.bits);
@@ -76,13 +78,16 @@ fn the_judged_rows_are_the_rows_a_writer_makes_where_no_gift_is() {
         node.bits();
         node
     };
-    let node = build(true);
+    let mut node = build(true);
+    let held = node.held();
     let here = node.kept.iter().filter(|k| k.card.look().is_some_and(|l| l.here)).count();
     assert!(here >= 2 && node.kept.iter().any(|k| k.card.net().is_some()));
     let net = 1 + node.order().iter().position(|&i| node.kept[i].card.net().is_some()).unwrap();
     let (mut bytes, mut worst) = (0, 0.0f32);
     for w in &judged(&node) {
-        let (mut judging, mut live) = (node.judging(w), node.live(Weave::new(1)));
+        let recall = || recall::Recall::new(held.clone());
+        let (mut judging, mut live) =
+            (node.judging(w, recall()), node.live(Weave::new(1), recall()));
         for &t in &w[1..] {
             let (a, b) = (judging.each().to_vec(), live.each().to_vec());
             for (r, (a, b)) in a.chunks_exact(VOCAB).zip(b.chunks_exact(VOCAB)).enumerate() {
@@ -104,12 +109,13 @@ fn the_judged_rows_are_the_rows_a_writer_makes_where_no_gift_is() {
     // text to text, to the last bit, and what the lab's reads say.
     let mut node = build(false);
     let reading = node.reading();
-    let mut weave = Weave::new(1 + node.kept.len());
+    let held = node.held();
+    let (mut weave, mut recall) = (Weave::new(node.rows()), recall::Recall::new(held));
     let mut bits = 0.0;
     for w in &judged(&node) {
-        let mut writer = node.writer_with(weave);
+        let mut writer = node.live(weave, recall);
         w[1..].iter().for_each(|&t| bits += writer.read(t as u8).0);
-        weave = writer.into_weave();
+        (weave, recall) = writer.into_parts();
     }
     assert_eq!(bits.to_bits(), reading.bits.to_bits());
     let windows = judged(&node);
@@ -157,8 +163,9 @@ fn a_gift_moves_the_weave_little_more_than_the_counts() {
     use crate::node::Taken;
     // Honest gifts: apps of the kind every device reads, which teach the counts something of
     // the judged text. What the weave reads it at moves by little more than what the counts
-    // alone read it at, and by less than a writer's weave does, whose ways of looking read
-    // the gifts too (on the same rows the two read alike to the last bit: see above).
+    // alone read it at (the recall holds no gift); and a writer's weave, whose ways of looking
+    // read the gifts too, reads otherwise than the figure, where before the gifts the two read
+    // alike to the last bit (see above).
     let mut node = Node::new("n", Limits { keep: 6, ..LIMITS }, 3, 1);
     node.looks = true;
     (0..100).for_each(|i| node.learn_public(&named(i)));
@@ -172,13 +179,16 @@ fn a_gift_moves_the_weave_little_more_than_the_counts() {
     let (read2, counts2, by_all2) = (node.reading().bits, node.counts_bits(), live(&mut node));
     let (moved, by_counts) = ((read2 - read) / read, (counts2 - counts) / counts);
     let by_writer = (by_all2 - by_all) / by_all;
-    // (Fifteen kept: the weave's bits 3.71% fewer, the counts' 2.41%: 1.54 times; a writer's
-    // weave, 4.52% fewer.)
+    // (Fifteen kept: the counts' bits 2.41% fewer; the weave's 1.88% more, a writer's 1.36%
+    // more. These texts are made of a few words over and over, and the recall reads them at
+    // 0.31 bits a byte, so the weave is the recall's but for a little: a counts' row that knows
+    // more of what the recall knows already only takes from it.)
     println!("{kept} gifts kept: the weave moved {moved}, the counts {by_counts}");
     println!("a writer's weave moved {by_writer}");
     assert!(kept >= 4 && by_counts.abs() > 0.002, "{kept} kept, the counts moved {by_counts}");
     assert!(moved.abs() <= 2.0 * by_counts.abs() + 0.002, "{moved} against {by_counts}");
-    assert!(by_writer.abs() > moved.abs() + 0.004, "{by_writer} against {moved}");
+    assert!((by_all - read).abs() <= 1e-9 * read, "{by_all} against {read}");
+    assert!((by_all2 - read2).abs() > 1e-4 * read2, "{by_all2} against {read2}");
 }
 
 #[test]

@@ -312,7 +312,9 @@ done
 #    no clock, and no dependency at all. A square root, a floor, a maximum and the like are
 #    rounded by IEEE alone, and allowed. Whole-line `//` comments and the tests (tests.rs)
 #    are not scanned. The gate is first tried on a line of each kind it refuses, every one
-#    of which it must refuse, and on lines the weave writes, none of which it may.
+#    of which it must refuse, and on lines the weave writes, none of which it may. The recall
+#    (programs/recall) gives the weave a row, so the same holds for it: its floats are the
+#    weave's, and the weave is the one crate it takes.
 if [ -d programs/weave/src ]; then
   floats='ln|log|log2|log10|ln_1p|exp|exp2|exp_m1|powf|powi|cbrt|hypot|sin|cos|tan|sin_cos'
   floats="$floats|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|gamma|ln_gamma|erf|erfc"
@@ -337,16 +339,23 @@ if [ -d programs/weave/src ]; then
     printf '%s\n' "$missed" "$wrong" | grep .
     fail=1
   fi
-  hits=$(find programs/weave/src -name '*.rs' ! -name tests.rs -print0 | sort -z |
+  hits=$(find programs/weave/src programs/recall/src -name '*.rs' ! -name tests.rs -print0 | sort -z |
     xargs -0 awk "$comment $refused"' { print FILENAME ":" FNR ": " $0 }')
   if [ -n "$hits" ]; then
-    echo "FAIL: the weave's floats are its own (programs/weave):"
+    echo "FAIL: the weave's floats are its own (programs/weave, programs/recall):"
     echo "$hits"
     fail=1
   fi
   deps=$(grep -nE '^[[:space:]]*(\[([^]]*\.)?(dev-|build-)?dependencies(\.[^]]*)?\]|(dev-|build-)?dependencies\.)' programs/weave/Cargo.toml)
   if [ -n "$deps" ]; then
     echo "FAIL: programs/weave takes no dependency:"
+    echo "$deps"
+    fail=1
+  fi
+  deps=$(awk '/^[[:space:]]*\[/ { s = ($0 ~ /dependencies/); next } s && !/^[[:space:]]*(#|$)/' \
+    programs/recall/Cargo.toml | grep -vx 'compusophy-weave.workspace = true')
+  if [ -n "$deps" ]; then
+    echo "FAIL: programs/recall takes no dependency but the weave:"
     echo "$deps"
     fail=1
   fi

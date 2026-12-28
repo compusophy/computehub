@@ -43,6 +43,7 @@ members = [
     "programs/circles",
     "programs/look",
     "programs/weave",
+    "programs/recall",
     "programs/loom",
     "programs/clock",
     "programs/sha",
@@ -119,6 +120,7 @@ compusophy-fractal = { path = "programs/fractal", version = "0.1.0" }
 compusophy-circles = { path = "programs/circles", version = "0.1.0" }
 compusophy-look = { path = "programs/look", version = "0.1.0" }
 compusophy-weave = { path = "programs/weave", version = "0.1.0" }
+compusophy-recall = { path = "programs/recall", version = "0.1.0" }
 compusophy-loom = { path = "programs/loom", version = "0.1.0" }
 compusophy-clock = { path = "programs/clock", version = "0.1.0" }
 compusophy-sha = { path = "programs/sha", version = "0.1.0" }
@@ -185,6 +187,13 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.compusophy-weave]
+opt-level = 3
+
+# Recall looks every byte up in all a node holds, and reads some of it again before it reads.
+[profile.dev.package.compusophy-recall]
+opt-level = 3
+
+[profile.release.package.compusophy-recall]
 opt-level = 3
 
 # applang's interpreter and what drives it (its front end and budgets, the probe, the smoke

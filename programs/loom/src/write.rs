@@ -10,10 +10,12 @@
 //! them by, is beside it ([`Writer::mixed`]).
 //!
 //! A writer's rows are the node's counts' and then each card's it keeps, in their names'
-//! order ([`Node::order`]). A judging writer (`Node::judging`) reads a text the node judges
-//! by with the rows its figure is read by ([`Node::reading`]): its ways of looking by the
-//! counts no gift is in, its networks a context block at a time.
+//! order ([`Node::order`]), and last its recall's, which only the weave reads. A judging writer
+//! (`Node::judging`) reads a text the node judges by with the rows its figure is read by
+//! ([`Node::reading`]): its ways of looking by the counts no gift is in, its networks a context
+//! block at a time.
 
+use recall::Recall;
 use tiny::{Acts, EOS, Model, Rng};
 use weave::{Rows, Weave};
 
@@ -58,14 +60,17 @@ pub struct Writer<'a> {
     pens: Vec<Pen<'a>>,
     /// The mix's weights, as [`mix`] moves them: the node's counts first, then each card.
     weights: Vec<f64>,
-    /// Each one's chance for every next token, a row of [`VOCAB`] each, and what each way of
-    /// looking saw, for the place the text stands at (none: not worked out yet).
+    /// Each one's chance for every next token, a row of [`VOCAB`] each (the counts, each card,
+    /// the recall), and what each way of looking saw, for the place the text stands at (none:
+    /// not worked out yet).
     rows: Vec<f32>,
     sights: Vec<u64>,
     fresh: bool,
     /// The node's weave, as it reads the text; and whether it was given this place's rows.
     weave: Weave,
     woven: bool,
+    /// The node's recall, as it reads the text.
+    recall: Recall,
     /// The text a judging writer reads, known whole.
     given: Option<&'a [u32]>,
 }
@@ -92,48 +97,55 @@ impl Node {
         self.order().into_iter().map(pen).collect()
     }
 
-    /// A live writer at the start of a text, reading and writing by `weave` (the node
-    /// settled).
-    pub(crate) fn live(&self, weave: Weave) -> Writer<'_> {
-        Writer::new(self, self.pens(false), weave, None)
+    /// A live writer at the start of a text, reading and writing by `weave` and `recall` (the
+    /// node settled).
+    pub(crate) fn live(&self, weave: Weave, recall: Recall) -> Writer<'_> {
+        Writer::new(self, self.pens(false), weave, recall, None)
     }
 
     /// A judging writer: one that reads `window` (a text this node judges by: an end token,
-    /// then its bytes) with the rows its figure is read by ([`Node::reading`]). It moves no
-    /// weights: it is stepped along the text ([`Writer::step`]) and asked for its rows.
-    pub(crate) fn judging<'a>(&'a self, window: &'a [u32]) -> Writer<'a> {
-        Writer::new(self, self.pens(true), Weave::new(0), Some(window))
+    /// then its bytes) with the rows its figure is read by ([`Node::reading`]), its recall going
+    /// on from `recall`. It moves no weights of the mix: it is stepped along the text
+    /// ([`Writer::step`]) and asked for its rows.
+    pub(crate) fn judging<'a>(&'a self, window: &'a [u32], recall: Recall) -> Writer<'a> {
+        Writer::new(self, self.pens(true), Weave::new(0), recall, Some(window))
     }
 
-    /// A writer of this node's weave, at the start of a text, the weave at its fixed start.
+    /// A writer of this node's weave, at the start of a text, the weave and the recall at their
+    /// fixed starts.
     pub fn writer(&mut self) -> Writer<'_> {
         self.settle();
-        let rows = 1 + self.kept.len();
-        self.live(Weave::new(rows))
+        let recall = Recall::new(self.held());
+        self.live(Weave::new(self.rows()), recall)
     }
 
     /// A writer whose weave begins where `reading` ended, if that was this node's reading of
     /// what it holds now (the same [`Node::key`]: not another node's, though it keep the same
     /// cards, nor one made before this node learned, kept, let go or was given anything);
-    /// else at its fixed start, as [`Node::writer`]'s.
+    /// else at its fixed start, as [`Node::writer`]'s. Its recall goes on likewise from where
+    /// that reading left it, if this node made it last.
     pub fn writer_from(&mut self, reading: &Reading) -> Writer<'_> {
         self.settle();
         let weave = match reading.key == self.key() {
             true => Weave::from(&reading.learned),
-            false => Weave::new(1 + self.kept.len()),
+            false => Weave::new(self.rows()),
         };
-        self.live(weave)
-    }
-
-    /// A writer at the start of a text whose weave goes on from `weave`.
-    pub(crate) fn writer_with(&mut self, weave: Weave) -> Writer<'_> {
-        self.settle();
-        self.live(weave)
+        let recall = match self.recall_after(reading) {
+            Some(recall) => recall,
+            None => Recall::new(self.held()),
+        };
+        self.live(weave, recall)
     }
 }
 
 impl<'a> Writer<'a> {
-    fn new(node: &'a Node, pens: Vec<Pen<'a>>, weave: Weave, given: Option<&'a [u32]>) -> Self {
+    fn new(
+        node: &'a Node,
+        pens: Vec<Pen<'a>>,
+        weave: Weave,
+        recall: Recall,
+        given: Option<&'a [u32]>,
+    ) -> Self {
         let n = pens.len() + 1;
         Writer {
             node,
@@ -142,10 +154,11 @@ impl<'a> Writer<'a> {
             sights: vec![0; pens.len()],
             pens,
             weights: vec![1.0 / n as f64; n],
-            rows: vec![0.0; n * VOCAB],
+            rows: vec![0.0; (n + 1) * VOCAB],
             fresh: false,
             weave,
             woven: false,
+            recall,
             given,
         }
     }
@@ -160,7 +173,11 @@ impl<'a> Writer<'a> {
         if self.fresh {
             return;
         }
-        let (base, rest) = self.rows.split_at_mut(VOCAB);
+        let (rest, recall) = self.rows.split_at_mut(self.pens.len() * VOCAB + VOCAB);
+        let p = self.recall.chances();
+        recall.iter_mut().zip(p).for_each(|(o, p)| *o = (*p as f32).max(LEAST));
+        recall[VOCAB - 1] = LEAST;
+        let (base, rest) = rest.split_at_mut(VOCAB);
         self.node.counts.spread(&self.tokens, base);
         base.iter_mut().for_each(|p| *p = p.max(LEAST));
         let pens = self.pens.iter_mut().zip(rest.chunks_exact_mut(VOCAB));
@@ -199,9 +216,10 @@ impl<'a> Writer<'a> {
     }
 
     /// The chance each one gives every next token, where the text stands: the node's counts
-    /// first, then each card it keeps in their names' order, a row of [`VOCAB`] each (the 256
-    /// bytes, then the end of the text). What the mix and the weave are made of, and what
-    /// `lab`'s `strong` joins by other rules.
+    /// first, then each card it keeps in their names' order, then its recall, a row of [`VOCAB`]
+    /// each (the 256 bytes, then the end of the text, which the recall gives none). What the
+    /// weave is made of, and but the last the mix, and what `lab`'s `strong` joins by other
+    /// rules.
     pub fn each(&mut self) -> &[f32] {
         self.look();
         &self.rows
@@ -251,7 +269,7 @@ impl<'a> Writer<'a> {
         self.weave_here();
         let bits = self.weave.wrote(byte);
         self.mix(byte);
-        self.step(byte);
+        self.go(byte, false);
         bits
     }
 
@@ -278,10 +296,21 @@ impl<'a> Writer<'a> {
         -all.log2()
     }
 
-    /// `byte` is the next byte: the text and every way of looking go on past it, and nothing
-    /// else moves (a judging writer is stepped so).
+    /// `byte` is the next byte, given: the text, every way of looking and the recall go on past
+    /// it, the recall learning from it, and nothing else moves (a judging writer is stepped so).
     pub(crate) fn step(&mut self, byte: u8) {
+        self.go(byte, true);
+    }
+
+    /// `byte` is the next byte: the text, every way of looking and the recall go on past it, the
+    /// recall learning from it if it was `given`.
+    fn go(&mut self, byte: u8, given: bool) {
         self.look();
+        if given {
+            self.recall.came(byte)
+        } else {
+            self.recall.wrote(byte)
+        }
         self.text.push(byte);
         self.tokens.push(u32::from(byte));
         for (pen, sight) in self.pens.iter_mut().zip(&self.sights) {
@@ -295,10 +324,11 @@ impl<'a> Writer<'a> {
         (self.fresh, self.woven) = (false, false);
     }
 
-    /// The text ended: the weave as it stands, for the next text to go on from.
-    pub(crate) fn into_weave(mut self) -> Weave {
+    /// The text ended: the weave and the recall as they stand, for the next text to go on from.
+    pub(crate) fn into_parts(mut self) -> (Weave, Recall) {
         self.weave.end();
-        self.weave
+        self.recall.end();
+        (self.weave, self.recall)
     }
 
     /// The weave as it stands.

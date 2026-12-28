@@ -7,7 +7,9 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
+use std::rc::Rc;
 
+use recall::Recall;
 use weave::{Rows, Weave};
 
 use crate::Node;
@@ -144,6 +146,7 @@ fn kind(node: &Node, name: u64) -> usize {
 #[derive(Default)]
 pub struct Reader {
     weave: Option<(Vec<u64>, Weave)>,
+    recall: Option<Recall>,
     pair: Pair,
 }
 
@@ -151,14 +154,16 @@ impl Reader {
     /// What `text` cost, read beside `lists` (none: they do not fit it).
     pub fn read(&mut self, node: &mut Node, text: &[u8], lists: &Lists) -> Option<Bits> {
         node.settle();
+        let held = node.held();
         let node = &*node;
-        // (Of other cards than before, the weave begins anew.)
+        // (Of other cards than before, the weave begins anew; of other text held, the recall.)
         let cards: Vec<u64> = node.kept.iter().map(|k| k.name).collect();
         let same = self.weave.take().filter(|w| w.0 == cards);
-        let new = || (cards, Weave::new(1 + node.kept.len()));
+        let new = || (cards, Weave::new(node.rows()));
         let (_, weave) = self.weave.insert(same.unwrap_or_else(new));
+        let recall = self.recall.take().filter(|r| Rc::ptr_eq(r.held(), &held));
         let window = tokens(text);
-        let mut judging = node.judging(&window);
+        let mut judging = node.judging(&window, recall.unwrap_or_else(|| Recall::new(held)));
         let bits = self.pair.read(text, lists, |at, row| {
             if let Some(&before) = at.checked_sub(1).and_then(|at| text.get(at)) {
                 weave.came(before);
@@ -168,8 +173,10 @@ impl Reader {
         });
         if let Some(&last) = text.last().filter(|_| bits.is_ok()) {
             weave.came(last);
+            judging.step(last);
         }
         weave.end();
+        self.recall = Some(judging.into_parts().1);
         bits.ok()
     }
 }

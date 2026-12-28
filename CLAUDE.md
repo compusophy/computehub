@@ -127,6 +127,7 @@ programs/    wasm32-wasip1 programs (dist/bin/), app language, dev crates
              models (reading, writing, mending what they wrote), its window
   look/      its cards that are programs: their language, machine, dice
   weave/     how a node reads: its cards' chances woven, weights learned
+  recall/    how a node remembers: what followed any run of all it holds, by an index
   clock/     the fractal shown: a face, a grandfather clock holding one, a shop
   terminal/  the Terminal; vt/ term/: its parser, screen model
   sh/ agent/ shell: editor, commands, jobs; AI coder
