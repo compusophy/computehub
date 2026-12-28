@@ -1941,21 +1941,23 @@ tokens the writing took, and none that does all it was asked: that is not someth
 Of the 20 that something was wrong with, 12 came out with nothing wrong, 3 better, 3 as they were,
 and 2 still do not run (one divides by a box nobody has typed in, the other shows nothing).
 
-**A weaker model beside it adds nothing yet.** 18 of those 20, mended by several at once:
+**A second model beside it adds nothing yet.** 18 of those 20, mended by several at once:
 
-| | the 3B | and a 0.5B | two devices with the 3B |
+| | the 3B | and a 0.5B | two servers with the 3B |
 |---|---|---|---|
-| nothing wrong any more, of 18 | 11 | 11 | |
-| the same, of the first 9 | 6 | 6 | 6 |
-| tries, tokens (18) | 51, 3,679 | 114, 9,791 | |
-| tries, tokens (9) | 15, 1,023 | 34, 2,687 | 20, 1,167 |
+| nothing wrong any more, of 18 | 11 | 11 | 11 |
+| tries | 51 | 114 | 61 |
+| tokens written | 3,679 | 9,791 | 4,031 |
 
-Not one piece the 0.5B wrote was kept. (The two elevens differ in two programs, one each way, both
-by pieces of the 3B, which are not the same each time.) Two devices with one model mend as many,
-sooner: the 9 took 963 seconds, not 1,398, on a PC that did other work too. So this shows that any
-number of models can be at one program, none told what another does, with no harm seen, and that a
-second equal device saves time. It does not show that a weak model adds: what a weak device adds
-here is still the pages, the language and the run, which are not a model's.
+Not one piece the 0.5B wrote was kept. (The first two elevens differ in two programs, one each way,
+both by pieces of the 3B, which are not the same each time.) Nor is a second 3B shown to save time:
+with nothing else running, five of the programs took one server 357 seconds and two 427, for both
+were on one PC, and most of that is a model reading the pages it is shown, which each has to do. Two
+real devices would not slow each other; how much sooner they would be is not measured. So this shows
+that any number of models can be at one program, none told what another does, with no harm seen. It
+does not show that another adds: what a weak device adds here is still the pages, the language and
+the run, which are not a model's. (The message of the commit that built this, `6fd1f91`, says two
+devices took fewer seconds. That was measured while the PC did other work, and is wrong.)
 
 **Tried in three linked tabs**, two of them each with a 0.5B on this PC's processor. Begun with a
 label that calls `milk(goats)`, a function nobody wrote: the two wrote on, the device ran it ("there is
