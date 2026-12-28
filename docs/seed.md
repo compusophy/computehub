@@ -1,0 +1,96 @@
+# The seed: a colony that can build itself (2026-12-28)
+
+Step 4 of the plan (DESIGN.md, "What is next"). A swarm runs without its maker, so what it runs must
+one day be made by it too. Not the desktop: the loom's node, and a compiler small enough for one
+reader to hold whole (Wirth's Oberon compiler is 2,873 lines and builds itself in seconds), written
+in a language that compiler compiles, with nothing depended on.
+
+## What decided it
+
+- **No optimizer costs 8.4 times; the lightest costs 1.14.** The node with its recall, natively on
+  the old laptop: 199 µs a byte as it ships, 1,680 built by rustc with no optimizer, 227 with its
+  lightest level. Most of the 8.4 is rustc keeping every value in memory when it does not optimize.
+- **So the seed compiles to wasm first.** A wasm function's locals are values the engine keeps in
+  registers: every browser compiles wasm again, and allocates registers, folds and inlines as it
+  does. A compiler that keeps each variable in a local, and nothing in memory that need not be,
+  gets most of what an optimizer gives from the engine that runs it. A second backend, x86-64, comes
+  for the computer that is only a node (docs/node-os.md), after the first is proved.
+- **The same bytes everywhere is already true of the OS** (tools/same): this PC's build and
+  Vercel's agree in all 31 files. The seed keeps that from the first line: no clock, no hash order,
+  no machine's path in what it writes; the same source gives the same module on every device.
+
+## The language, v0
+
+Small, so that the compiler is small; plain to anyone who reads Rust or C; and enough for the two
+programs it must hold: its own compiler, and the node.
+
+```text
+struct Tok { kind: int, at: int, len: int }
+
+fn digits(n: int) -> int {
+    let d = 1;
+    while n >= 10 {
+        n = n / 10;
+        d = d + 1;
+    }
+    return d;
+}
+
+fn main() {
+    let text = read();
+    let toks = new [Tok](0);
+    push(toks, Tok { kind: 1, at: 0, len: text.len });
+    if digits(toks[0].len) > 3 {
+        write("a long text\n");
+    }
+}
+```
+
+- **Types:** `int` (64 bits, wrapping), `float` (64-bit IEEE), `byte`, `bool`, arrays `[T]` that
+  grow (`push`), and structs, which are always reached by reference. No generics, traits, closures
+  or modules in v0.
+- **Statements:** `let`, assignment (to a local, an element, a field), `if`/`else`, `while`,
+  `break`, `continue`, `return`.
+- **Built in:** `read()` (all of standard input as `[byte]`), `write(bytes)`, `exit(code)`,
+  `push(array, value)`, `a.len`, `new [T](n)` (n zeros), the conversions `int(x)`, `float(x)`,
+  `byte(x)`, and `sqrt(x)`. A string literal is a `[byte]`.
+- **Every failure is coded** (the constitution's rule 7): an index out of bounds, a division by
+  zero, a float that does not fit an int, memory exhausted and fuel spent each stop the program
+  with its own code; nothing goes on wrong but clean.
+
+The memory is one heap that only grows: the compiler is a run that ends. The node runs for days,
+so arenas it can reset come with it, not before.
+
+## The road
+
+1. **s0, the bootstrap compiler, in Rust** (`programs/seed`): seed source to a wasm module that
+   imports WASI's `fd_read`, `fd_write` and `proc_exit` and exports `_start`, so it runs as a
+   program in compusophyOS and under any WASI runtime. Written as the seed compiler will be (flat
+   arrays and indices, no trees of boxes), so that s1 is a translation, not a redesign.
+2. **The machine** (`seed::machine`): a small wasm interpreter, enough for what s0 writes, with fuel.
+   It runs the tests natively, checks a stranger's build later, and is the first piece of the wasm
+   engine the bare node needs to run `/bin` programs (docs/node-os.md, "compusophyOS on the metal").
+3. **s1, the compiler in seed**, compiled by s0. The proof: s1 compiled by s0 compiles its own source
+   into s2, s2 compiles it into s3, and s2 and s3 are the same bytes; and s0 and s1 write the same
+   module for every test program.
+4. **The node in seed**, beginning with what its figure is made of (counts, the weave's
+   arithmetic, `fx`), held to the Rust node's figure to the last bit.
+5. **Speed, measured where it runs**: the node from seed against the node from rustc, in a tab.
+6. **A build a stranger can check**: the seed's own build of the node, run on two devices, the same
+   bytes; then the colony may take builds from devices it does not know.
+
+## Where it stands
+
+- **2026-12-28: s0 and the machine.** `seed::compile` reads the language above whole and writes a
+  module of a few kilobytes (the runtime is 12 small functions: the heap, arrays, bounds, reading,
+  writing, the coded failures). `seed::machine::run` runs it with fuel. The tests compile and run
+  programs that print, loop, call themselves, count the bytes of their input in arrays of structs,
+  grow an array to 100,000 bytes as they read, work in floats, and end with each of the ten
+  failure codes; every module they write runs the same under V8 (Node's WASI), output and exit
+  code byte for byte.
+- **The first speed figure**, a sieve of the primes to 20 million and a sum of 20 million floats,
+  in V8 on compusophy's PC: rustc optimized 265 ms; **the seed, which optimizes nothing, 375 ms
+  (1.41 times)**; rustc not optimizing 760 ms (2.9 times). The engine does what an optimizer
+  would, where every value is a local. The seed calls a function for every element it reads or
+  writes (the bounds check); written in place, that is the first thing to gain.
+- Next: the bounds check in place; then s1, the compiler in the seed itself.

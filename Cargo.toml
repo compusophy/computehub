@@ -44,6 +44,7 @@ members = [
     "programs/look",
     "programs/weave",
     "programs/recall",
+    "programs/seed",
     "programs/loom",
     "programs/clock",
     "programs/sha",
@@ -122,6 +123,7 @@ compusophy-circles = { path = "programs/circles", version = "0.1.0" }
 compusophy-look = { path = "programs/look", version = "0.1.0" }
 compusophy-weave = { path = "programs/weave", version = "0.1.0" }
 compusophy-recall = { path = "programs/recall", version = "0.1.0" }
+compusophy-seed = { path = "programs/seed", version = "0.1.0" }
 compusophy-loom = { path = "programs/loom", version = "0.1.0" }
 compusophy-clock = { path = "programs/clock", version = "0.1.0" }
 compusophy-sha = { path = "programs/sha", version = "0.1.0" }

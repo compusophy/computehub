@@ -1,0 +1,14 @@
+[package]
+name = "compusophy-seed"
+description = "compusophyOS's seed: a small language of its own, its first compiler (to a wasm module that runs as a WASI program in a tab or anywhere), and a machine that runs such modules with fuel. Step 4 of the plan: what the colony runs, made by the colony; nothing depended on."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "seed"
+
+[dependencies]

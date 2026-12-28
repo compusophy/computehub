@@ -1907,7 +1907,11 @@ plan"). One question at a time, each step shown before the next is begun, no dep
    for on Windows Cargo gives it the arguments of a crate with many features (web-sys) in a file,
    which the wrapper did not read, so that crate kept the machine's hash. It reads them now, and the
    old laptop (Linux) and Vercel build all 19 files alike; this PC's OS module, names kept, came out
-   byte for byte the laptop's.
+   byte for byte the laptop's. Then the seed itself began (`docs/seed.md`, `programs/seed`): its
+   language, its first compiler (in Rust, to a wasm module that runs as a WASI program) and a
+   machine that runs such a module with fuel. Compiled by it, a sieve of 20 million primes runs in
+   V8 1.41 times as long as rustc's optimized build, and in half the time of rustc's unoptimized one:
+   the engine optimizes what keeps its values in locals.
 5. **The computer that is only a node** (below), which the seed is for.
 
 What was here before the plan, some of it built since:

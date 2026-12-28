@@ -374,6 +374,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "compusophy-seed"
+version = "0.1.0"
+
+[[package]]
 name = "compusophy-sh"
 version = "0.1.0"
 dependencies = [
