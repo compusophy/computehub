@@ -78,7 +78,7 @@ struct Got {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct By {
     id: String,
-    model: String,
+    pub(super) model: String,
     pub(super) said: String,
 }
 

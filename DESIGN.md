@@ -1874,8 +1874,12 @@ plan"). One question at a time, each step shown before the next is begun, no dep
    the model back to what is wrong. A 3B that never saw applang, given half
    of each of 24 programs, finishes none that runs; the two finish 17 that run and 5 that pass
    the task's own check, in fewer tokens. In the Loom window a person types how a text begins
-   and sees what the two write beside what the model writes alone. Next in it: the
-   device runs the program too, and any number of models, each heard only where it pays.
+   and sees what the two write beside what the model writes alone. Then the device runs the
+   program too, and every model the person's devices share is asked at once to write anew the one
+   piece that is wrong, each its own way (`docs/loom.md`, "The device runs what they wrote").
+   Of 48 programs 36 ran as written and 46 run once mended; no more of them are right (8 pass the
+   task's own check, before and after): what was asked is still the model's, or the node's, to know.
+   Models do not vote on whole programs: beside a strong one, many weak ones that agree do harm.
 3. **A better node.** Beside a strong model the node's reader decides what a weak device is worth:
    the lab's best takes 6.2% off the 7B shown the seed, where a node's mix takes 2.9%.
 4. **The seed: a colony that can build itself.** A swarm runs without its maker, so what it runs

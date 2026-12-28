@@ -39,6 +39,17 @@ impl Model {
     }
 }
 
+/// `line` so many times, no two alike: the word that adds one adds another number each time.
+fn lines(line: &[&'static str], times: usize) -> Vec<&'static str> {
+    let one = |n: usize| {
+        let mut line = line.to_vec();
+        let adds = line.iter().position(|w| w.contains("+= 1")).unwrap();
+        line[adds] = String::leak(line[adds].replace('1', &n.to_string()));
+        line
+    };
+    (0..times).flat_map(one).collect()
+}
+
 /// The text `words` come to, with the device's hold and check or without, and where it was cut.
 fn wrote(words: &[&str], held: bool, checked: bool) -> (String, Vec<(usize, u32)>) {
     wrote_by(&[1, 3, RUN], words, held, checked)
@@ -104,8 +115,8 @@ fn a_program_may_say_any_letter() {
     let words = ["button", " \"One\"", " \u{1f410}| {", " }", "\n", "```"];
     assert_eq!(wrote(&words, true, true).0, "button \"One\" { }\n");
     // One without end is cut where it last was whole, past the letter.
-    let words = goats.repeat(MOST / goats.len() + 2);
-    let whole = line.repeat(MOST / goats.len());
+    let words = lines(&goats, MOST / goats.len() + 2);
+    let whole = words[..MOST / goats.len() * goats.len()].concat();
     for held in [false, true] {
         assert_eq!(wrote_by(&[RUN], &words, held, held).0, whole);
     }
@@ -177,9 +188,9 @@ fn a_dead_end_is_backed_out_of() {
 #[test]
 fn a_text_without_end_is_cut_where_it_was_whole() {
     let line = ["button", " \"One\"", " {", " sheep", " += 1;", " }", "\n"];
-    let words = line.repeat(MOST / line.len() + 2);
+    let words = lines(&line, MOST / line.len() + 2);
     let (text, _) = wrote_by(&[8, RUN], &words, true, true);
-    assert_eq!(text, line.concat().repeat(MOST / line.len()));
+    assert_eq!(text, words[..MOST / line.len() * line.len()].concat());
     let words = vec!["button \"One\" { "; MOST + 9];
     let (text, _) = wrote_by(&[8, RUN], &words, false, false);
     assert_eq!(text, words[..MOST].concat());
@@ -238,11 +249,12 @@ fn a_text_gone_back_on_is_cut_where_it_was_whole_before() {
 #[test]
 fn a_text_cut_everywhere_comes_to_an_end() {
     let line = [")|button", ")| \"One\"", ")| {", ")| sheep", ")| += 1;", ")| }", ")|\n"];
-    let model = Model::new(&line.repeat(MOST));
+    let words = lines(&line, MOST);
+    let model = Model::new(&words);
     let mut two = Two::new(BEGIN, true, true);
     let cuts = model.with(&mut two, RUN);
     assert_eq!((cuts.len() + 1, two.cuts, two.wrote), (RUNS as usize, RUNS, RUNS as usize * RUN));
-    let whole = "button \"One\" { sheep += 1; }\n".repeat(RUNS as usize / line.len());
+    let whole = words[..RUNS as usize / line.len() * line.len()].concat().replace(")|", "");
     assert_eq!(two.text(), [BEGIN, &whole].concat());
     // Nor does a model that says one token at a time go on for ever.
     let mut two = Two::new("Sheep: ", true, true);
@@ -311,6 +323,24 @@ fn the_window_shows_what_the_two_wrote_beside_the_model_alone() {
     let seen = shown(two.clone(), "state m = 0;\n");
     assert!(seen.contains("state n\nStill writing. The model wrote 1 token in 0.2 s.\n"), "{seen}");
     assert!(seen.contains("\nWriting\n") && !both(&seen).1, "{seen}");
+    // Whole and run, and not right yet; then what came of it.
+    let ran = "It stops when it is run: division or remainder by zero.".to_string();
+    let part = Wrote { mends: 1, ran: ran.clone(), ..two.both.clone() };
+    let mut two_ = Shown { both: part, ..two.clone() };
+    let said = " The model wrote 1 token in 0.2 s. Once it was run, 1 piece was written anew.\n";
+    let seen = shown(two_.clone(), "state m = 0;\n");
+    assert!(seen.contains(&["state n\nMending it. ", &ran, said].concat()), "{seen}");
+    two_.both.done = true;
+    for (mends, left, what) in [
+        (2, 0, "2 pieces were written anew"),
+        (0, 1, "1 left out"),
+        (1, 3, "1 piece was written anew and 3 left out"),
+    ] {
+        (two_.both.mends, two_.both.left) = (mends, left);
+        let seen = shown(two_.clone(), "state m = 0;\n");
+        let said = said.replace("1 piece was written anew", what);
+        assert!(seen.contains(&["state n\n", &ran, &said].concat()), "{seen}");
+    }
     // Done: what this device did, and what the language says of each.
     let whole = Wrote {
         text: "state n = 0;\nbutton \"One\" { n += 1; }\n".into(),
@@ -318,6 +348,9 @@ fn the_window_shows_what_the_two_wrote_beside_the_model_alone() {
         ms: 61_050,
         cuts: 2,
         backs: 1,
+        mends: 0,
+        left: 0,
+        ran: String::new(),
         done: true,
     };
     let wrong = Wrote {
@@ -378,4 +411,63 @@ fn the_window_shows_what_the_two_wrote_beside_the_model_alone() {
         seen.contains("It has no page near this one that it may show") && !both(&seen).1,
         "{seen}"
     );
+}
+
+/// A program that says the same lines over and over is ended after the first of them, where it is
+/// whole; what is not held is left as it is.
+#[test]
+fn a_program_that_goes_round_is_ended() {
+    let one = ["label", " \"Sheep: \"", " + sheep;", "\n"];
+    let two = [&one[..], &["button \"+\" {", "\n", " sheep += 1;", "\n", "}", "\n"]].concat();
+    for (of, n) in [(&one[..], 1), (&two[..], 1), (&one[..], 0)] {
+        let words = [&["label \"Herd\";", "\n"][..n * 2], &of.repeat(40)].concat();
+        let is = words[..n * 2 + of.len()].concat();
+        assert_eq!(wrote(&words, true, true), (is, vec![]));
+        let alone = wrote_by(&[RUN], &words, false, false).0;
+        assert!(alone.len() > 100 * of.len(), "alone it goes on");
+    }
+    // However many blank lines come between.
+    let some = [&one[..], &["\n", "\n"], &one, &one, &["\n"], &one].concat();
+    assert_eq!(wrote(&some, true, true), (one.concat(), vec![]));
+    // Or spaces, in the middle of a line.
+    let some = |n: usize| [&one[..3], &[" "][..n], &one[3..]].concat();
+    let some = [some(1), some(0), some(1)].concat();
+    assert_eq!(wrote(&some, true, true), ("label \"Sheep: \" + sheep; \n".into(), vec![]));
+    // Three braces that close are the same line, and are no round.
+    let deep = "if sheep > 0 {\nif sheep > 1 {\nif sheep > 2 {\nlabel \"Many\";\n}\n}\n}\n";
+    let words: Vec<&str> = deep.split_inclusive('\n').chain(["```"]).collect();
+    assert_eq!(wrote(&words, true, true), (deep.into(), vec![]));
+    // Twice is no round, nor are blank lines, nor a list's rows.
+    let blank = [&one[..], &["\n"; 3], &one, &["```"]].concat();
+    assert_eq!(wrote(&blank, true, true).0, blank[..blank.len() - 1].concat());
+    let twice = [&one.repeat(2)[..], &["```"]].concat();
+    assert_eq!(wrote(&twice, true, true).0, one.concat().repeat(2));
+    let list = "state l = [\n  0,\n  0,\n  0,\n  0,\n  1,\n];\n";
+    let words: Vec<&str> = list.split_inclusive('\n').chain(["```"]).collect();
+    assert_eq!(wrote(&words, true, true).0, list);
+    // What it is ended at is compiled as any program is: a name that is wrong is written otherwise.
+    let wrong = ["label", " \"\" +", " goats| sheep", ";", "\n"];
+    let (text, cuts) = wrote(&wrong.repeat(5), true, true);
+    assert_eq!((&*text, cuts.first()), ("label \"\" + sheep;\n", Some(&(2, 201))), "{cuts:?}");
+}
+
+/// Blank space is not gone on with for ever: what is whole ends there, and in the middle of a
+/// block the likeliest that is not blank is written.
+#[test]
+fn blank_space_ends() {
+    let one = ["label", " \"Sheep: \"", " + sheep;", "\n"];
+    for (blank, stay) in [("\n", 3), (" ", 3), ("\n\n\n\n\n\n", 3), ("\r\n", 3)] {
+        let words = [&one[..], &[blank; 300]].concat();
+        let is = [&one.concat(), &*blank.repeat(stay)].concat();
+        assert_eq!(wrote(&words, true, true), (is, vec![]), "{blank:?}");
+        assert!(wrote_by(&[RUN], &words, false, false).0.len() > 300, "alone it goes on");
+    }
+    let open = ["button \"+\"", " {", " sheep += 1;"];
+    for blank in ["\n", " "] {
+        let other = String::leak([blank, "| }"].concat());
+        let words = [&open[..], &[blank; 4], &[&*other], &["\n", "```"]].concat();
+        let (text, cuts) = wrote(&words, true, true);
+        assert_eq!(text, [&*open.concat(), &blank.repeat(4), " }\n"].concat());
+        assert_eq!(cuts.len(), 1, "{cuts:?}");
+    }
 }

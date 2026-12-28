@@ -7,6 +7,9 @@
 //!   they are set before the model ([`prompt`]): what the model has never seen;
 //! - it goes along each run ([`Two::along`]) and holds a program to the language: a token after
 //!   which the parser finds an error is not written, but the likeliest one it allows;
+//! - where a program goes round, the same lines three times running, it ends it after the first:
+//!   a small model may never stop by itself, and none of the 1,698 right programs this project
+//!   holds does that; nor is blank space gone on with for ever (`BLANK`);
 //! - once the program is whole it compiles it, and where a name or a type is wrong it goes back to
 //!   that token and takes what else the model might have written there, [`BACKS`] times at most.
 //!
@@ -15,10 +18,16 @@
 
 use applang_syntax::prefix::{Lex, parses};
 
+use crate::mend::{Ask, whole as whole_piece};
+
 /// The number of this way of saying a run of tokens: another one's are not to be read.
 pub const FORM: u8 = 1;
-/// The tokens of a run, those a model lists at each of them, and the most of a text.
+/// The same, in shorter runs: what is to be written is short.
+pub const SHORT: u8 = 2;
+/// The tokens of a run, of a short one, those a model lists at each of them, and the most of a
+/// text.
 pub const RUN: usize = 48;
+pub const FEW: usize = 16;
 pub const LISTED: usize = 24;
 pub const MOST: usize = 480;
 /// The times a text is gone back on.
@@ -26,9 +35,20 @@ pub const BACKS: u32 = 8;
 /// The runs a text is written in at most: a run cut for the language costs one, however little
 /// of it stands.
 pub const RUNS: u32 = 64;
+/// The most lines that said over and over are a program that goes round.
+const ROUND: usize = 12;
+/// The most tokens in a row that are only blank space, in a program: of the right ones this
+/// project holds one has 3 and none has more. More is a model that has no more to say, or wants to
+/// say what the language does not allow.
+const BLANK: usize = 4;
+/// The most tokens of a statement written by itself.
+pub const PIECE: usize = 192;
 /// The most bytes of pages set before a model, and of what a text begins with.
 pub const PAGES: usize = 4096;
 pub const BEGUN: usize = 1800;
+/// The most bytes of a program, as it was begun and as far as it is written, that a model goes on
+/// from to mend it.
+pub const LONG: usize = BEGUN + 4096;
 /// The most bytes a run is said in: it crosses in one message, which holds 64 KB.
 const SAID: usize = 60_000;
 /// The fence a program is set in: a model of any make knows it, and no program holds its mark.
@@ -161,6 +181,13 @@ pub struct Two {
     program: bool,
     held: bool,
     checked: bool,
+    /// The most tokens it may have.
+    most: usize,
+    /// Where the one statement to be written begins, if only that is; and which of the ways to
+    /// begin is to be taken, 0 the likeliest.
+    piece: Option<usize>,
+    way: usize,
+    mends: bool,
     /// The language's reading of it: none once it is past that.
     lex: Option<Lex>,
     /// The tokens written.
@@ -191,6 +218,10 @@ impl Two {
             program,
             held: held && program,
             checked: checked && program,
+            most: MOST,
+            piece: None,
+            way: 0,
+            mends: false,
             lex: program.then_some(lex),
             tokens: Vec::new(),
             whole: 0,
@@ -200,6 +231,18 @@ impl Two {
             cuts: 0,
             backs: 0,
         }
+    }
+
+    /// What is asked for to mend a program ([`crate::mend`]).
+    pub fn mending(ask: &Ask) -> Two {
+        let most = if ask.from.is_some() { PIECE } else { MOST };
+        let (piece, way) = (ask.from, ask.way);
+        Two { most, piece, way, mends: true, ..Two::new(&ask.begin, true, false) }
+    }
+
+    /// What was written after how it began.
+    pub fn written(&self) -> &str {
+        self.text.get(self.begun..).and_then(|t| std::str::from_utf8(t).ok()).unwrap_or("")
     }
 
     /// The text so far, its beginning first: once done, what was written.
@@ -216,9 +259,14 @@ impl Two {
         self.tokens.is_empty()
     }
 
-    /// Whether a token ends the text: one that ends any text, or the fence's mark.
+    /// Whether a token ends the text: one that ends any text, or the fence's mark, or one more of
+    /// too much blank space.
     fn ends(&self, bytes: &[u8]) -> bool {
-        bytes.is_empty() || self.program && bytes.contains(&b'`')
+        let mark = bytes.is_empty() || self.program && bytes.contains(&b'`');
+        let blank = |b: &[u8]| b.trim_ascii().is_empty();
+        // (The last place is the one this token would be written at.)
+        let since = self.tokens.iter().rev().nth(BLANK).map(|t| &self.text[t.at..]);
+        mark || self.held && blank(bytes) && since.is_some_and(blank)
     }
 
     /// Whether the text parses as a whole program as it stands.
@@ -254,7 +302,13 @@ impl Two {
                 Took::Token(id) if Some(id) == wrote => {}
                 Took::Token(id) => {
                     self.cuts += 1;
-                    if self.runs >= RUNS || self.tokens.len() >= MOST {
+                    if self.said() {
+                        return Next::Done;
+                    }
+                    if self.round() {
+                        return self.end(true);
+                    }
+                    if self.runs >= RUNS || self.tokens.len() >= self.most {
                         return self.end(false);
                     }
                     return Next::Cut { kept: self.tokens.len() - 1, id };
@@ -262,7 +316,13 @@ impl Two {
                 Took::End => return self.end(true),
                 Took::Nothing => return self.stuck(),
             }
-            if self.tokens.len() >= MOST {
+            if self.said() {
+                return Next::Done;
+            }
+            if self.round() {
+                return self.end(true);
+            }
+            if self.tokens.len() >= self.most {
                 return self.end(false);
             }
         }
@@ -272,12 +332,77 @@ impl Two {
         Next::On
     }
 
+    /// Whether only a statement is to be written and it is whole: what is past it is let go.
+    fn said(&mut self) -> bool {
+        let text = |from: usize| std::str::from_utf8(self.text.get(from..)?).ok();
+        let whole = self.piece.and_then(|from| Some(from + whole_piece(text(from)?)?));
+        if let Some(end) = whole {
+            self.text.truncate(end.max(self.begun));
+        }
+        whole.is_some()
+    }
+
+    /// Whether a program that is whole here has just said the same lines for the third time
+    /// running, but for their blank space: it ends after the first of them.
+    fn round(&mut self) -> bool {
+        if !self.held || self.whole <= self.begun || self.whole != self.text.len() {
+            return false;
+        }
+        let (mut lines, mut ends, mut at) = (Vec::new(), Vec::new(), self.begun);
+        for line in self.written().split_inclusive('\n') {
+            at += line.len();
+            let words: String = line.split_ascii_whitespace().collect();
+            if !words.is_empty() {
+                lines.push(words);
+                ends.push(at);
+            }
+        }
+        let over = (1..=ROUND.min(lines.len() / 3)).find(|n| {
+            let (first, last) = lines[lines.len() - 3 * n..].split_at(2 * n);
+            first[..*n] == *last && first[*n..] == *last
+        });
+        let Some(n) = over else { return false };
+        // (Three braces that close are the same lines too, and what ends at the first is not whole.)
+        let text = &self.text[..ends[lines.len() - 2 * n - 1]];
+        let mut lex = Lex::default();
+        if !(lex.feed(text) && lex.can_end() && whole(text, &lex, true)) {
+            return false;
+        }
+        self.whole = text.len();
+        self.text.truncate(self.whole);
+        self.tokens.retain(|t| t.at < self.text.len());
+        self.lex = Some(lex);
+        true
+    }
+
+    /// Which of what might be written at the last place is: the likeliest that is allowed; or at
+    /// the first, where another way to begin is asked for, that one, blanks and the beginnings
+    /// of the same word not counted. What mends a program begins with no end and no comment.
+    fn likeliest(&self, left: &Likely) -> Option<usize> {
+        let first = self.mends && self.tokens.len() == 1;
+        let way = if first { self.way } else { 0 };
+        let mut had: Vec<&[u8]> = Vec::new();
+        for (at, t) in left.iter().enumerate().filter(|(_, t)| self.allows(&t.bytes)) {
+            let word = t.bytes.trim_ascii();
+            if first && (self.ends(&t.bytes) || word.starts_with(b"/")) {
+                continue;
+            }
+            let same = |h: &&[u8]| h.starts_with(word) || word.starts_with(h);
+            if way > 0 && (word.is_empty() || had.iter().any(same)) {
+                continue;
+            }
+            if had.len() == way {
+                return Some(at);
+            }
+            had.push(word);
+        }
+        None
+    }
+
     /// Writes the likeliest token that is allowed at the last place, of what is left there.
     fn take(&mut self) -> Took {
         let Some(place) = self.tokens.last() else { return Took::Nothing };
-        let Some(at) = place.left.iter().position(|t| self.allows(&t.bytes)) else {
-            return Took::Nothing;
-        };
+        let Some(at) = self.likeliest(&place.left) else { return Took::Nothing };
         let last = self.tokens.len() - 1;
         let token = self.tokens[last].left.drain(..=at).next_back();
         let Some(Token { id, bytes }) = token else { return Took::Nothing };

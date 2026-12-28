@@ -727,7 +727,7 @@ impl Pool {
     }
 
     /// `link` is gone: what it was sending is dropped.
-    pub(crate) fn loom_unlinked(&mut self, link: u32) {
+    pub(crate) fn loom_unlinked(&mut self, link: u32, now: u64) {
         self.loom.getting.gone(link);
         self.loom.meeting.gone(link);
         self.loom.handed.remove(&link);
@@ -738,7 +738,7 @@ impl Pool {
         self.loom.offers.remove(&link);
         self.loom.tape.gone(link);
         self.loom.voice.gone(link);
-        self.loom.duet.gone(link);
+        self.two_fails(link, "That device is gone", true, now);
     }
 
     /// Offers each link heard from the cards this device's node keeps that it was not offered,

@@ -458,7 +458,17 @@ impl View {
     fn two(t: &pool::Two) -> Vec<Node> {
         let small = |s: String| text(Style::Small, s);
         let s = |n: u32| if n == 1 { "" } else { "s" };
+        let and = |all: &[String]| match all {
+            [one] => one.clone(),
+            [some @ .., last] => [&some.join(", "), " and ", last].concat(),
+            [] => String::new(),
+        };
         let mut nodes = vec![text(Style::Body, format!("This device and {}, together", t.by))];
+        if !t.more.is_empty() {
+            nodes.push(small(
+                ["What is wrong with it was tried by ", &and(&t.more), " too."].concat(),
+            ));
+        }
         nodes.push(small(match &t.pages[..] {
             [] => "It has no page near this one that it may show that model first.".into(),
             [one] => format!("It showed that model a page it holds first: {one}."),
@@ -473,14 +483,17 @@ impl View {
                 return vec![small(if t.busy { "Writing" } else { "Nothing came" }.into())];
             }
             let mut said = match (w.done, t.busy) {
-                (true, _) => verdict(&w.text),
+                (true, _) if w.ran.is_empty() => verdict(&w.text),
+                (true, _) => w.ran.clone(),
+                (false, true) if !w.ran.is_empty() => ["Mending it. ", &w.ran].concat(),
                 (false, true) => "Still writing.".into(),
                 (false, false) => "It broke off.".into(),
             };
             let tenths = w.ms / 100;
             _ = write!(
                 said,
-                " The model wrote {} token{} in {}.{} s.",
+                " The model{} wrote {} token{} in {}.{} s.",
+                if t.more.is_empty() || std::ptr::eq(w, &t.alone) { "" } else { "s" },
                 count(w.tokens.into()),
                 s(w.tokens),
                 tenths / 10,
@@ -491,6 +504,21 @@ impl View {
             }
             if w.backs > 0 {
                 _ = write!(said, " It went back {} time{}.", w.backs, s(w.backs));
+            }
+            if w.mends + w.left > 0 {
+                let (new, out) = (w.mends, w.left);
+                said.push_str(" Once it was run,");
+                if new > 0 {
+                    let was = if new == 1 { "was" } else { "were" };
+                    _ = write!(said, " {new} piece{} {was} written anew", s(new));
+                }
+                if new > 0 && out > 0 {
+                    said.push_str(" and");
+                }
+                if out > 0 {
+                    _ = write!(said, " {out} left out");
+                }
+                said.push('.');
             }
             vec![text(Style::Mono, w.text.clone()), small(said)]
         };
@@ -755,10 +783,13 @@ time, never to its meaning.";
 
 const BESIDE: &str = "The model writes. This device finds the pages \
 nearest what you typed among those it holds and shows them to it first; a program it also \
-holds to the language as it is written, and compiles once it is whole, and where a name or a \
-type is wrong it takes what else the model might have written there. What you typed and those \
-pages go to the device that shares the model and to no other: pages every device has, and your \
-own files (and what your other devices gave this one) only by the switch above.";
+holds to the language as it is written, and once it is whole compiles and runs, as a person \
+would try it; where it is wrong, every model your devices share writes that piece anew, and where \
+it does not use what it names or show what was asked, what comes after it, each its own way: one \
+with which the program does better is kept. What is there twice, or helped by nothing, is left \
+out. What you typed and those pages go to your devices that share a model and to no other: pages \
+every device has, and your own files (and what your other devices gave this one) only by the \
+switch above.";
 
 const ALONE: &str = "A language model on this device, or on one linked to it, can read beside \
 this node: share one in Pool. It gives each token its chances, the node each byte, and the \

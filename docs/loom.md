@@ -1872,3 +1872,133 @@ seconds, most of them the model reading the pages it is shown; the model alone w
 inside the button, no program, in 48 tokens and 3.5 seconds. Begun `The vet of the goats
 is Doctor`, with a note about a goat shed among the first tab's own files: with the switch off,
 "Doctor Smith", from nowhere; with it on, the name the note has, and what else it says of them.
+
+## The device runs what they wrote, and the models mend it (2026-12-27)
+
+A program that is whole and compiles may still stop when it is run, show nothing, or leave out what
+it began: 4 of the 24 the two finished above ran no further, and more ran and did not do what was
+asked. So the device runs it (`programs/loom/src/mend.rs`), at no cost to the model, as a person
+would try it: three times, with its buttons pressed, its boxes typed in, its keys and its clock
+(`applang::smoke`). It looks, in this order, for
+
+1. what does not compile, or stops when it runs, and where;
+2. a program that shows nothing;
+3. a state or a function that is named and never read;
+4. a word the ask says is to be shown ("a label says Ready") and no string of the program holds.
+
+The last two are signs, not proofs, so they were tried first on the 1,698 programs of the suite
+that are right, what was asked set before each: 4 have the first and 29 the second, 2% in all.
+
+**All that is right is kept.** The model is not asked for the program again: it writes the one
+statement that is wrong, or the state or function that is missing, or what comes after the end,
+after a line of comment that says what is wanted, in 16 tokens at a time. What it writes is held to
+the language, put in its place and run, and kept only if the program then comes farther; else the
+next likeliest way to begin is tried, four for each wrong and sixteen in all (one, where something is
+lacking: asked again, a model names it in a line that is of no use). A statement said twice, or
+helped by none of the four, the device leaves out itself; a model that writes nothing has taken
+nothing out. It ends where nothing is wrong, where nothing helps, or where running it has cost sixty
+million steps (a few seconds). So the program never comes out worse by the device's own measure, and
+what the person typed is never touched. (A program that lacked something was at first also written
+anew whole. In 9 tries that helped 4 times, each time the same program, and one of those hid the
+button that starts it; a reader who wrote none of this showed it could cost any working program its
+buttons for one word of the ask. It is gone.)
+
+**Any number of models mend one program at once.** What is wrong is a place and a way to tell at once
+whether it is right now, and that is work many can share without being told what to do. Once one
+model has written the program, every device of the person's that shares a model is asked, each for
+another try at the same wrong: devices with the same model go through its likeliest ways between
+them, another model goes through its own. The first piece with which the program comes farther is
+put in, the others are told that what they are at is for a program that is no more, and all go on
+from the new one. None is told of another. One thing is waited for: while the model that wrote the
+program writes the way it thinks likeliest, what another wrote sooner is held, and taken only if that
+does not come as far. A device that goes away or falls silent gives its try back, and another with the
+same model makes it; if it was writing the program, the next one writes it. Before each ask the
+device looks again whether that one shares the same model still. Strangers are asked nothing. (Which
+model is the strongest no device says yet: the fastest writes.)
+
+**A program that goes round is ended.** A small model may say one thing for ever. Tried in three
+linked tabs, a 0.5B wrote a counter and then the same label sixty times, till it had no more
+tokens; told the language does not allow what it wants next, it wrote spaces instead, up to 480 of
+them. None of the 1,698 right programs says the same whole lines three times running (blank space
+not counted), and none has more than 3 tokens of blank space in a row. So where one that is written
+does the first, the device ends it after the first of them; and past 4 blank tokens it takes what
+else the model might have written, or ends the program if it is whole. And after a cut the model is
+asked for a run of 16 tokens, not 48: what is cut once is often cut again, and all past a cut was
+written for nothing. One start that had cost 912 tokens costs 368.
+
+**What it is worth: they run; they are not more often right.** 48 held-out programs, half of each
+given, written by a 3B and a device as above, then mended by that 3B alone (the processor of a PC,
+three threads to a model):
+
+| of 48 | as written | mended |
+|---|---|---|
+| compile and run without stopping | 36 | **46** |
+| nothing wrong the device can see | 28 | **40** |
+| pass the task's own check | 8 | 8 |
+
+So being run is worth ten programs in 48 that someone can open and use, for about a seventh of the
+tokens the writing took, and none that does all it was asked: that is not something a run can tell.
+Of the 20 that something was wrong with, 12 came out with nothing wrong, 3 better, 3 as they were,
+and 2 still do not run (one divides by a box nobody has typed in, the other shows nothing).
+
+**A weaker model beside it adds nothing yet.** 18 of those 20, mended by several at once:
+
+| | the 3B | and a 0.5B | two devices with the 3B |
+|---|---|---|---|
+| nothing wrong any more, of 18 | 11 | 11 | |
+| the same, of the first 9 | 6 | 6 | 6 |
+| tries, tokens (18) | 51, 3,679 | 114, 9,791 | |
+| tries, tokens (9) | 15, 1,023 | 34, 2,687 | 20, 1,167 |
+
+Not one piece the 0.5B wrote was kept. (The two elevens differ in two programs, one each way, both
+by pieces of the 3B, which are not the same each time.) Two devices with one model mend as many,
+sooner: the 9 took 963 seconds, not 1,398, on a PC that did other work too. So this shows that any
+number of models can be at one program, none told what another does, with no harm seen, and that a
+second equal device saves time. It does not show that a weak model adds: what a weak device adds
+here is still the pages, the language and the run, which are not a model's.
+
+**Tried in three linked tabs**, two of them each with a 0.5B on this PC's processor. Begun with a
+label that calls `milk(goats)`, a function nobody wrote: the two wrote on, the device ran it ("there is
+no function `milk`"), both models were asked for the function, the first way was kept, and the
+window said "It runs. ... Once it was run, 1 piece was written anew." The model alone wrote
+`state goats++;` inside the button: no program.
+
+**Read three times by a reader who wrote none of it**, each time with tests of their own and chance
+programs by the thousand; 26 things found, each fixed with a test that fails without the fix. Among
+them: what a person typed could go to a server they had named since; a weaker model's piece could
+take the place of a better one not yet written; and what had been written was wiped when the next
+device refused.
+
+## Many models, one program: what choosing is worth (2026-12-27)
+
+The next step was to be more than two models. The first question is what the others should do. The
+plainest answer, each writes the whole program and the device picks one, was tried on answers
+this project already had, with no model run: 246 held-out tasks of the IQ suite, each answered
+once by GLM (a strong model in a cloud), four times by a 3B trained here, four times by the same
+3B held to the grammar, and twice by the 3B untrained: 2,706 programs. A weak device can choose
+without a model: it runs them all as a person would (each button, each two, numbers typed, keys,
+squares, time), and two programs are as near as what they then say is the same (`lab`'s `agree`; an
+old laptop takes 40 seconds for all of them). It keeps those that run clean and takes the one the
+others are nearest to.
+
+| passes the task's own check, of 246 | |
+|---|---|
+| the 3B, one answer | 12.0 |
+| the 3B, four: one that runs clean | 15.8 |
+| the 3B, four: one that runs clean, nearest the others | 17.1 |
+| the 3B, four: any (nothing chooses better) | 28 |
+| GLM, one answer | **107** |
+| GLM and the eight, nearest the others | 41.3 |
+| GLM and the eight, GLM's unless it does not run clean | 105.2 |
+| GLM and the eight: any | 112 |
+
+- **Weak models voting beside a strong one do harm.** Eight wrong programs agree with each other,
+  and outvote the right one. No weight given to GLM's vote beats taking its answer.
+- **Even the best choice would add little there**: 5 tasks in 246, for eight more programs written.
+- Among equals, being run is worth a third more passes. Being near the others too is not shown to
+  add: better than one at random on 15 tasks, worse on 6 (p = 0.08), and against one that runs
+  clean, 9 and 6.
+
+So the others are not to write whole programs. What is left for them is what the two already do in
+parts: to try, each its own way, the one place the device found wrong, where the device can tell at
+once whether it helped; and to show the pages their own devices hold.

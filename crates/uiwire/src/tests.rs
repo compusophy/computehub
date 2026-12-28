@@ -836,6 +836,7 @@ fn the_meshs_snapshots_and_frames_come_back_whole() {
             by: "a model on c".into(),
             why: "It did not answer".into(),
             busy: true,
+            more: vec!["b on Desk".into()],
             pages: vec!["Goats".into(), "Sheep".into()],
             both: crate::pool::Wrote {
                 text: "state goats = 0;\n".into(),
@@ -843,6 +844,9 @@ fn the_meshs_snapshots_and_frames_come_back_whole() {
                 ms: 4100,
                 cuts: 3,
                 backs: 2,
+                mends: 4,
+                left: 1,
+                ran: "It runs.".into(),
                 done: true,
             },
             alone: crate::pool::Wrote { text: "state".into(), tokens: 1, ..Default::default() },

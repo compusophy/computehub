@@ -13,7 +13,7 @@
 //! nothing for half a minute is done. The text is kept only until then.
 
 use coder::json::Json;
-use loom::two::{BEGUN, FORM, LISTED, Likely, PAGES, RUN, RUNS, Token, pack};
+use loom::two::{FEW, FORM, LISTED, Likely, PAGES, RUN, RUNS, SHORT, Token, pack};
 
 use super::read::{ALIVE, COMPLETION, LATE, TOKENIZE, items, number, tokenize};
 use crate::msg::Msg;
@@ -21,8 +21,8 @@ use crate::pool::{Act, Pool, dec};
 
 /// No token: what stands is gone on from as it is.
 pub const NONE: u32 = u32::MAX;
-/// The most bytes a text to go on from may have: the pages, their fences and a beginning.
-const LONG: usize = PAGES + BEGUN + 248;
+/// The most bytes a text to go on from may have: the pages, their fences and a program so far.
+const LONG: usize = PAGES + loom::two::LONG + 248;
 /// The ms a device that asked is waited on for its next word.
 const IDLE: u64 = 30_000;
 /// The most tokens that are no letter yet, and the text's end after them.
@@ -33,7 +33,10 @@ const MARK: u32 = 1 << 31;
 
 /// A text being written on: who asks (0: this tab's own node) and the ask's name; what it goes on
 /// from, until it is cut into tokens; the tokens, how many of them came with it, and where each
-/// place written since ends among them (a letter may take several tokens); whether a run is owed; the runs so far; and when its asker was last heard, and last told anything.
+/// place written since ends among them (a letter may take several tokens); the tokens of a run, and
+/// whether the last was cut: the next is a short one, for what is cut once is often cut again, and
+/// all past a cut was written for nothing; whether a run is owed; the runs so far; and when its
+/// asker was last heard, and last told anything.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Job {
     link: u32,
@@ -42,6 +45,8 @@ struct Job {
     ids: Vec<u32>,
     given: usize,
     places: Vec<usize>,
+    run: usize,
+    cut: bool,
     owed: bool,
     runs: u32,
     heard: u64,
@@ -140,9 +145,14 @@ impl Pool {
             return;
         }
         let text = String::from_utf8(text).ok().filter(|t| t.len() <= LONG);
+        let run = match form {
+            FORM => RUN,
+            SHORT => FEW,
+            _ => 0,
+        };
         let why = match &text {
             _ if self.shared.model.is_empty() => "That device shares no model now",
-            _ if form != FORM => "It runs another version of this page: load both anew",
+            _ if run == 0 => "It runs another version of this page: load both anew",
             None => "Not a text it can go on from",
             _ if self.shared.runs.job.is_some() => {
                 "Its model writes for another device: ask again soon"
@@ -152,9 +162,9 @@ impl Pool {
         let Some(text) = text.filter(|_| why.is_empty()) else {
             return self.run_says(link, Msg::Run { ask, run: Vec::new(), why: why.into() }, now);
         };
-        let (ids, places, given, owed, runs) = (Vec::new(), Vec::new(), 0, true, 0);
+        let (ids, places, given, cut, owed, runs) = (Vec::new(), Vec::new(), 0, false, true, 0);
         let (heard, told) = (now, now);
-        let job = Job { link, ask, text, ids, given, places, owed, runs, heard, told };
+        let job = Job { link, ask, text, ids, given, places, run, cut, owed, runs, heard, told };
         self.shared.runs.job = Some(job);
         self.tend_runs(now);
     }
@@ -180,7 +190,7 @@ impl Pool {
             job.ids.push(id);
             job.places.push(job.ids.len());
         }
-        job.owed = true;
+        (job.cut, job.owed) = (id != NONE, true);
         self.tend_runs(now);
     }
 
@@ -230,7 +240,7 @@ impl Pool {
                     dec(&mut body, (*id).into());
                 }
                 body.push_str("],\"temperature\":-1,\"cache_prompt\":true,\"n_predict\":");
-                dec(&mut body, RUN as u64);
+                dec(&mut body, if job.cut { FEW.min(job.run) } else { job.run } as u64);
                 body.push_str(",\"n_probs\":");
                 dec(&mut body, LISTED as u64);
                 // (What a draft of its own wrote, a server says no chances of.)

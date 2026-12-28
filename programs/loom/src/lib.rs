@@ -36,6 +36,7 @@ pub mod card;
 pub mod counts;
 pub mod gift;
 pub mod member;
+pub mod mend;
 pub mod method;
 pub mod mix;
 pub mod node;

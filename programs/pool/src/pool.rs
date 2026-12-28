@@ -297,7 +297,7 @@ impl Pool {
         self.lost(link);
         self.reads_lost(link);
         self.runs_lost(link);
-        self.loom_unlinked(link);
+        self.loom_unlinked(link, now);
         if let Some(j) = &mut self.job {
             for i in (0..j.state.len()).rev() {
                 if matches!(j.state[i], State::Out(l, _) if l == link) {

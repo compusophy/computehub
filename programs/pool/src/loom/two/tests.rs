@@ -2,14 +2,14 @@
 //! crosses between them, against a stand-in for the model's server.
 
 use coder::json::Json;
-use loom::two::{LISTED, RUN};
+use loom::two::{FEW, LISTED, RUN, SHORT};
 
 use super::*;
 use crate::loom::BREAK;
 use crate::pool::Info;
 
 const SHARED: &str = "http://localhost:8080";
-const BEGIN: &str = "// Goats: count them. state goats = 0;";
+const BEGIN: &str = "// Goats: count them.\nstate goats = 0;";
 /// A page every device has, one only the weak device has, and one that is near nothing.
 const SEEDS: [&str; 2] = [
     "// Goats of the farm\nstate goats = 0;\nbutton \"One\" { goats += 1; }\n",
@@ -22,6 +22,12 @@ const KNOWS: [&str; 9] =
     ["\n", "button", " \"One\"", " =>| {", " goats", " += 1;", " }", "\n", "```"];
 const GUESSES: [&str; 9] =
     ["\n", "button", " \"One\"", " {", " sheep| goats", " += 1;", " }", "\n", "```"];
+/// What it writes when it is told that nothing uses the goats it counts.
+const MENDS: [&str; 5] = ["label", " goats", ";", "\n", "```"];
+/// What it writes of a herd: its first, which is not there; and told so, what asks first.
+const HERD: [&str; 7] = ["\n", "label \"\" +", " herd[", "0", "];", "\n", "```"];
+const GUARDS: [&str; 7] =
+    ["if len(herd)", " > 0 {", " label \"\" +", " herd[0];", " }", "\n", "```"];
 
 /// The devices, each a pool; what each one's server was asked and is yet to answer (when, its
 /// number, what); and what they said to each other. Device `i`'s link to device `j` is `j + 1`.
@@ -35,6 +41,8 @@ struct World {
     /// tokens it writes at a time; and the kinds of message that are lost on the way.
     takes: u64,
     broken: Option<(u32, &'static str)>,
+    /// (Of one device alone: its server takes that long.)
+    slow: Option<(usize, u64)>,
     run: usize,
     lost: fn(&Msg) -> bool,
 }
@@ -58,7 +66,8 @@ fn world(n: usize, public: &[usize]) -> World {
     }
     let (asked, waits) = (vec![Vec::new(); n], vec![Vec::new(); n]);
     let (said, now, takes, broken) = (Vec::new(), 1000, 40, None);
-    let mut w = World { pools, asked, waits, said, now, takes, broken, run: RUN, lost: |_| false };
+    let (slow, run) = (None, RUN);
+    let mut w = World { pools, asked, waits, said, now, takes, broken, slow, run, lost: |_| false };
     w.settle();
     w
 }
@@ -110,7 +119,7 @@ fn serves(url: &str, body: &str, most: usize) -> String {
     }
     assert_eq!(url, [SHARED, "/completion"].concat());
     let count = |k: &str| body.get(k).and_then(Json::text).unwrap().parse::<usize>().unwrap();
-    assert_eq!((count("n_predict"), count("n_probs")), (RUN, LISTED));
+    assert!([RUN, FEW].contains(&count("n_predict")) && count("n_probs") == LISTED);
     assert_eq!(count("speculative.n_max"), 0);
     let Some(Json::Arr(prompt)) = body.get("prompt") else { panic!("no prompt") };
     let ids: Vec<usize> = prompt.iter().map(|n| n.text().unwrap().parse().unwrap()).collect();
@@ -118,6 +127,10 @@ fn serves(url: &str, body: &str, most: usize) -> String {
     let text = String::from_utf8(given.clone()).expect("the text it was given");
     let words: &[&str] = match (text.contains("goats += 1;"), text.contains("Letters")) {
         (_, true) => &LETTERS,
+        _ if text.contains("Dull") => &HERD,
+        _ if text.ends_with("0 items):\n") => &GUARDS,
+        _ if text.contains("Herd") => &HERD,
+        _ if text.ends_with("// Not used yet: goats.\n") => &MENDS,
         (true, _) => &KNOWS,
         _ => &GUESSES,
     };
@@ -173,7 +186,9 @@ impl World {
                         Act::Gather { url, body, ask } => {
                             self.asked[i].push((self.now, url.clone(), body.clone()));
                             let says = serves(&url, &body, self.run);
-                            self.waits[i].push((self.now + self.takes, ask, says));
+                            let slow = self.slow.filter(|s| s.0 == i).map(|s| s.1);
+                            let at = self.now + slow.unwrap_or(self.takes);
+                            self.waits[i].push((at, ask, says));
                         }
                         _ => {}
                     }
@@ -229,6 +244,12 @@ impl World {
         self.said.iter().filter_map(on).collect()
     }
 
+    /// Whether device `i` was sent a text to go on from.
+    fn told(&self, i: usize) -> bool {
+        let on = |m: &Msg| matches!(m, Msg::On { text, .. } if !text.is_empty());
+        self.said.iter().any(|s| s.1 == i && on(&s.2))
+    }
+
     /// Nothing is held or asked on device `i` for anyone.
     fn at_rest(&self, i: usize) -> bool {
         self.pools[i].shared.runs == crate::model::run::Runs::default()
@@ -236,9 +257,13 @@ impl World {
     }
 }
 
-/// The text `BEGIN` goes on to where the name is right, and as the model alone guesses it.
+/// The text `BEGIN` goes on to where the name is right; and that, mended: they are shown.
 fn right() -> String {
     [BEGIN, "\nbutton \"One\" { goats += 1; }\n"].concat()
+}
+
+fn mended() -> String {
+    [&right(), "\nlabel goats;\n"].concat()
 }
 
 /// The two write a program that the model alone gets wrong: it is shown the page every device
@@ -261,17 +286,75 @@ fn the_two_write_beside_the_model_alone() {
         let shown = w.shown(0);
         assert_eq!((shown.by.as_str(), shown.why.as_str(), shown.busy), (by, "", false));
         assert_eq!(shown.pages, ["Goats of the farm"]);
-        assert_eq!((shown.both.text.clone(), shown.both.done), (right(), true));
+        // (It ran, but nothing in it read what it counts: the model wrote what does.)
+        assert_eq!((shown.both.text.clone(), shown.both.done), (mended(), true));
+        assert_eq!((shown.both.mends, shown.both.ran.as_str()), (1, "It runs."));
         assert_eq!((shown.both.cuts, shown.both.backs), (1, 0));
         assert!(shown.both.ms > 0 && shown.both.tokens as usize >= KNOWS.len());
         // Alone it writes what it guesses, and it is not put right.
         assert_eq!(shown.alone.text, right().replace("goats += 1", "sheep += 1"));
+        assert_eq!((shown.alone.mends, &shown.alone.ran[..19]), (0, "It would not run: `"));
         assert_eq!((shown.alone.done, shown.alone.cuts, shown.alone.backs), (true, 0, 0));
         if !here {
-            let page = ["```\n", SEEDS[0].trim_end(), "\n```\n\n```\n", BEGIN].concat();
-            assert_eq!(w.sent(0), [page, ["```\n", BEGIN].concat()]);
+            let page = ["```\n", SEEDS[0].trim_end(), "\n```\n\n```\n"].concat();
+            let more = "\n// Not used yet: goats.\n";
+            let sent = [[&page, BEGIN].concat(), [&page, &*right(), more].concat()];
+            assert_eq!(w.sent(0), [&sent[..], &[["```\n", BEGIN].concat()]].concat());
         }
         assert!(w.at_rest(usize::from(!here)), "its text is let go");
+    }
+}
+
+/// A program that stops when it is run has the one statement it stops at written anew, in short
+/// runs, and nothing past that statement; the model alone is not told.
+#[test]
+fn a_program_that_stops_is_mended_where_it_stops() {
+    let begin = "// Herd: the first of it.\nstate herd = [0; 0];\nlabel \"Herd\";";
+    let was = "\nlabel \"\" + herd[0];\n";
+    for run in [1, 2, RUN] {
+        let mut w = world(2, &[]);
+        w.run = run;
+        w.write(0, begin);
+        w.pass(8000);
+        let shown = w.shown(0);
+        let is = "\nif len(herd) > 0 { label \"\" + herd[0]; }\n";
+        assert_eq!(shown.both.text, [begin, is].concat(), "{run}");
+        assert_eq!((shown.both.ran.as_str(), shown.both.mends), ("It runs.", 1));
+        assert_eq!(shown.alone.text, [begin, was].concat());
+        assert!(shown.alone.ran.starts_with("It stops when it is run: index 0 is outside"));
+        let sent = w.sent(0);
+        let note = "// Only if there is one (index 0 is outside herd, which has 0 items):\n";
+        assert!(sent.len() == 3 && sent[1].ends_with(&["\"Herd\";\n", note].concat()));
+        let few = |a: &&(u64, String, String)| a.2.contains("\"n_predict\":16,");
+        let runs = w.asked[1].iter().filter(few).count();
+        assert_eq!(runs, 7usize.div_ceil(run.min(FEW)), "each of its words is asked for once");
+        assert!(w.at_rest(1));
+    }
+}
+
+/// What goes wrong while a program is mended leaves it whole as it was, and what came of running
+/// it is said.
+#[test]
+fn a_program_that_is_not_mended_is_whole() {
+    for (gone, alone) in [(false, true), (true, false)] {
+        let mut w = world(2, &[]);
+        w.write(0, BEGIN);
+        while w.sent(0).len() < 2 {
+            w.pass(10);
+        }
+        assert!(w.shown(0).busy && !w.shown(0).both.done);
+        assert_eq!(w.shown(0).both.ran, "It runs. Nothing in it uses goats.");
+        if gone {
+            w.pools[0].unlinked(2, w.now);
+        } else {
+            // The device that has the model knows no such way to be asked, as one from before.
+            w.pools[0].two_run(2, 2, &[], "It runs another version of this page", w.now);
+        }
+        w.settle();
+        assert_eq!((w.shown(0).both.done, w.shown(0).both.text.clone()), (true, right()));
+        w.pass(8000);
+        let shown = w.shown(0);
+        assert_eq!((shown.busy, shown.alone.done, shown.why.is_empty()), (false, alone, alone));
     }
 }
 
@@ -289,8 +372,9 @@ fn own_pages_are_shown_only_by_ones_word() {
         w.write(0, BEGIN);
         w.pass(8000);
         let sent = w.sent(0);
-        assert_eq!(sent.len(), 2);
-        assert_eq!((sent[0].contains("my own"), sent[1].contains("my own")), (shown, false));
+        assert_eq!(sent.len(), 3);
+        let own = [0, 1, 2].map(|i| sent[i].contains("my own"));
+        assert_eq!(own, [shown, shown, false]);
         assert_eq!(w.shown(0).pages.iter().any(|p| p.contains("my own")), shown);
         assert!(!sent[0].contains("zzzz"), "a page that shares nothing is not shown");
     }
@@ -318,6 +402,27 @@ fn own_pages_are_taken_back_in_the_middle() {
         assert_eq!((w.shown(0).why.as_str(), w.shown(0).alone.done), (why, goes_on));
         assert_eq!(w.asked[1].len() > asked, goes_on, "the model is asked nothing more");
     }
+}
+
+/// So too while a program is mended: what it came to stands, and nothing more is asked.
+#[test]
+fn own_pages_are_taken_back_while_a_program_is_mended() {
+    let mut w = world(2, &[]);
+    assert!(w.pools[0].loom(7, &["text ", OWN].concat(), w.now));
+    assert!(w.pools[0].loom(7, "read on", w.now));
+    w.write(0, BEGIN);
+    while w.sent(0).len() < 2 {
+        w.pass(10);
+    }
+    assert!(w.sent(0)[1].contains("my own") && w.sent(0)[1].ends_with("Not used yet: goats.\n"));
+    assert!(w.pools[0].loom(7, "read off", w.now));
+    w.settle();
+    let asked = w.asked[1].len();
+    w.pass(8000);
+    let shown = w.shown(0);
+    assert_eq!(shown.why, "Your own files are not to be read any more");
+    assert_eq!((shown.both.done, shown.both.text.clone(), shown.busy), (true, right(), false));
+    assert_eq!((w.asked[1].len(), w.sent(0).len(), w.at_rest(1)), (asked, 2, true));
 }
 
 /// A press of the button that shows while no model is near sends nothing, though one is near by
@@ -410,7 +515,7 @@ fn no_stranger_writes_or_is_written_for() {
     };
     w.pass(8000);
     assert!(!w.said.iter().any(mine), "nothing of it reached the stranger");
-    assert_eq!(w.shown(0).both.text, right());
+    assert_eq!(w.shown(0).both.text, mended());
 }
 
 /// What was written stands when the other device leaves, stops sharing, breaks or is of another
@@ -489,8 +594,8 @@ fn what_goes_wrong_is_said() {
     w.pools[0].two_run(2, 1, &[9, 9], "", w.now);
     assert_eq!(why(&w), (false, "What it sent was not whole".into()));
     let mut w = world(2, &[]);
-    w.pools[1].on(1, FORM + 1, 5, b"a".to_vec(), w.now);
-    w.pools[1].on(1, FORM, 6, vec![b'a'; 1 << 14], w.now);
+    w.pools[1].on(1, SHORT + 1, 5, b"a".to_vec(), w.now);
+    w.pools[1].on(1, FORM, 6, vec![b'a'; 1 << 15], w.now);
     w.pools[1].on(1, FORM, 7, vec![0xff], w.now);
     let no = |a: &Act| matches!(a, Act::Send(1, Msg::Run { why, .. }) if !why.is_empty());
     assert_eq!(w.pools[1].out.iter().filter(|a| no(a)).count(), 3);
@@ -506,7 +611,7 @@ fn one_text_at_a_time() {
     w.run = 1;
     w.write(0, BEGIN);
     w.pass(200);
-    w.write(0, "// Goats again state goats = 0;");
+    w.write(0, "// Goats again\nstate goats = 0;");
     assert!(w.shown(0).both.text.is_empty());
     w.pass(8000);
     assert!(w.shown(0).both.text.starts_with("// Goats again") && w.shown(0).alone.done);
@@ -555,4 +660,391 @@ fn a_page_is_called_by_its_first_line() {
     assert_eq!(called(""), "");
     let long = called(&"word ".repeat(40));
     assert_eq!((long.chars().count(), long.ends_with('\u{2026}')), (NAME + 1, true));
+}
+
+/// This tab's own model shared no more, or another server named, while a program is written or
+/// mended: what was typed is asked of neither, and the other device goes on with it.
+#[test]
+fn a_model_shared_no_more_is_asked_nothing() {
+    for (url, mending) in [("", true), ("http://example.com", true), ("", false)] {
+        let mut w = world(2, &[]);
+        shares(&mut w.pools[0]);
+        w.pools[0].shared.tok = 900;
+        w.write(0, BEGIN);
+        while mending && w.shown(0).both.ran.is_empty() {
+            w.pass(10);
+        }
+        assert!(w.shown(0).busy);
+        let asked = w.asked[0].len();
+        w.pools[0].serve(url);
+        w.settle();
+        w.pass(8000);
+        assert_eq!((w.asked[0].len(), w.shown(0).busy), (asked, false), "{url}");
+        assert_eq!((w.shown(0).both.done, w.sent(0).is_empty()), (true, false), "{url}");
+    }
+}
+
+/// While a program is mended: a device that falls silent is waited on so long and no longer, runs
+/// for what was asked before are let go, and a text asked for anew takes its place.
+#[test]
+fn a_program_being_mended_is_left_as_any_text_is() {
+    let begun = || {
+        let mut w = world(2, &[]);
+        w.write(0, BEGIN);
+        while w.sent(0).len() < 2 {
+            w.pass(10);
+        }
+        w
+    };
+    let run = loom::two::pack(&[vec![loom::two::Token { id: 1, bytes: b"zzz".to_vec() }]]);
+    let mut w = begun();
+    w.lost = |m| matches!(m, Msg::Run { .. });
+    w.pass(SILENT + 3000);
+    assert!(!w.shown(0).busy && w.shown(0).both.done && w.shown(0).both.text == right());
+    let before = w.shown(0).clone();
+    (0..9).for_each(|ask| w.pools[0].two_run(2, ask, &run, "", w.now));
+    assert_eq!(*w.shown(0), before);
+    let mut w = begun();
+    w.write(0, "// Goats again\nstate goats = 0;");
+    w.pools[0].two_run(2, 2, &run, "", w.now);
+    assert!(!w.shown(0).both.text.contains("zzz") && !w.shown(0).both.done);
+    w.pass(8000);
+    assert!(w.shown(0).both.text.starts_with("// Goats again") && w.shown(0).alone.done);
+    assert!(w.at_rest(1));
+}
+
+/// Four devices, three that share a model: the second and the third the same one, the fourth
+/// another, each less strong than the one before.
+fn herd() -> World {
+    let mut w = world(4, &[]);
+    for (i, model) in [(2, "a model"), (3, "b model")] {
+        shares(&mut w.pools[i]);
+        (w.pools[i].shared.model, w.pools[i].me.model) = (model.into(), model.into());
+        w.pools[i].me.tok = 400 - i as u32;
+        w.pools[i].said_model();
+    }
+    w.settle();
+    w
+}
+
+/// Whether device `i` has a text to go on from.
+fn at_it(w: &World, i: usize) -> bool {
+    w.pools[0].loom.duet.job.iter().flat_map(|j| &j.hands).any(|h| h.link == i as u32 + 1)
+}
+
+fn until(w: &mut World, is: impl Fn(&World) -> bool) {
+    for _ in 0..3000 {
+        if is(w) {
+            return;
+        }
+        w.pass(10);
+    }
+    panic!("it never came to that: {:?}", w.shown(0));
+}
+
+/// One writes, and what is wrong every model is asked to mend at once: two devices with the same
+/// one each another way, another model its own likeliest. The first that helps ends it for all.
+#[test]
+fn every_model_mends_what_one_wrote() {
+    let mut w = herd();
+    w.slow = Some((1, 900));
+    w.write(0, BEGIN);
+    assert!(at_it(&w, 1) && !at_it(&w, 2) && !at_it(&w, 3), "the strongest writes, alone");
+    until(&mut w, |w| at_it(w, 3));
+    // (What is lacking has one way: another device with the same model has nothing to try.)
+    assert!(at_it(&w, 1) && !at_it(&w, 2));
+    let sent = w.sent(0);
+    assert_eq!((sent.len(), &sent[1]), (3, &sent[2]), "each model its likeliest way");
+    assert!(sent[1].ends_with(&[&right(), "\n// Not used yet: goats.\n"].concat()), "{}", sent[1]);
+    until(&mut w, |w| w.shown(0).both.done);
+    let shown = w.shown(0).clone();
+    assert_eq!(
+        (&*shown.both.text, &*shown.both.ran, shown.both.mends),
+        (&*mended(), "It runs.", 1)
+    );
+    assert_eq!(shown.by, "a model on Device 1");
+    assert_eq!(shown.more, ["b model on Device 3"]);
+    // The others were told: only the first is at anything, the text it writes alone.
+    assert!(at_it(&w, 1) && !at_it(&w, 2) && !at_it(&w, 3));
+    w.pass(9000);
+    assert!(w.shown(0).alone.done && !w.shown(0).busy && w.shown(0).why.is_empty());
+    assert!((1..4).all(|i| w.at_rest(i)));
+    assert_eq!(w.shown(0).both, shown.both, "what is done stays");
+}
+
+/// Two devices with the same model share its ways out: none is tried twice.
+#[test]
+fn devices_with_one_model_share_its_ways_out() {
+    let mut w = herd();
+    w.write(0, "// Herd: the first of it.\nstate herd = [0; 0];\nlabel \"Herd\";");
+    until(&mut w, |w| at_it(w, 3));
+    assert!(at_it(&w, 1) && at_it(&w, 2));
+    let (sent, note) = (w.sent(0), "// Only if there is one (");
+    let noted: Vec<bool> = sent[1..].iter().map(|s| s.contains(note)).collect();
+    assert_eq!(noted, [true, false, true], "{sent:?}");
+    until(&mut w, |w| w.shown(0).both.done);
+    assert_eq!((&*w.shown(0).both.ran, w.shown(0).both.mends), ("It runs.", 1));
+    w.pass(9000);
+    assert!((1..4).all(|i| w.at_rest(i)) && !w.shown(0).busy);
+}
+
+/// What none of them can write right goes, once none is at it: one that left in the middle, too.
+#[test]
+fn what_no_model_mends_is_left_out() {
+    let begin =
+        "// Dull herd: the first of it.\nstate herd = [0; 0];\nlabel \"Herd: \" + len(herd);";
+    for gone in [None, Some(2), Some(3)] {
+        let mut w = herd();
+        w.write(0, begin);
+        until(&mut w, |w| at_it(w, 3));
+        gone.iter().for_each(|i| w.pools[0].unlinked(i + 1, w.now));
+        until(&mut w, |w| w.shown(0).both.done);
+        let both = w.shown(0).both.clone();
+        assert_eq!((&*both.text, &*both.ran), (&*[begin, "\n\n"].concat(), "It runs."));
+        assert_eq!((both.mends, both.left), (0, 1), "{gone:?}");
+        w.pass(9000);
+        assert!(w.shown(0).alone.done && !w.shown(0).busy);
+    }
+}
+
+/// A device gone, or silent, while a program is mended: the others mend it. If it is the one that
+/// wrote it, nothing is written alone.
+#[test]
+fn a_program_is_mended_by_whoever_is_left() {
+    for (gone, silent) in [(3, false), (2, false), (1, false), (1, true)] {
+        let mut w = herd();
+        w.slow = Some((1, 900));
+        w.write(0, BEGIN);
+        until(&mut w, |w| at_it(w, 3));
+        // (Nothing helps before the one that goes is gone.)
+        for i in (1..4).filter(|_| gone != 1) {
+            w.waits[i].retain(|_| i == 1);
+        }
+        match silent {
+            true => w.slow = Some((1, SILENT * 9)),
+            false => w.pools[0].unlinked(gone as u32 + 1, w.now),
+        }
+        if silent {
+            w.lost = |m| matches!(m, Msg::Run { run, why, .. } if run.is_empty() && why.is_empty());
+        }
+        until(&mut w, |w| w.shown(0).both.done);
+        assert_eq!(
+            (&*w.shown(0).both.text, w.shown(0).both.mends),
+            (&*mended(), 1),
+            "{gone} {silent}"
+        );
+        w.pass(SILENT + 12_000);
+        let shown = w.shown(0);
+        assert_eq!((shown.busy, shown.alone.done), (false, gone != 1), "{gone} {silent}");
+        assert_eq!(shown.why.is_empty(), gone != 1, "{}", shown.why);
+    }
+}
+
+/// A stranger's model is asked nothing, whatever there is to mend.
+#[test]
+fn a_strangers_model_mends_nothing() {
+    let mut w = herd();
+    w.pools[0].peers.iter_mut().filter(|p| p.link == 4).for_each(|p| p.public = true);
+    w.write(0, BEGIN);
+    w.pass(9000);
+    assert_eq!((&*w.shown(0).both.text, &*w.shown(0).more), (&*mended(), &[][..]));
+    assert!(w.asked[3].is_empty());
+}
+
+/// A device that leaves in the middle of a try: another that has its model makes it.
+#[test]
+fn a_twin_tries_what_was_not_tried() {
+    let mut w = herd();
+    w.pools[0].unlinked(4, w.now);
+    w.write(0, BEGIN);
+    until(&mut w, |w| w.sent(0).len() == 2);
+    assert!(at_it(&w, 1) && !at_it(&w, 2));
+    w.pools[0].unlinked(2, w.now);
+    w.settle();
+    assert_eq!(w.sent(0)[1], w.sent(0)[2]);
+    until(&mut w, |w| w.shown(0).both.done);
+    assert_eq!((&*w.shown(0).both.text, &*w.shown(0).both.ran), (&*mended(), "It runs."));
+}
+
+/// A device that shares its model no more while a program is written is sent nothing of it, nor is
+/// a server this tab's person has named since; and neither is said to have tried.
+#[test]
+fn who_shares_no_more_is_sent_nothing() {
+    let mut w = herd();
+    w.run = 1;
+    w.write(0, BEGIN);
+    w.pass(100);
+    w.pools[3].serve("");
+    w.settle();
+    until(&mut w, |w| !w.shown(0).busy);
+    assert!(!w.told(3) && w.shown(0).more.is_empty(), "{:?}", w.shown(0).more);
+    // (Nor is what was typed before for the same one shared again: sharing was stopped.)
+    for model in ["", "new model", "old model"] {
+        let mut w = world(2, &[]);
+        shares(&mut w.pools[0]);
+        w.pools[0].shared.model = "old model".into();
+        w.pools[0].shared.tok = 1;
+        w.run = 1;
+        w.write(0, BEGIN);
+        w.pass(100);
+        assert!(at_it(&w, 1) && w.shown(0).both.ran.is_empty());
+        w.pools[0].serve("");
+        // (As a server named and found leaves it.)
+        (w.pools[0].shared.url, w.pools[0].shared.model) = (SHARED.into(), model.into());
+        until(&mut w, |w| !w.shown(0).busy);
+        assert!(w.asked[0].is_empty() && w.shown(0).more.is_empty(), "{:?}", w.shown(0).more);
+        assert_eq!(&*w.shown(0).both.text, &*mended());
+    }
+}
+
+/// One whose model writes for another just now is not said to have tried; and if it was to write
+/// the program, the next strongest does, then writes it alone.
+#[test]
+fn a_busy_device_is_passed_over() {
+    for busy in [1, 3] {
+        let mut w = herd();
+        w.slow = Some((2, 900));
+        w.pools[busy].on(3, FORM, 99, b"a".to_vec(), w.now);
+        w.pools[busy].out.clear();
+        w.write(0, BEGIN);
+        until(&mut w, |w| w.shown(0).both.done);
+        let shown = w.shown(0);
+        let by = if busy == 1 { "a model on Device 2" } else { "a model on Device 1" };
+        assert_eq!((&*shown.by, &*shown.both.text), (by, &*mended()));
+        let more: &[&str] = if busy == 1 { &["b model on Device 3"] } else { &[] };
+        assert!(shown.more == more && shown.why.is_empty(), "{:?} {}", shown.more, shown.why);
+        w.pass(9000);
+        assert!(w.shown(0).alone.done && !w.shown(0).busy);
+        assert!(w.asked[busy].is_empty() && w.at_rest(0));
+    }
+    // And a device that goes in the middle of writing it: the next begins it anew.
+    let mut w = herd();
+    w.run = 1;
+    w.write(0, BEGIN);
+    w.pass(200);
+    assert!(at_it(&w, 1) && w.shown(0).both.text.len() > BEGIN.len());
+    w.pools[0].unlinked(2, w.now);
+    until(&mut w, |w| w.shown(0).both.done);
+    assert_eq!((&*w.shown(0).by, &*w.shown(0).both.text), ("a model on Device 2", &*mended()));
+}
+
+/// A model whose only device left while the program was written is not waited on: what cannot be
+/// mended goes all the same.
+#[test]
+fn a_model_gone_before_is_not_waited_on() {
+    let mut w = herd();
+    (w.pools[2].shared.model, w.pools[2].me.model) = ("c model".into(), "c model".into());
+    w.pools[2].said_model();
+    w.settle();
+    w.write(0, "// Dull herd.\nstate herd = [0; 0];\nlabel \"Herd: \" + len(herd);");
+    w.pools[0].unlinked(3, w.now);
+    until(&mut w, |w| w.shown(0).both.done);
+    assert_eq!((w.shown(0).both.left, &*w.shown(0).both.ran), (1, "It runs."));
+}
+
+/// Whom it is asked of next is looked at again each time: one that shares its model no more does
+/// not go on with what another left, and one that shares another model does not write it alone.
+#[test]
+fn who_is_next_is_looked_at_again() {
+    let mut w = herd();
+    w.run = 1;
+    w.write(0, BEGIN);
+    w.pass(100);
+    w.pools[2].serve("");
+    w.settle();
+    w.pools[0].unlinked(2, w.now);
+    until(&mut w, |w| w.shown(0).both.done);
+    assert_eq!((&*w.shown(0).by, w.told(2)), ("b model on Device 3", false));
+    let mut w = world(2, &[]);
+    w.write(0, "Letters:");
+    w.pools[1].shared.model = "c model".into();
+    w.pools[1].said_model();
+    w.settle();
+    until(&mut w, |w| !w.shown(0).busy);
+    let shown = w.shown(0);
+    assert!(shown.both.done && !shown.alone.done && w.sent(0).len() == 1, "{shown:?}");
+    assert_eq!(shown.why, "That device shares that model no more");
+}
+
+/// What the one that wrote is worth alone, no other says.
+#[test]
+fn no_other_writes_it_alone() {
+    let mut w = herd();
+    w.write(0, BEGIN);
+    until(&mut w, |w| w.shown(0).both.done && at_it(w, 1));
+    w.pools[0].unlinked(2, w.now);
+    w.settle();
+    assert!(!w.shown(0).busy && !w.shown(0).alone.done && !at_it(&w, 2) && !at_it(&w, 3));
+    assert_eq!(w.shown(0).why, "That device is gone");
+}
+
+/// A device that leaves in the middle of writing, and the next is busy: what was written stands,
+/// said of the one that wrote it, with why it ended there. Where the next writes it, the tokens and
+/// the time are that one's.
+#[test]
+fn what_was_written_stands() {
+    let begun = |busy: bool| {
+        let mut w = herd();
+        w.pools[0].unlinked(4, w.now);
+        w.run = 1;
+        if busy {
+            w.pools[2].on(4, FORM, 99, b"a".to_vec(), w.now);
+            w.pools[2].out.clear();
+        }
+        w.write(0, BEGIN);
+        w.pass(200);
+        w
+    };
+    let mut w = begun(true);
+    let had = w.shown(0).both.clone();
+    assert!(had.text.len() > BEGIN.len() && had.tokens > 0);
+    w.pools[0].unlinked(2, w.now);
+    w.settle();
+    let shown = w.shown(0);
+    assert_eq!((&shown.both, shown.busy), (&had, false));
+    assert_eq!((&*shown.by, &*shown.why), ("a model on Device 1", "That device is gone"));
+    let mut w = begun(false);
+    w.pools[0].unlinked(2, w.now);
+    w.settle();
+    assert_eq!((&w.shown(0).both, &*w.shown(0).by), (&had, "a model on Device 1"), "none yet");
+    until(&mut w, |w| w.shown(0).both.done);
+    let mut alone = herd();
+    alone.pools[0].unlinked(4, alone.now);
+    alone.pools[0].unlinked(2, alone.now);
+    alone.run = 1;
+    alone.write(0, BEGIN);
+    until(&mut alone, |w| w.shown(0).both.done);
+    assert_eq!((&w.shown(0).both, &w.shown(0).by), (&alone.shown(0).both, &alone.shown(0).by));
+    // Where none wrote anything, the last asked and why it did not are said.
+    let mut w = begun(true);
+    w.write(0, BEGIN);
+    w.pools[0].unlinked(2, w.now);
+    w.settle();
+    let shown = w.shown(0);
+    assert_eq!((&*shown.by, &*shown.both.text), ("a model on Device 2", ""));
+    assert!(shown.why.contains("another device"), "{}", shown.why);
+}
+
+/// After a cut a short run is asked for: what is past the next one is written for nothing.
+#[test]
+fn after_a_cut_the_run_is_short() {
+    let mut w = world(2, &[]);
+    w.run = 2;
+    w.write(0, BEGIN);
+    until(&mut w, |w| w.shown(0).both.done);
+    let keeps: Vec<bool> = w
+        .said
+        .iter()
+        .filter_map(|s| match &s.2 {
+            Msg::Keep { id, .. } => Some(*id != NONE),
+            _ => None,
+        })
+        .collect();
+    let few = |a: &(u64, String, String)| a.2.contains("\"n_predict\":16,");
+    let runs: Vec<bool> =
+        w.asked[1].iter().filter(|a| a.2.contains("n_predict")).map(few).collect();
+    // (The first text's: what is asked for to mend it is asked in runs of its own.)
+    let n = keeps.iter().position(|cut| *cut).expect("a cut") + 1;
+    assert!(n < keeps.len() && !runs[0], "{keeps:?}");
+    assert_eq!(runs[1..=n + 1], keeps[..=n], "{runs:?}");
 }
