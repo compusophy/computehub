@@ -10,6 +10,9 @@
 // none. Every report is also logged; with no token it gets 503, and the desktop keeps it and
 // retries later. A body over 32 KB gets 413, and one that is no report (bad JSON, no object,
 // neither a title nor a body) 400: nothing is filed, and the desktop drops what will never go.
+// Limits, best effort (this instance's memory): PER_IP reports an hour from one address (an
+// IPv6 address being its first 64 bits: a home has all the rest), and PER_INSTANCE in all, of
+// which only a report that would be filed takes one: what is refused costs the others nothing.
 
 const REPO = process.env.TELEMETRY_REPO || 'compusophy/computehub-telemetry';
 const KINDS = ['feedback', 'error', 'panic'];
@@ -29,6 +32,20 @@ function allow(key, limit, now) {
   if (recent.length >= limit) return false;
   recent.push(now);
   return true;
+}
+
+// Whose a report is, as far as its address says (as api/signal.mjs has it): an IPv4 address
+// (alone, or at the end of an IPv6 one that maps it), or an IPv6 address's first 64 bits,
+// written one way.
+function whose(address) {
+  const v4 = address.match(/(\d+\.\d+\.\d+\.\d+)$/);
+  if (v4) return v4[1];
+  if (!address.includes(':')) return address;
+  const [head, tail] = address.split('::');
+  const [h, t] = [head ? head.split(':') : [], tail ? tail.split(':') : []];
+  const gap = tail === undefined ? [] : Array(Math.max(0, 8 - h.length - t.length)).fill('0');
+  const groups = [...h, ...gap, ...t].slice(0, 4);
+  return groups.map((g) => g.toLowerCase().replace(/^0+(?=.)/, '')).join(':');
 }
 
 function reply(res, status, json) {
@@ -139,9 +156,7 @@ export default async function handler(req, res) {
   const host = String(req.headers.origin).replace('https://', '');
   const now = Date.now();
   const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'unknown';
-  if (!allow(ip, PER_IP, now) || !allow('*', PER_INSTANCE, now)) {
-    return reply(res, 429, { error: 'too many reports' });
-  }
+  if (!allow(whose(ip), PER_IP, now)) return reply(res, 429, { error: 'too many reports' });
   // Refused, never filed as what could be read of it: a body past the limit comes back null,
   // which JSON.parse reads as the word (`null`, no error), and a report is an object.
   const text = await readBody(req, MAX_BODY);
@@ -162,6 +177,9 @@ export default async function handler(req, res) {
   const sig = clean(r.sig, 32).replace(/[^\w-]/g, '');
   const body = clean(r.body, MAX_BODY);
   if (!said && !body) return reply(res, 400, { error: 'nothing to report' });
+  // Only a report that would be filed takes one of the instance's: fifteen addresses sending
+  // nothing could else have silenced the inbox for an hour.
+  if (!allow('*', PER_INSTANCE, now)) return reply(res, 429, { error: 'too many reports' });
   console.log(JSON.stringify({ report: { kind, title, sig, body } }));
   if (!process.env.GH_TELEMETRY_TOKEN) return reply(res, 503, { error: 'inbox not configured' });
   // The same report again, while it is filed or after: the first one's answer.

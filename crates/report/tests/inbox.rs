@@ -10,7 +10,8 @@ use std::process::{Command, Stdio};
 /// Posts each line of stdin to the real handler as a request's body, in parts of 16 KiB; GitHub
 /// answers that no issue is open and makes one on a POST. Prints a line a request: its status,
 /// then, if an issue was filed for it, the issue's title and the chars of the body it was given
-/// (the footer apart).
+/// (the footer apart). A line that begins `@address ` comes from that address, any other from
+/// 10.0.0.3.
 const DRIVER: &str = r#"
 import { pathToFileURL } from 'node:url';
 process.env.GH_TELEMETRY_TOKEN = 'test';
@@ -25,8 +26,10 @@ globalThis.fetch = async (url, init = {}) => {
   filed.push(`${issue.title} | ${issue.body.split('\n\n---\n')[0].length}`);
   return new Response(JSON.stringify({ html_url: 'u', number: filed.length }), { status: 201 });
 };
-for (const body of Buffer.concat(parts).toString('utf8').split('\n')) {
-  const headers = { origin: 'https://h.test', host: 'h.test', 'x-forwarded-for': '10.0.0.3' };
+for (const line of Buffer.concat(parts).toString('utf8').split('\n')) {
+  const named = line.match(/^@(\S+) (.*)$/s);
+  const [from, body] = named ? [named[1], named[2]] : ['10.0.0.3', line];
+  const headers = { origin: 'https://h.test', host: 'h.test', 'x-forwarded-for': from };
   const req = { method: 'POST', headers, async *[Symbol.asyncIterator]() {
     for (let i = 0; i < body.length; i += 16384) yield Buffer.from(body.slice(i, i + 16384));
   } };
@@ -83,4 +86,32 @@ fn what_is_no_report_or_too_large_to_read_is_refused_and_nothing_is_filed() {
     let filed = said[0].strip_prefix("201 [feedback] It froze. (0123456789abcdef) | ");
     let chars: usize = filed.and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{said:?}"));
     assert!(chars == body.trim().chars().count() && chars > 8000, "{chars}");
+}
+
+/// What is refused takes nothing from the others: fifteen addresses that each post twenty
+/// times what is no report (all an address may in an hour) leave the inbox open to a sixteenth,
+/// where they had filled the instance's hour and silenced it. An IPv6 home is one address,
+/// whichever of its addresses posts.
+#[test]
+fn what_is_refused_costs_the_others_nothing_and_an_ipv6_home_is_one_address() {
+    let nothing: Vec<String> =
+        (0..15).flat_map(|a| (0..20).map(move |_| format!("@10.1.0.{a} {{"))).collect();
+    let good = report::report("feedback", "It works", "b", "d4");
+    let from = |address: &str, body: &str| format!("@{address} {body}");
+    let mut posts: Vec<String> = nothing;
+    posts.push(from("10.2.0.1", &good));
+    // One past its twenty, an address is refused whatever it sends; another is not.
+    posts.push(from("10.1.0.0", &good));
+    // A home's /64, written three ways, has twenty between its addresses.
+    let home =
+        ["2001:db8:0:1::1", "2001:0db8:0000:0001:aaaa::2", "2001:DB8:0:1:ffff:ffff:ffff:ffff"];
+    posts.extend((0..21).map(|i| from(home[i % 3], "{")));
+    posts.push(from("2001:db8:0:2::1", "{"));
+    let lines: Vec<&str> = posts.iter().map(String::as_str).collect();
+    let said = inbox(&lines);
+    assert!(said[..300].iter().all(|s| s == "400"), "{:?}", &said[..3]);
+    assert_eq!(said[300], "201 [feedback] It works (d4) | 1");
+    assert_eq!(said[301], "429");
+    assert!(said[302..322].iter().all(|s| s == "400") && said[322] == "429", "{:?}", &said[302..]);
+    assert_eq!(said[323], "400", "the next /64 is another home");
 }

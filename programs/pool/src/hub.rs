@@ -540,6 +540,10 @@ impl Hub {
             }
             Op::Join => self.stop("No device shows that code"),
             Op::Answer if ok => {}
+            // (The meeting place keeps so many codes for an address, and so many asks a minute.)
+            _ if status == 429 => {
+                self.stop("Pairing failed: too many codes from here, try in a few minutes")
+            }
             _ => self.stop("Pairing failed: the server did not answer"),
         }
     }

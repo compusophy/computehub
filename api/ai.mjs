@@ -7,7 +7,9 @@
 //
 // Guards, all best effort: this site's own pages (Origin, and Sec-Fetch-Site when a browser sends
 // it) or a friend's, a page the OS is mounted in (FRIENDS, told so by CORS), all under the limits;
-// request windows per client (an IPv4 address or an IPv6 /64) and per instance; and a day's
+// request windows per client (an IPv4 address or an IPv6 /64), and one per instance, which
+// counts only the requests sent on to the gateway (one refused here, for its caller, its
+// client's windows, its body or the day's spend, takes nothing from the others); and a day's
 // spend per instance, of which one client may use a share, counted from the usage the gateway
 // reports. A script can forge Origin and leave out Sec-Fetch-Site, and an instance shares no
 // state with others, so these slow one client down and nothing more. The hard ceiling is a
@@ -35,6 +37,7 @@ const MAX_BODY = 96 << 10;
 const MAX_TOKENS = 8192;
 const WINDOW_MS = 3600e3;
 // An agent's task makes a request a step: 120 an hour, and 30 a minute stops a runaway loop.
+// And an instance sends the gateway 400 an hour at most, whoever they come from.
 const PER_CLIENT = 120;
 const PER_MINUTE = 30;
 const PER_INSTANCE = 400;
@@ -212,9 +215,7 @@ export default async function handler(req, res) {
   const now = Date.now();
   const who = client(req);
   const ok = allow(who, PER_CLIENT, now) && allow(`${who} m`, PER_MINUTE, now, 60e3);
-  if (!ok || !allow('*', PER_INSTANCE, now)) {
-    return fail(res, 429, 'rate limited');
-  }
+  if (!ok) return fail(res, 429, 'rate limited');
   const token = process.env.AI_GATEWAY_API_KEY || req.headers['x-vercel-oidc-token'];
   if (!token) return fail(res, 503, 'not configured');
   const text = await readBody(req, MAX_BODY);
@@ -283,6 +284,10 @@ export default async function handler(req, res) {
   if (over(spent(now), DAY_BUDGET) || over(spent(now, who), DAY_BUDGET * CLIENT_SHARE)) {
     return fail(res, 402, "today's budget is spent, try again later");
   }
+  // The instance's window counts a request here and no sooner: it is now one that goes to the
+  // gateway. Counted as it arrived, a few addresses' empty posts filled the window for an hour,
+  // at no cost to them, and every other client of the instance was refused.
+  if (!allow('*', PER_INSTANCE, now)) return fail(res, 429, 'rate limited');
   ledger.push(entry);
   const abort = new AbortController();
   res.on('close', () => res.writableFinished || abort.abort());

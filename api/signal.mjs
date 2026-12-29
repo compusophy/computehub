@@ -1,10 +1,12 @@
 // POST /api/signal: pairing for the mesh. Two tabs swap WebRTC descriptions here once, by a
 // short code, then talk tab to tab; nothing else passes through. The body is lines of text:
 //
-//   host\n<offer>          keeps the offer under a new code; answers the code
+//   host\n<offer>          keeps the offer under a new code; answers the code (429: the address
+//                          has enough codes kept here, PER_WHO_KEPT; 503: the table is full)
 //   meet\n<box>\n<offer>   keeps the offer under a mailbox two linked devices name (24 hex
 //                          digits from a secret only they hold), replacing the last; the rest
-//                          below works with a mailbox as with a code
+//                          below works with a mailbox as with a code (429 and 503 as host, but
+//                          an address may always replace what it keeps in a mailbox itself)
 //   join\n<code>           answers the offer kept under the code (404: none, or not here yet;
 //                          410: answered, and the answer not yet read; 409: answered, and the
 //                          answer read, which only the instance that gave it out can say)
@@ -13,7 +15,7 @@
 //   wait\n<offer>          as host, and the code is also given to whoever seeks next: the
 //                          public place, where two tabs that do not know each other meet
 //                          (each chose to: the loom's "join the public loom"). An address has
-//                          PER_WHO offers waiting there at most (429 past that)
+//                          PER_WHO offers waiting there at most (429 past that; else as host)
 //   seek\n<code>\n<code>..  answers a code that waits and is not the asker's own, nor one of
 //                          those it read and left (the lines after its own, SKIPS at most):
 //                          each address's in turn, and of an address's the one given out least
@@ -25,10 +27,13 @@
 // Codes live in this instance's own memory for TTL_MS, then are forgotten, as is an answer once
 // read: nothing is stored anywhere else. Another instance knows none of them, so a tab that misses
 // (404) tries again, which mostly reaches this one. Guards, all best effort: this site's own pages
-// or a friend's (FRIENDS: pages the OS is mounted in), requests per client a minute, a cap on codes kept
-// and on a body's size; and in the public place an address has so many offers and its turn, an IPv6
-// address being its first 64 bits there (`whose`: a home or a host has all the rest). A description
-// holds the tab's addresses, which is why it lives briefly.
+// or a friend's (FRIENDS: pages the OS is mounted in), requests per address a minute, a cap on
+// codes kept and on a body's size; of the codes kept an address has made so many at most
+// (PER_WHO_KEPT: by host, meet or wait, and whether one waits, was answered or was read), so that
+// no few addresses fill the table for all; and in the public place an address has so many offers
+// and its turn. An address is `whose` in each of these: an IPv6 one is its first 64 bits (a home
+// or a host has all the rest, and would else have a fresh allowance with each it takes). A
+// description holds the tab's addresses, which is why it lives briefly.
 
 // (The pool lets an offer of its own stand longer than this, `OFFER` in its hub's public.rs: so
 // a code that still waits here is one whose tab still holds the offer, or has gone.)
@@ -42,6 +47,16 @@ const CODE_LEN = 5;
 const MAILBOX = /^[0-9A-F]{24}$/;
 const MAX_WAITING = 500;
 const PER_WHO = 8;
+// The codes of one address's making kept at once, at most, whatever came of them. Its people need
+// few: a code shown to pair a device; a mailbox for each device linked for good that is away
+// (replaced in place, so one however long it is away); an offer in the public place for each tab
+// that joined it; and each a code's time more once answered, and again once read. Five devices in
+// one home, each linked to each and all starting at once, stay under it (ten mailboxes, and a
+// code and an offer or two for each). Past it a mailbox's offer or a public one is refused and
+// its tab tries again; a code to pair is refused, and given again once one of the address's is
+// forgotten. So the table takes MAX_CODES / PER_WHO_KEPT addresses to fill (63: IPv4 addresses,
+// or IPv6 /64s), where six filled it, each at the requests a minute an address is let.
+const PER_WHO_KEPT = 32;
 const SKIPS = 16;
 const MAX_KEY = 256;
 const codes = new Map();
@@ -72,8 +87,16 @@ function forget(now) {
   for (const [w, e] of turns) if (now - e.t > 2 * TTL_MS) turns.delete(w);
 }
 
-// Whose an offer in the public place is, as far as its address says: an IPv4 address (alone, or
-// at the end of an IPv6 one that maps it), or an IPv6 address's first 64 bits, written one way.
+// How many of the codes kept `who` made: those that wait, those answered and those read.
+function kept(who) {
+  let n = 0;
+  for (const e of codes.values()) if (e.who === who) n += 1;
+  return n;
+}
+
+// Whose a request is, and so a code or an offer in the public place, as far as its address says:
+// an IPv4 address (alone, or at the end of an IPv6 one that maps it), or an IPv6 address's first
+// 64 bits, written one way.
 function whose(address) {
   const v4 = address.match(/(\d+\.\d+\.\d+\.\d+)$/);
   if (v4) return v4[1];
@@ -169,8 +192,8 @@ export default async function handler(req, res) {
   if (!caller(req, res)) return send(res, 403, 'this site and its friends only');
   const now = Date.now();
   const from = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || 'unknown';
-  if (!allow(from, now)) return send(res, 429, 'rate limited');
   const who = whose(from);
+  if (!allow(who, now)) return send(res, 429, 'rate limited');
   const text = await readBody(req, MAX_BODY);
   if (text === null) return send(res, 413, 'too long');
   forget(now);
@@ -189,6 +212,9 @@ export default async function handler(req, res) {
       if (op === 'wait' && waiting.filter(mine).length >= PER_WHO) {
         return send(res, 429, 'enough waiting');
       }
+      // (And the table is every address's: one has so many codes kept in it, whatever came of
+      // them, so one that answers its own offers as it leaves them holds no more than another.)
+      if (kept(who) >= PER_WHO_KEPT) return send(res, 429, 'enough codes');
       if (codes.size >= MAX_CODES) return send(res, 503, 'busy');
       const c = newCode();
       if (!c) return send(res, 503, 'busy');
@@ -220,8 +246,13 @@ export default async function handler(req, res) {
       const sdp = more.join('\n');
       if (!MAILBOX.test(box)) return send(res, 400, 'not a mailbox');
       if (!description(sdp)) return send(res, 400, 'not a description');
+      // (A mailbox the address keeps already is replaced, and counts once: a device goes on
+      // offering to one that is away however many codes its address has. Any other is one more.)
+      if (codes.get(box)?.who !== who && kept(who) >= PER_WHO_KEPT) {
+        return send(res, 429, 'enough codes');
+      }
       if (!codes.has(box) && codes.size >= MAX_CODES) return send(res, 503, 'busy');
-      codes.set(box, { t: now, offer: sdp, answer: null });
+      codes.set(box, { t: now, offer: sdp, answer: null, who });
       return send(res, 200);
     }
     case 'join':
@@ -237,12 +268,15 @@ export default async function handler(req, res) {
       [entry.answer, entry.t] = [sdp, now];
       return send(res, 200);
     }
-    case 'poll':
+    case 'poll': {
       if (!entry || entry.read) return send(res, 404, 'no such code');
       if (!entry.answer) return send(res, 204);
-      // Given once. That it was read is kept the code's time over, and nothing else of it.
-      codes.set(code.trim().toUpperCase(), { t: now, offer: '', answer: '-', read: true });
+      // Given once. That it was read is kept the code's time over, and nothing else of it but
+      // whose it was (it is one of the codes that address has kept, still).
+      const read = { t: now, offer: '', answer: '-', read: true, who: entry.who };
+      codes.set(code.trim().toUpperCase(), read);
       return send(res, 200, entry.answer);
+    }
     default:
       return send(res, 400, 'host, meet, join, answer, poll, wait or seek');
   }
