@@ -122,7 +122,7 @@ The code and notes use their own words. What each is, in the field's:
   randomness, so the same commands give the same state and the same hash. The tests replay
   them to check it; nothing in the running OS replays yet.
 - **Small by aim.** The boot download aims at 224 KB gzipped and is past it today, at
-  263 KB; everything else is a program fetched when it first runs. A module aims at 2,000 lines. `scripts/caps.sh` and
+  269 KB; everything else is a program fetched when it first runs. A module aims at 2,000 lines. `scripts/caps.sh` and
   `scripts/budget.sh` measure both on every build, as gauges: a size never blocks work.
 - **Server code only where a tab cannot go.** `api/` holds three functions: the proxy that
   makes the AI free (no key in the browser), the feedback inbox, and the meeting place where

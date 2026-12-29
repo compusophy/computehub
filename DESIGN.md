@@ -695,7 +695,11 @@ one. Forked crates keep their Apache-2.0 license and note their origin.
   `navigator.clipboard.writeText` inside the key's own event (browsers ask
   for that user activation) and says nothing when refused; the DOM gains
   nothing. A window's copy at the Assistant's own keys never reaches the
-  clipboard: only the person writes it. Not yet: a selection by finger, by
+  clipboard: only the person writes it. Tried in two browsers driven
+  headless on the local build: in Edge each copy was read back off the
+  system clipboard (a drag over the Terminal, four letters by Shift and
+  the arrows in the Editor, typing over them, undo, redo, cut), and
+  WebKit took every write. Not yet: a selection by finger, by
   word or by Shift and a click, a copy from a menu, the Terminal's
   scrollback past its screen, and a caret in the one-line Input.
 - Browsers keep Ctrl+W, Ctrl+T and Ctrl+N in a tab; an installed app's
