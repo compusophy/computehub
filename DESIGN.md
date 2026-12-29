@@ -688,8 +688,15 @@ snapshot: once a tab keeps its /home, another that read it earlier keeps
 nothing over it (Settings says its changes are not kept), and a reload shows
 the newer files. Putting /home back runs at sign-in, after the welcome's
 first frame, at about 15 ms a MiB of /home in Chrome (noted as `home <KB>
-<ms>`). `localStorage` holds about 5 MB; IndexedDB or OPFS replace it when
-homes grow past that. Preferences and the theme are kept there too.
+<ms>`). `localStorage` holds about 5 MB for the whole site, as a string, and
+the file system holds 16: a snapshot it will not take goes to the page's
+store of bytes (IndexedDB, `platform::blob`: bytes as they are), and a line
+in `localStorage` says so (2026-12-29). That store answers later, so one
+write is in flight at a time, a start whose files are there waits for them
+before the desktop is made, and signing out waits for them to land; a
+snapshot short again comes back. Files that fit `localStorage` are kept as
+before, to the byte. While files are not being kept, the desktop says so
+under its bar. Preferences and the theme are kept in `localStorage`.
 
 Settings → Privacy ends with the reset, which erases it all: once the
 person types `reset`, every `compusophy.` key goes from `localStorage` and

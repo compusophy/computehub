@@ -21,6 +21,7 @@
 
 #![forbid(unsafe_code)]
 
+mod blob;
 pub mod cart;
 mod ctl;
 mod io;
@@ -124,6 +125,11 @@ pub enum Event {
     Unlinked { id: u32 },
     /// The page's storage quota ([`Ctl::estimate`]), in MB (0 if unknown).
     Estimated { quota_mb: u32 },
+    /// A put into the store of bytes ([`Ctl::blob_put`]) ended: whether it took.
+    Stored { ok: bool },
+    /// What the store of bytes holds under the name asked for ([`Ctl::blob_get`]): nothing, where
+    /// nothing was put there or the store cannot be read.
+    Loaded { data: Option<Vec<u8>> },
 }
 
 /// The most bytes of one message a link hands on ([`Event::LinkData`]): as many as one message of
@@ -243,6 +249,7 @@ fn shared(
         derives: RefCell::new(Vec::new()),
         links: RefCell::new(Vec::new()),
         cert: RefCell::default(),
+        blobs: RefCell::default(),
     })
 }
 
@@ -309,6 +316,8 @@ struct Shared {
     /// The links to other tabs, and the certificate they share.
     links: RefCell<Vec<link::Link>>,
     cert: RefCell<link::Cert>,
+    /// The store of bytes ([`blob`]).
+    blobs: RefCell<blob::Blobs>,
 }
 
 /// Which pointer [`Event`] a DOM pointer event becomes.

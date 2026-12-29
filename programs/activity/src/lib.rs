@@ -44,8 +44,9 @@ pub const PHONE: u16 = 480;
 pub const NARROW: u16 = 640;
 /// The seconds a graph shows.
 pub const SECONDS: usize = 60;
-/// What the browser keeps of a page's storage, about.
-const KEPT: u64 = 5_000_000;
+/// The most the file system holds, which the page keeps whole: in its small store while it
+/// fits there, in its store of bytes past that.
+const KEPT: u64 = 16 << 20;
 /// The graphs' heights, on a card and on a page.
 const CHART_H: u16 = 64;
 /// The canvas colors of the graphs: CPU the accent, memory magenta, frames green, the AI cyan;
@@ -629,7 +630,7 @@ fn storage(cur: &Stats) -> Node {
     let link = Node::Button { id: FILES, variant: Variant::Link, label: "Show your files".into() };
     let children = vec![
         text(Style::Small, "Storage"),
-        text(Style::Title, &[&size, " of about 5 MB"].concat()),
+        text(Style::Title, &[&size, " of 16 MB"].concat()),
         Node::Meter { id: 0, hue, value },
         note,
         link,

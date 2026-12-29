@@ -29,10 +29,12 @@ pub const LIST: &str = "compusophy.profiles";
 pub const LIST_BAD: &str = "compusophy.profiles.bad";
 pub const LAST: &str = "compusophy.last";
 /// What a profile keeps, each under [`key`].
-pub const PER_PROFILE: [&str; 12] = [
+pub const PER_PROFILE: [&str; 13] = [
     "home",
     "home.bad",
     "home.mark",
+    // (Says a profile's files are in the page's store of bytes, too large for `home`.)
+    "home.big",
     "theme",
     "dock",
     "home.order",

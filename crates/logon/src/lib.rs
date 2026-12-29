@@ -742,7 +742,10 @@ impl Logon {
             Act::Remove if self.list.list.len() <= 1 => self.say(profiles::LAST_ONE, true),
             Act::Remove => {
                 self.go(State::Confirm(id));
-                self.files = get(&key(id, "home")).map_or(0, |h| h.chars().count());
+                // (Files too large for `home` say their size under `home.big`.)
+                let large = get(&key(id, "home.big")).and_then(|n| n.parse().ok());
+                let small = get(&key(id, "home")).map_or(0, |h| h.chars().count());
+                self.files = large.unwrap_or(small);
             }
         }
     }

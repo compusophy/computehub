@@ -11,6 +11,8 @@ use wasm_bindgen::JsCast;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ctl {
     pub(crate) effects: Vec<Effect>,
+    /// Natively, the longest value [`Ctl::storage_put`] takes ([`Ctl::storage_room`]).
+    room: Option<usize>,
 }
 
 /// One queued request of a [`Ctl`], named for the method that queues it (`Wake` for `wake_in`).
@@ -43,6 +45,10 @@ pub enum Effect {
     LinkSend { id: u32, data: Vec<u8> },
     Unlink(u32),
     Estimate,
+    BlobPut { key: String, data: Vec<u8> },
+    BlobGet(String),
+    BlobRemove(String),
+    BlobErase,
     Lock(bool),
 }
 
@@ -182,6 +188,19 @@ impl Ctl {
         unlink(id: u32) => Effect::Unlink(id);
         /// Asks for the page's storage quota: [`crate::Event::Estimated`].
         estimate() => Effect::Estimate;
+        /// Puts `data` under `key` in the store of bytes (IndexedDB: what `localStorage` is too
+        /// small for), over what was there: whether it took arrives as
+        /// [`crate::Event::Stored`]. One put at a time: the answers carry no name.
+        blob_put(key: &str, data: &[u8]) =>
+            Effect::BlobPut { key: crate::mount::keyed(key), data: data.to_vec() };
+        /// Asks for what the store of bytes holds under `key`: [`crate::Event::Loaded`]. One
+        /// get at a time.
+        blob_get(key: &str) => Effect::BlobGet(crate::mount::keyed(key));
+        /// Removes what the store of bytes holds under `key`, if anything.
+        blob_remove(key: &str) => Effect::BlobRemove(crate::mount::keyed(key));
+        /// Removes all the store of bytes holds (this mount's). Asked just before a reload it
+        /// may not have ended by then: what is left is under no name anyone still reads.
+        blob_erase() => Effect::BlobErase;
     }
 
     /// Locks the pointer to the canvas (`on`; asked from a press or a key, as browsers allow),
@@ -205,11 +224,19 @@ impl Ctl {
     }
 
     /// Stores `value` under `key` in `localStorage` now, not queued: whether it took it (not when
-    /// full or blocked). Natively there is no storage, and it says yes.
+    /// full or blocked). Natively there is no storage, and it says yes, unless told how little
+    /// room there is ([`Ctl::storage_room`]).
     pub fn storage_put(&mut self, key: &str, value: &str) -> bool {
-        !cfg!(target_arch = "wasm32")
-            || crate::io::storage()
-                .is_some_and(|st| st.set_item(&crate::mount::keyed(key), value).is_ok())
+        if !cfg!(target_arch = "wasm32") {
+            return self.room.is_none_or(|room| value.len() <= room);
+        }
+        crate::io::storage().is_some_and(|st| st.set_item(&crate::mount::keyed(key), value).is_ok())
+    }
+
+    /// Natively, for a test of storage that is full: [`Ctl::storage_put`] takes no value longer
+    /// than `chars` from here on. In a browser the browser decides, and this does nothing.
+    pub fn storage_room(&mut self, chars: usize) {
+        self.room = Some(chars);
     }
 
     /// `localStorage[key]`, newest queued write (or removal) first; `None` when absent or

@@ -105,6 +105,10 @@ struct Desktop {
     /// Whether a Tick came before the shell did, and whether text input is on.
     missed_tick: bool,
     typing: bool,
+    /// Whether the desktop waits for the signed-in profile's files to come from the store of
+    /// bytes ([`home::Home::restore`]), and whether signing out waits for them to land there.
+    loading: bool,
+    leaving: bool,
     /// Which [`DEFERRED`] fonts are on their way; `None` before the first frame.
     deferred: Option<[bool; 2]>,
     /// The theme's name as storage has it, the AI state the program windows share, and when
@@ -175,8 +179,35 @@ impl Desktop {
             return None;
         }
         logon::sign(self.signed?, ctl.storage_get(LIST).as_deref());
+        if self.loading {
+            return None;
+        }
         let ((text, mut vfs), t) = (self.parts.take()?, ctl.monotonic_ms());
-        self.home.restore(&mut vfs, ctl, &mut self.report);
+        if self.home.restore(&mut vfs, ctl, &mut self.report) {
+            // Files too large for `localStorage` come from the store of bytes, a moment
+            // later ([`Event::Loaded`]): the desktop is made once they are here.
+            (self.parts, self.loading) = (Some((text, vfs)), true);
+            return None;
+        }
+        self.made(ctl, text, vfs, t)
+    }
+
+    /// The files of the profile signed in to have come from the store of bytes (or are not
+    /// there): put back, and the desktop made.
+    fn loaded(&mut self, data: Option<Vec<u8>>, ctl: &mut Ctl) -> Option<Response> {
+        if !mem::take(&mut self.loading) {
+            return None;
+        }
+        let ((text, mut vfs), t) = (self.parts.take()?, ctl.monotonic_ms());
+        self.home.loaded(&mut vfs, data, ctl, &mut self.report);
+        let mut r = self.made(ctl, text, vfs, t)?;
+        r.redraw = true;
+        Some(r)
+    }
+
+    /// The desktop of the profile signed in to, its /home in `vfs` (put back since `t`).
+    fn made(&mut self, ctl: &mut Ctl, text: TextSystem, vfs: Vfs, t: f64) -> Option<Response> {
+        let (w, h, _) = self.report.screen;
         report::note(&record::home_note(self.home.kept_len(), ctl.monotonic_ms() - t));
         let prefs = prefs(ctl);
         let mut shell = Shell::new(w, h, text, vfs, registry(self.ai.clone(), 0), prefs);
@@ -199,7 +230,13 @@ impl Desktop {
         for out in outs {
             match out {
                 Out::Set(key, value) => ctl.storage_set(&key, &value),
-                Out::Remove(key) => ctl.storage_remove(&key),
+                Out::Remove(key) => {
+                    // (A removed profile's files, where they were too large for the key.)
+                    if key.ends_with("home") {
+                        ctl.blob_remove(&key);
+                    }
+                    ctl.storage_remove(&key);
+                }
                 Out::Session(id) => ctl.session_set(logon::SESSION, Some(&id)),
                 Out::Failed(message, note) => self.report.failed("error", message, note),
                 Out::SignOut => self.sign_out(ctl, true),
@@ -222,7 +259,13 @@ impl Desktop {
     /// `anyway`.
     fn sign_out(&mut self, ctl: &mut Ctl, anyway: bool) {
         let Some(shell) = &self.shell else { return };
-        self.home.keep(shell.vfs(), ctl, &mut self.report, true);
+        self.home.keep(shell.vfs(), ctl, true);
+        // Files on their way to the store of bytes: signing out goes on once they have landed
+        // ([`Event::Stored`]), or have not.
+        self.leaving = self.home.putting() && !anyway;
+        if self.leaving {
+            return;
+        }
         if self.home.unkept && !anyway {
             let (w, h, _) = self.report.screen;
             self.logon = Some(Logon::unkept((w, h), shell.theme_name()));
@@ -298,6 +341,15 @@ impl Desktop {
                 self.mesh.heard(ev, ctl.monotonic_ms());
                 return Handled::default();
             }
+            Event::Stored { ok } => {
+                self.home.stored(ok, ctl, &mut self.report);
+                if mem::take(&mut self.leaving) {
+                    self.sign_out(ctl, false);
+                }
+                ctl.request_frame();
+                return Handled::default();
+            }
+            Event::Loaded { data } => self.loaded(data, ctl),
             Event::Derived { id, result } => {
                 let (now, get) = (ctl.monotonic_ms(), |k: &str| ctl.storage_get(k));
                 let got = self.logon.as_mut().map(|l| l.derived(id, result, now, &get));
@@ -314,7 +366,10 @@ impl Desktop {
             // session) goes, to the welcome as a first visit: with no shell, nothing is kept.
             // The links' certificate is kept where no erase reaches (IndexedDB): each profile's
             // pins gone, none knows its key, so the next link makes a new one in its place.
+            // Files too large for `localStorage` are in IndexedDB too, in a store of their own,
+            // which is erased with the rest.
             self.shell = None;
+            ctl.blob_erase();
             ctl.storage_erase(ALL);
             ctl.reload();
         } else if out {
@@ -346,7 +401,7 @@ impl Desktop {
     fn flush(&mut self, ctl: &mut Ctl, hiding: bool) {
         self.meter(ctl);
         let Some(shell) = &mut self.shell else { return };
-        let ms = self.home.keep(shell.vfs(), ctl, &mut self.report, hiding);
+        let ms = self.home.keep(shell.vfs(), ctl, hiding);
         if let Some(ms) = ms.filter(|&ms| arm(&mut self.wake, ctl, ms)) {
             ctl.wake_in(ms);
         }
@@ -762,6 +817,7 @@ fn input_of(ev: Event, raw: bool) -> Option<Input> {
         Event::Proc { .. } | Event::ProcError { .. } | Event::Wake | Event::Hidden => return None,
         Event::Derived { .. } | Event::Signal { .. } | Event::Linked { .. } => return None,
         Event::LinkData { .. } | Event::Unlinked { .. } | Event::Estimated { .. } => return None,
+        Event::Stored { .. } | Event::Loaded { .. } => return None,
         Event::Key { code, key, shift, ctrl, alt, meta, altgr, .. } => {
             let (ctrl, alt) = without_altgr(ctrl, alt, altgr);
             let mods = Mods { shift, ctrl, alt, meta };

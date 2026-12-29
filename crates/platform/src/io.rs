@@ -97,6 +97,10 @@ pub(crate) fn apply(s: &Rc<Shared>, effects: Vec<Effect>) {
             Effect::LinkSend { id, data } => crate::link::send(s, id, &data),
             Effect::Unlink(id) => crate::link::close(s, id),
             Effect::Estimate => crate::link::estimate(s),
+            Effect::BlobPut { key, data } => crate::blob::ask(s, crate::blob::Ask::Put(key, data)),
+            Effect::BlobGet(key) => crate::blob::ask(s, crate::blob::Ask::Get(key)),
+            Effect::BlobRemove(key) => crate::blob::ask(s, crate::blob::Ask::Remove(key)),
+            Effect::BlobErase => crate::blob::ask(s, crate::blob::Ask::Erase),
         }
     }
 }

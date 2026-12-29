@@ -132,7 +132,7 @@ fn performance_shows_four_graphs_and_storage_side_by_side_when_wide() {
         (stat::MICROUSD, 19_400),
         (stat::FAILED, 1),
     ];
-    let home = [(stat::HOME, 4_200_000)];
+    let home = [(stat::HOME, 14_200_000)];
     let events = [
         sample(1_000, &home, &[], 0, 0),
         sample(2_000, &[&home[..], &ai].concat(), &[], 50_000, 30),
@@ -150,7 +150,7 @@ fn performance_shows_four_graphs_and_storage_side_by_side_when_wide() {
         "Nothing is drawing.",
         "12.4k tokens",
         "3 requests\u{b7}about $0.02\u{b7}1 failed",
-        "4.2 MB of about 5 MB",
+        "14 MB of 16 MB",
         "Show your files",
     ] {
         assert!(said.iter().any(|s| s.replace(DOT, "\u{b7}").contains(line)), "{line}: {said:?}");
@@ -168,7 +168,7 @@ fn performance_shows_four_graphs_and_storage_side_by_side_when_wide() {
             _ => None,
         })
     };
-    assert_eq!(meter(&nodes), Some((3, 840)));
+    assert_eq!(meter(&nodes), Some((3, 846)));
     let (_, nodes) = shown(400, &[sample(1_000, &[(stat::UNKEPT, 1)], &[], 0, 0)]);
     assert_eq!(meter(&nodes), Some((1, 0)));
     assert!(texts(&nodes).iter().any(|s| s.starts_with("This browser refused")));

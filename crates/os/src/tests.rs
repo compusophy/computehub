@@ -727,3 +727,98 @@ fn a_monitors_desktop_asks_nothing_of_the_pages_ai_hub() {
     let end = uiwire::Event::AiEnd { id: 1, status: 0, error: crate::remote::NO_AI.into() };
     assert!(heard.contains(&end), "{heard:?}");
 }
+
+/// Files past what `localStorage` takes go to the page's store of bytes, and come back from it:
+/// the write answers later, one at a time; a line in `localStorage` says where they are; a
+/// snapshot short again returns; a start waits for the bytes before it makes the desktop; and
+/// signing out waits for them to land.
+#[test]
+fn files_past_what_local_storage_takes_go_to_the_store_of_bytes() {
+    let touch =
+        |d: &mut Desktop, f| sh(d, Msg::Open { oflags: O_CREAT, path: &[Vfs::HOME, f].concat() });
+    let full = || {
+        // (Room for the short lines only: the mark, the line that says where the files are.)
+        let mut ctl = Ctl::default();
+        ctl.storage_room(8);
+        ctl
+    };
+    let put = |ctl: &Ctl| {
+        ctl.effects().iter().find_map(|f| match f {
+            Fx::BlobPut { key, data } if key == home::KEY => Some(data.clone()),
+            _ => None,
+        })
+    };
+    // Storage full as the page hides: the snapshot goes to the store, and nothing is unkept yet.
+    let mut desk = desktop(true);
+    let _ = (touch(&mut desk, "/a"), touch(&mut desk, "/b"));
+    let mut ctl = full();
+    desk.event(Event::Hidden, &mut ctl);
+    let sent = put(&ctl).expect("a put into the store of bytes");
+    assert!(desk.home.putting() && !desk.home.unkept && sent.starts_with(b"CSHM"));
+    // A change made meanwhile waits its turn: one write at a time.
+    touch(&mut desk, "/c");
+    let mut ctl = full();
+    desk.event(Event::Hidden, &mut ctl);
+    assert!(put(&ctl).is_none(), "{:?}", ctl.effects());
+    // It took: `localStorage` gives its own copy's room back and says where the files are.
+    let mut ctl = full();
+    desk.event(Event::Stored { ok: true }, &mut ctl);
+    assert!(!desk.home.putting() && !desk.home.unkept);
+    assert!(ctl.effects().contains(&Fx::Remove(home::KEY.into())), "{:?}", ctl.effects());
+    // The change that waited goes to the store too, and with room again a short snapshot
+    // comes back to `localStorage`: the line and the bytes go.
+    let mut ctl = full();
+    desk.event(Event::Hidden, &mut ctl);
+    assert!(put(&ctl).is_some_and(|data| data.len() > sent.len()));
+    desk.event(Event::Stored { ok: true }, &mut full());
+    touch(&mut desk, "/d");
+    let mut ctl = Ctl::default();
+    desk.event(Event::Hidden, &mut ctl);
+    let back = [Fx::Remove(home::BIG.into()), Fx::BlobRemove(home::KEY.into())];
+    assert!(put(&ctl).is_none() && back.iter().all(|f| ctl.effects().contains(f)));
+    // A put that did not take: the files are unkept, and the desktop is told.
+    let mut desk = desktop(true);
+    let _ = (touch(&mut desk, "/a"), touch(&mut desk, "/b"));
+    desk.event(Event::Hidden, &mut full());
+    assert!(desk.home.putting());
+    desk.event(Event::Stored { ok: false }, &mut full());
+    assert!(desk.home.unkept && !desk.home.putting());
+    // Signing out waits for the write to land, then goes (to the welcome, by a reload).
+    let mut desk = desktop(true);
+    let _ = (touch(&mut desk, "/a"), touch(&mut desk, "/b"));
+    let mut ctl = full();
+    desk.sign_out(&mut ctl, false);
+    assert!(put(&ctl).is_some() && !ctl.effects().contains(&Fx::Reload));
+    let mut ctl = full();
+    desk.event(Event::Stored { ok: true }, &mut ctl);
+    assert!(ctl.effects().contains(&Fx::Reload), "{:?}", ctl.effects());
+    // A start whose files are in the store asks for them, and makes the desktop when they come.
+    let (mut desk, mut ctl) = (fresh(), Ctl::default());
+    ctl.session_set(logon::SESSION, Some("0"));
+    ctl.storage_set(home::BIG, "64");
+    desk.event(resize(1280.0, 800.0), &mut ctl);
+    assert!(ctl.effects().contains(&Fx::BlobGet(home::KEY.into())) && desk.shell.is_none());
+    desk.event(resize(1280.0, 800.0), &mut Ctl::default());
+    assert!(desk.shell.is_none(), "asked once, and waited for");
+    let mut ctl = Ctl::default();
+    desk.event(Event::Loaded { data: Some(sent) }, &mut ctl);
+    let shell = desk.shell.as_ref().expect("the desktop, its files back");
+    let home = |f: &str| [Vfs::HOME, f].concat();
+    assert!(shell.vfs().is_file(&home("/a")) && shell.vfs().is_file(&home("/b")));
+    // Nothing there after all: the desktop starts with a fresh /home, the line goes, and it is
+    // reported; bytes that do not read back stay, and nothing is kept over them.
+    let start = |data: Option<Vec<u8>>| {
+        let (mut desk, mut ctl) = (fresh(), Ctl::default());
+        ctl.session_set(logon::SESSION, Some("0"));
+        ctl.storage_set(home::BIG, "64");
+        desk.event(resize(1280.0, 800.0), &mut ctl);
+        let mut ctl = Ctl::default();
+        desk.event(Event::Loaded { data }, &mut ctl);
+        (desk, ctl)
+    };
+    let (desk, ctl) = start(None);
+    assert!(desk.shell.is_some() && !desk.home.unkept);
+    assert!(ctl.effects().contains(&Fx::Remove(home::BIG.into())));
+    let (desk, _) = start(Some(b"not a snapshot".to_vec()));
+    assert!(desk.shell.is_some() && desk.home.unkept);
+}

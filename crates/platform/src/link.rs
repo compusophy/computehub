@@ -46,7 +46,7 @@ pub(crate) struct Cert {
     waiting: Vec<(u32, Option<String>)>,
 }
 
-fn get(o: &JsValue, k: &str) -> JsValue {
+pub(crate) fn get(o: &JsValue, k: &str) -> JsValue {
     Reflect::get(o, &k.into()).unwrap_or_default()
 }
 
@@ -57,7 +57,7 @@ fn set(o: &JsValue, k: &str, v: &JsValue) {
 /// `o[f](...args)` with exactly the arguments given (WebRTC's methods have older overloads
 /// that more arguments, even undefined ones, would pick); undefined if it threw or is no
 /// function.
-fn call(o: &JsValue, f: &str, args: &[&JsValue]) -> JsValue {
+pub(crate) fn call(o: &JsValue, f: &str, args: &[&JsValue]) -> JsValue {
     let Ok(f) = get(o, f).dyn_into::<Function>() else { return JsValue::UNDEFINED };
     match args {
         [] => f.call0(o),
@@ -68,7 +68,7 @@ fn call(o: &JsValue, f: &str, args: &[&JsValue]) -> JsValue {
 }
 
 /// `o[ev]` runs `f` for link `id`.
-fn on(s: &Rc<Shared>, o: &JsValue, ev: &str, id: u32, f: Handler) {
+pub(crate) fn on(s: &Rc<Shared>, o: &JsValue, ev: &str, id: u32, f: Handler) {
     set(o, ev, &handler(&Rc::downgrade(s), id, f));
 }
 
@@ -81,7 +81,7 @@ fn then(s: &Rc<Shared>, p: &JsValue, id: u32, ok: Handler) {
     }
 }
 
-fn global(k: &str) -> JsValue {
+pub(crate) fn global(k: &str) -> JsValue {
     crate::window().map(|w| get(&w, k)).unwrap_or_default()
 }
 
