@@ -10,10 +10,12 @@ const TWO: &str = "CSPR 1 3\n0 00000000 - guest\n2 00000001 - ana";
 
 #[test]
 fn profiles_keep_their_own_keys_and_the_first_keeps_todays() {
-    // Profile 0's keys are the ones from before profiles: nothing was moved.
-    let today = "compusophy.home compusophy.home.bad compusophy.home.mark compusophy.theme \
-        compusophy.dock compusophy.home.order compusophy.grain compusophy.ai.model \
-        compusophy.reports compusophy.outbox compusophy.mesh.pins compusophy.mesh.tape";
+    // Profile 0's keys are the ones from before profiles: nothing was moved (`home.big` is of
+    // 2026-12-29: it says a profile's files are in the store of bytes).
+    let today = "compusophy.home compusophy.home.bad compusophy.home.mark compusophy.home.big \
+        compusophy.theme compusophy.dock compusophy.home.order compusophy.grain \
+        compusophy.ai.model compusophy.reports compusophy.outbox compusophy.mesh.pins \
+        compusophy.mesh.tape";
     assert_eq!(PER_PROFILE.map(|k| key(0, k)).join(" "), today);
     assert_eq!(
         [key(7, "home"), key(1000, "theme")],
