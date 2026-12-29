@@ -1914,13 +1914,52 @@ plan"). One question at a time, each step shown before the next is begun, no dep
    V8 1.28 times as long as rustc's optimized build, and in under half the time of rustc's
    unoptimized one: the engine optimizes what keeps its values in locals. Then s1, the compiler written in the
    seed (2,040 lines): built by s0 it builds itself into the same 39,740 bytes, on the machine and
-   in V8, in 62,780,734 units of fuel every time, a receipt any device can check by building again.
+   in V8, in 62,780,734 units of fuel every time, a receipt any device can check by building again
+   (66,416,619 since 2026-12-29, the module the same: fuel now counts the bytes a run moves and
+   clears, a unit for every 8, beside its instructions).
    Then the node in the seed began: its counts and its weave spend the same bits as the Rust's and
    end with the same digest, to the last bit, and in V8 read as fast (1,295 ms; the Rust 1,272).
    Then its recall (`recall.seed`): the whole node, counts and recall through the weave, gives the
    Rust node's bits to the last one, on the machine, in Node and in a Chrome tab, in 1.85 times
    the Rust's time; the rest is the compiler's checks and calls.
 5. **The computer that is only a node** (below), which the seed is for.
+6. **The free AI on Claude, measured** (a plan, 2026-12-29; nothing of it is built). compusophy:
+   "right now we are using glm 5.3 which is old and cheap, in the future we will prob use my
+   claude api credits and need to optimize the harness for that, with real evaluations". In
+   order, each step shown before the next:
+   - **Evals first, so the switch is a measured one.** The suites grade by checkers that need
+     no judge (Studio's 24 makes, the 1,698 iq tasks), but the runs kept are from 2026-10-05
+     and two prompts old, and nothing grades the coding agent or the Assistant. So: a fresh GLM
+     baseline on today's prompt; a held-out split that no prompt is tuned on, its score the
+     headline; a suite for the agent (a task in a folder, graded by what the files then hold
+     and by its asks) and one for the Assistant (graded by the scene it leaves); and with every
+     score its cost, as dollars a solved task, never tokens a request. The iq suite goes through
+     the batch endpoint, at half price, where nothing waits on it.
+   - **The proxy.** `api/ai.mjs` takes an OpenAI-style body and speaks to Vercel's gateway. Claude
+     comes either through that gateway (its Anthropic models, one budget, compusophy's own key
+     kept there) or from the Messages API itself; whichever, raw HTTP from the function (rule 1:
+     `node:` modules only, so no SDK), the key in the deployment's settings and never in a
+     file. The day's spend is already counted from reported usage: it needs Claude's prices,
+     cache reads and writes among them, and a hard ceiling set where the key lives, since the
+     limits in the function are one instance's memory (the review of 2026-12-29).
+   - **The harness, for how Claude is asked.** What the 5.6 models refuse or changed, each a
+     400 or a silent loss if carried over from GLM: no temperature; no forced tool choice (auto,
+     with strict tools, and the prompt naming the tool); no prefilled reply; thinking always on
+     and adaptive, its depth set by effort (the default is medium: set it, low for routine
+     turns); a stop for a refusal or a schema that failed, each to be read before the content.
+     And what makes it cheap: the request is cached by prefix (tools, then the system prompt,
+     then the turns), so the system prompt holds nothing that changes from turn to turn (no
+     clock, no screen), what changes goes last, and a run checks that cache reads are not zero.
+     Tool results of one reply go back in one message. Output is streamed and its cap is high.
+   - **Which model, by the evals.** Candidates by list price a million tokens in and out:
+     Haiku 5.5 at $0.10 and $0.50 (under GLM 5.3's $1.40 and $4.40), Sonnet 5.6 at $2 and $10,
+     Opus 5.6 at $4 and $20 (which needs 30-day retention). One model at lower effort is tried
+     before any cascade of two, as a cascade shares no cache. The choice is the cheapest that
+     holds the held-out score, per task solved.
+   - **The two models, again.** The local helper was fitted to GLM's misses. Beside Claude the
+     question is asked anew, by the same measure: whether a device's own small model still
+     adds (repair, checks, the node's recall beside its chances) once the strong one is this
+     strong. `docs/literature.md` expects the gain to shrink as the strong model grows.
 
 What was here before the plan, some of it built since:
 

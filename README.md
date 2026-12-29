@@ -51,7 +51,8 @@ at a time.
   what a node keeps can be checked by anyone.
 - **The seed** (`programs/seed`, [`docs/seed.md`](docs/seed.md)). A language of compusophy's
   own, small enough to read whole. Its compiler is written in itself and builds itself to the
-  same bytes on every device, and its machine counts every instruction, so a build or a run is
+  same bytes on every device, and its machine counts every instruction and the bytes it moves,
+  refusing a module that is not well made, so a build or a run is
   a receipt any device can check by doing it again: the measure a cooperative of devices can
   credit compute by. The node is being written in it.
 
@@ -75,7 +76,7 @@ The code and notes use their own words. What each is, in the field's:
 | keep | accept a predictor only if loss on held-out text falls |
 | tell | gossip: offer a kept predictor to linked devices, each of which judges it for itself |
 | the tape | the shared public text, and its fixed split into learned, judged and tested chunks |
-| fuel, a receipt | deterministic instruction counting, so a claim of work is checked by doing it again |
+| fuel, a receipt | deterministic metering (instructions, and bytes moved), so a claim of work is checked by doing it again |
 
 ## What's in it
 
@@ -116,7 +117,7 @@ The code and notes use their own words. What each is, in the field's:
   randomness, so the same commands give the same state and the same hash. The tests replay
   them to check it; nothing in the running OS replays yet.
 - **Small by aim.** The boot download aims at 224 KB gzipped and is past it today, at
-  260 KB; everything else is a program fetched when it first runs. A module aims at 2,000 lines. `scripts/caps.sh` and
+  261 KB; everything else is a program fetched when it first runs. A module aims at 2,000 lines. `scripts/caps.sh` and
   `scripts/budget.sh` measure both on every build, as gauges: a size never blocks work.
 - **Server code only where a tab cannot go.** `api/` holds three functions: the proxy that
   makes the AI free (no key in the browser), the feedback inbox, and the meeting place where
