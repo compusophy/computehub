@@ -173,7 +173,8 @@ fn remove_and_its_errors() {
     assert_eq!((fs.exists("/tmp/d"), fs.total_bytes()), (false, 0));
     assert_eq!((fs.mkdir("/tmp/empty"), fs.write("/tmp/file", b"")), (Ok(()), Ok(())));
     assert_eq!((fs.remove("/tmp/empty", false), fs.remove("/tmp/file", true)), (Ok(()), Ok(())));
-    let back = Vfs { generation: fs.generation, tops: fs.tops.clone(), ..Vfs::new() };
+    let back =
+        Vfs { generation: fs.generation, tops: fs.tops.clone(), gone: fs.gone, ..Vfs::new() };
     assert_eq!(fs, back, "counts are back");
 }
 
@@ -202,7 +203,8 @@ fn rename_moves_and_replaces() {
     assert!(!fs.exists(&home("/e")) && fs.is_file(&home("/d/g")));
     let a = [fs.remove(&home("/d"), true), fs.remove("/tmp", true), fs.mkdir("/tmp")];
     assert_eq!(a, [Ok(()); 3]);
-    assert_eq!(fs, Vfs { generation: fs.generation, tops: fs.tops.clone(), ..Vfs::new() });
+    let new = Vfs { generation: fs.generation, tops: fs.tops.clone(), gone: fs.gone, ..Vfs::new() };
+    assert_eq!(fs, new);
 }
 
 #[test]
@@ -336,4 +338,28 @@ fn same_operations_build_the_same_tree() {
     assert_eq!((of(&Vfs::new()), of(&a), of(&b)), ([0; 4], [4, 6, 4, 0], [7, 6, 4, 0]));
     b.write_at("/tmp/m", 0, b"n").unwrap();
     assert_eq!((b.mkdir("/bin/x"), of(&b)), (Err(NotFound), [7, 6, 8, 0]));
+}
+
+#[test]
+fn a_top_level_name_that_goes_keeps_no_stamp() {
+    // Names made and removed at the root without end leave nothing behind them.
+    let mut fs = Vfs::new();
+    for i in 0..300 {
+        let (dir, file) = (format!("/d{i}"), format!("/f{i}"));
+        assert_eq!((fs.mkdir(&dir), fs.write(&file, b"x")), (Ok(()), Ok(())));
+        assert_eq!((fs.remove(&dir, false), fs.rename(&file, "/tmp/f")), (Ok(()), Ok(())));
+    }
+    assert_eq!(
+        (fs.generation(), &fs.tops[..], fs.gone),
+        (1200, &[("tmp".to_string(), 1200)][..], 1200)
+    );
+    // What has gone says the last such change, what is there and never changed says none.
+    let of =
+        |fs: &Vfs| ["/d7", "/f299/x", "/apps", "/tmp/f", "/", "x"].map(|at| fs.generation_of(at));
+    assert_eq!(of(&fs), [1200, 1200, 0, 1200, 0, 0]);
+    // One who watches /home sees it go, though it had never changed, and sees it come back.
+    let seen = fs.generation_of(Vfs::HOME);
+    assert_eq!((seen, fs.remove("/home", true), fs.generation_of(Vfs::HOME)), (0, Ok(()), 1201));
+    assert_eq!((fs.mkdir_all(Vfs::HOME), fs.generation_of(Vfs::HOME)), (Ok(()), 1202));
+    assert_eq!((fs.tops.len(), fs.gone), (2, 1201));
 }

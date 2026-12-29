@@ -13,6 +13,7 @@ prompt, the harness or the language shows as a measured gain or loss, not an imp
 | `evals/replays/studio/<run>.jsonl` | every AI exchange of a run, so it replays offline |
 | `programs/iq` | Suite 2, iq: the checker language, the grade (a reward too), the verifier that keeps or refuses a task, the `iq` dev binary |
 | `evals/suites/iq.jsonl` | Suite 2's tasks, a line each, with their checks, references and provenance (a test verifies every one) |
+| `evals/pair/` | the loom's pair: a 7B model's recorded chances on text a node holds out, and the command that reads them (its own README) |
 
 ## Running
 

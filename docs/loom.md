@@ -2047,7 +2047,13 @@ at most to a strong reader (above). So the node now remembers instead (`programs
   program is 33 KB larger (325 KB). A long run of one byte reads at a quarter of the speed of code.
 
 Measured beside the 7B's recorded chances (no model run): five held-out programs of the seed,
-and two 4 KB chunks of this project's notes the node holds out, so the figures are rough:
+and two 4 KB chunks of this project's notes the node holds out, so the figures are rough. (The
+first two rows' middle column can be made again in seconds: the records are kept in
+`evals/pair/`, read by `served beside` through the reader a tab runs. On 2026-12-29 it gave
+21.51% and 3.97%, and 0.30% for the fifth row, the same as the program these were first
+measured with. One of the five programs, "Fast clock", has a near-copy among the texts the
+node learns from, which an outside review found that day: without it the four others give
+18.41% and 1.97%, and those are the figures for text the node has not seen.)
 
 | fewer bits than the 7B alone | today's node | with recall | the recall alone |
 |---|---|---|---|

@@ -21,6 +21,18 @@
 //! `strong` reads it): the model, and the two summed. The pair keeps its place only if it keeps
 //! most of what that sum gains. A text's first token is given the same chance everywhere: the
 //! exact cards began a text by another rule.
+//!
+//! `served records SEED LISTS OUT`: for each text SEED's node holds out that LISTS has, what would
+//! cross a link for it (`OUT/<file>.rec`: the records of [`loom::pair`], as a tab is sent them)
+//! and each token that came, its length and the logarithm of its chance (`OUT/<file>.came`: the
+//! model alone). A few dozen bytes a byte of text where the lists take thousands, so a reading
+//! can be kept in the repository and made again by anyone: `evals/pair/`.
+//!
+//! `served beside SEED TRIES RECORDS [MORE...]`: a node as a tab has it reads each text there are
+//! records for beside the model, by the reader a tab runs ([`loom::beside::Reader`]: its weave
+//! with its recall's row). It says the bits a byte of the node, of the model's whole tokens and
+//! of the two, and how many fewer the two spend than the model alone. MORE: files the node holds
+//! as its own text, by 4 KB, a part that shares 32 bytes with a text it is judged on left out.
 
 #![forbid(unsafe_code)]
 
@@ -28,8 +40,9 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use lab::model::{ASKED, Likely, Text, cut, each, first, pass, texts};
+use lab::model::{ASKED, Likely, Said, Text, cut, each, first, pass, said, texts};
 use loom::pair::{Bits, Lists, Pair, Place, SAID, record, used};
+use loom::tape::Use;
 use loom::{Node, mix};
 
 const BREAK: &str = "\n\u{c}\n";
@@ -262,6 +275,144 @@ fn score(seed: &str, tries: usize, lists: &str, cards: &str) -> Result<(), Strin
     Ok(())
 }
 
+/// The texts a node holds out, each with the name `held` gives its file, in the names' order.
+fn held(node: &Node) -> Vec<(String, Vec<u8>)> {
+    let of = |what, kind: &'static str| {
+        node.tape
+            .of(what)
+            .map(move |(name, chunk)| (format!("{kind}-{name:016x}.txt"), chunk.clone()))
+    };
+    let mut all: Vec<(String, Vec<u8>)> =
+        of(Use::Judge, "judge").chain(of(Use::Test, "test")).collect();
+    all.sort();
+    all
+}
+
+/// A node that has learned the texts of the file `seed` and tried nothing.
+fn learned(seed: &str) -> Result<Node, String> {
+    let seed = std::fs::read_to_string(seed).map_err(|e| format!("{seed}: {e}"))?;
+    let mut node = Node::new("0 lab", loom::member::LIMITS, 7, 1);
+    seed.split(BREAK).filter(|t| !t.is_empty()).for_each(|t| node.learn_public(t.as_bytes()));
+    Ok(node)
+}
+
+/// What crosses a link for the tokens of `text`, as a tab's model sends it.
+fn crossing(text: &[u8], tokens: &[Said]) -> Option<Vec<u8>> {
+    let (mut records, mut at) = (Vec::new(), 0);
+    for s in tokens {
+        let list = first(&s.list, ASKED);
+        let places = Place::along(&list, text.get(at..at + s.len)?, SAID);
+        let looks =
+            s.looks.iter().filter(|l| places[usize::from(l.0)].ends() >= loom::pair::UNSURE);
+        let look = |l: &(u8, Likely)| (l.0, Place::of(first(&l.1, ASKED).into_iter(), b"", SAID));
+        let looks: Vec<(u8, Place)> = looks.map(look).collect();
+        records.extend(record(&places, &looks));
+        at += s.len;
+    }
+    (at == text.len()).then_some(records)
+}
+
+fn records(seed: &str, lists: &str, out: &str) -> Result<(), String> {
+    let wrote = |e: std::io::Error| e.to_string();
+    std::fs::create_dir_all(out).map_err(wrote)?;
+    for (file, text) in held(&learned(seed)?) {
+        let Ok(raw) = std::fs::read(Path::new(lists).join(format!("{file}.raw"))) else { continue };
+        let looks =
+            std::fs::read(Path::new(lists).join(format!("{file}.looks"))).unwrap_or_default();
+        let tokens = said(&raw, &looks, 0.0).ok_or(format!("{file}: its lists do not read"))?;
+        let rec = crossing(&text, &tokens).ok_or(format!("{file}: its lists do not fit it"))?;
+        let came = |s: &Said| [&[s.len as u8][..], &s.chance.ln().to_le_bytes()].concat();
+        let came: Vec<u8> = tokens.iter().flat_map(came).collect();
+        std::fs::write(Path::new(out).join(format!("{file}.rec")), &rec).map_err(wrote)?;
+        std::fs::write(Path::new(out).join(format!("{file}.came")), &came).map_err(wrote)?;
+        println!(
+            "{file}: {} bytes, {} tokens, {} bytes of records",
+            text.len(),
+            tokens.len(),
+            rec.len()
+        );
+    }
+    Ok(())
+}
+
+/// A held-out text with what was kept of a model's reading of it: its records, as they cross a
+/// link, and the tokens that came.
+struct Kept {
+    file: String,
+    text: Vec<u8>,
+    rec: Vec<u8>,
+    came: Vec<u8>,
+}
+
+fn beside(seed: &str, tries: usize, records: &str, more: &[String]) -> Result<(), String> {
+    let mut node = lab::model::node(seed, tries)?;
+    let kept = |(file, text): (String, Vec<u8>)| {
+        let rec = std::fs::read(Path::new(records).join(format!("{file}.rec"))).ok()?;
+        let came = std::fs::read(Path::new(records).join(format!("{file}.came"))).ok()?;
+        Some(Kept { file, text, rec, came })
+    };
+    let texts: Vec<Kept> = held(&node).into_iter().filter_map(kept).collect();
+    // The device's own text, but what a text it is judged on also holds.
+    let judged = |part: &[u8]| {
+        texts.iter().any(|t| t.text.windows(32).any(|w| part.windows(32).any(|p| p == w)))
+    };
+    let (mut own, mut left) = (0, 0);
+    for file in more {
+        let text = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+        for part in text.chunks(4096) {
+            match judged(part) {
+                true => left += 1,
+                false => {
+                    node.learn(part);
+                    own += part.len();
+                }
+            }
+        }
+    }
+    println!(
+        "the node keeps {} cards after {tries} tries and holds {own} bytes of its own ({left} parts \
+         left out); {} texts",
+        node.kept.len(),
+        texts.len()
+    );
+    println!(
+        "text | bytes | node, the model's whole tokens, the two (bits a byte) | fewer than the model"
+    );
+    let mut reader = loom::beside::Reader::default();
+    let (mut sum, mut alone, mut better) = (Bits::default(), 0.0, 0);
+    for Kept { file, text, rec, came } in &texts {
+        let lists = Lists::read(rec, text.len()).map_err(|e| format!("{file}: {e:?}"))?;
+        let bits = reader
+            .read(&mut node, text, &lists)
+            .ok_or(format!("{file}: its records do not fit"))?;
+        let chance = |c: &[u8]| c[1..].try_into().map(f64::from_le_bytes).unwrap_or(0.0);
+        let model: f64 = -came.chunks_exact(9).map(chance).sum::<f64>() / std::f64::consts::LN_2;
+        let n = text.len().max(1) as f64;
+        println!(
+            "{file} | {} | {:.4} {:.4} {:.4} | {:.2}%",
+            text.len(),
+            bits.node / n,
+            model / n,
+            bits.multiplied / n,
+            100.0 * (1.0 - bits.multiplied / model)
+        );
+        better += usize::from(bits.multiplied < model);
+        alone += model;
+        sum += bits;
+    }
+    let n = sum.bytes.max(1) as f64;
+    println!(
+        "all | {} | {:.4} {:.4} {:.4} | {:.2}% fewer, {better} of {} texts better",
+        sum.bytes,
+        sum.node / n,
+        alone / n,
+        sum.multiplied / n,
+        100.0 * (1.0 - sum.multiplied / alone),
+        texts.len()
+    );
+    Ok(())
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let word = |i: usize| a.get(i).map(String::as_str);
@@ -273,10 +424,14 @@ fn main() {
             .parse()
             .map_err(|_| "TRIES is a number".into())
             .and_then(|n| score(seed, n, out, cards)),
-        _ => {
-            Err("usage: served lists|looks HOST HELD OUT [PRIMER] | score SEED TRIES OUT CARDS"
-                .into())
-        }
+        (Some("records"), Some(seed), Some(lists), Some(out), _) => records(seed, lists, out),
+        (Some("beside"), Some(seed), Some(tries), Some(records), _) => tries
+            .parse()
+            .map_err(|_| "TRIES is a number".into())
+            .and_then(|n| beside(seed, n, records, &a[4..])),
+        _ => Err("usage: served lists|looks HOST HELD OUT [PRIMER] | score SEED TRIES OUT CARDS \
+                  | records SEED LISTS OUT | beside SEED TRIES RECORDS [MORE...]"
+            .into()),
     };
     if let Err(e) = done {
         eprintln!("served: {e}");

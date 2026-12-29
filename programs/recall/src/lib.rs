@@ -28,10 +28,11 @@
 //!
 //! Measured on 2026-12-28 beside a 7B model's recorded chances (the node of the page's seed,
 //! twelve cards): as one more row of the node's weave, the two read held-out programs the model
-//! was shown nothing of in 21.6% fewer bits than the model alone, where today's weave gave
+//! was shown nothing of in 21.5% fewer bits than the model alone, where the weave before it gave
 //! 17.8%; shown the seed's nearest pages, 4.0% where it gave 3.0%; this project's own notes,
-//! the model shown others of them and the device holding the rest of the docs, 0.8% where it
-//! gave 0.05%. What it came to is in `docs/loom.md`.
+//! the model shown others of them and the device holding the rest of the docs, 0.66% where it
+//! gave 0.05%. The first two are read again by `served beside` over `evals/pair/`; every row
+//! is in `docs/loom.md`.
 
 #![forbid(unsafe_code)]
 

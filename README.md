@@ -6,14 +6,15 @@ A computer in one browser tab, and a colony of them.
 
 compusophy is a desktop operating system that runs entirely in a web page: Rust compiled to
 WebAssembly, drawing everything on one canvas, with no dependencies beyond its own workspace.
-Floating windows, a home screen with folders, a terminal with a real shell, files kept in your
-browser, and AI built in, free. Nothing to install, and no server runs your apps: the tab is the
+Floating windows, a home screen with folders, a terminal with a small shell of its own, files
+kept in your browser, and AI built in, free. Nothing to install, and no server runs your apps: the tab is the
 machine.
 
 Its heart is the colony: one computer made of whatever devices join, a desktop, an old laptop,
 a phone, a stranger's tab, each with the model it can hold. They pool what they know into one
-model no one owns, the loom, by sharing predictions, never weights, and nothing coordinates
-them: each node keeps what makes its own reading better, by rules every node runs alike.
+model no one owns, the loom, by mixing each other's predictions, never by pooling weights, and
+no one assigns the work: each node keeps what makes its own reading better, by rules every node
+runs alike. It is early: measured so far between one person's devices, and with one stranger.
 
 **Try it:** <https://compusophy.com>
 
@@ -23,16 +24,27 @@ them: each node keeps what makes its own reading better, by rules every node run
   the next byte a chance: counts of what followed, a small network, an open model, a few bytes
   that say how to look. A node's cards are woven, each to a weight it learns as it reads
   (`programs/weave`), and a node keeps a card only if its weave then reads text it held out in
-  fewer bits.
+  fewer bits. Between one person's own devices a card may be a small network; from a stranger
+  only ways of looking and given text are taken. None of the parts is new (see "In standard
+  terms" below): what is tried here is running them across devices with no one in charge.
 - **Recall** (`programs/recall`). A device remembers all it holds, at every length: every place
   of its text sorted by what came before it, so what followed any run of bytes, short or long,
   is one search away.
-- **The weak adds to the strong.** Beside a 7B model's chances, a node with its recall read
-  five held-out programs in 21.5% fewer bits than the model alone: a small device adds what only
-  it knows.
+- **The weak adds to the strong, where it knows what the strong has not seen.** Beside an open
+  7B model's chances, a node with its recall read five held-out programs, in a language the
+  model was never trained on, in 21.5% fewer bits than the model alone; 18.4% on the four of
+  them that have no near-copy in what the node learned (one does). That is the best case and a
+  small one (6.5 KB, read once). Shown 64 KB of that language first, the model leaves the node
+  4.0% to add (2.0% on the four); on this project's notes, the model shown others of them,
+  0.3%. And it is one node beside one model: other devices' cards add nothing to that figure
+  yet. The model's recorded chances are in [`evals/pair/`](evals/pair/), with the command that
+  reads them; every row is in `docs/loom.md`.
 - **The public loom and the tape.** Switch on "Join the public loom" in the Loom window and your
-  tab meets other people's over WebRTC; only cards cross. The tape (`web/tape/`) is text given
-  on purpose, which every node starts from, so what a node keeps can be checked by anyone.
+  tab meets other people's over WebRTC; only cards cross. Tabs find each other through one small
+  function (`api/signal.mjs`) and a public STUN server, with no relay, so some networks cannot
+  link; so far it has been seen with one laptop left running and one stranger's tab on the same
+  network. The tape (`web/tape/`) is text given on purpose, which every node starts from, so
+  what a node keeps can be checked by anyone.
 - **The seed** (`programs/seed`, [`docs/seed.md`](docs/seed.md)). A language of compusophy's
   own, small enough to read whole. Its compiler is written in itself and builds itself to the
   same bytes on every device, and its machine counts every instruction, so a build or a run is
@@ -40,7 +52,26 @@ them: each node keeps what makes its own reading better, by rules every node run
   credit compute by. The node is being written in it.
 
 Next: the node in the seed, then a minimal OS that boots old x86 machines straight into the
-colony ([`DESIGN.md`](DESIGN.md), "What is next").
+colony ([`DESIGN.md`](DESIGN.md), "What is next"). What has been measured, what others did
+first and what must not be claimed yet: [`docs/literature.md`](docs/literature.md).
+
+### In standard terms
+
+The code and notes use their own words. What each is, in the field's:
+
+| Here | Elsewhere |
+|---|---|
+| the loom | an ensemble of next-byte predictors mixed online, as the context-mixing compressors do (PAQ, cmix), spread over devices |
+| a card | one predictor (an expert, a model): n-gram counts, a small network, an LLM's byte chances |
+| a look | a context function: which earlier bytes a table of counts is keyed by |
+| the mix | a weighted sum of the predictors' chances, the weights set by how each has predicted |
+| the weave | a weighted product of their chances with weights learned online (logistic mixing, a gated linear network's neuron) |
+| recall | a match model of unbounded length over a suffix array of the device's text (as infini-gram, kNN-LM's kind) |
+| the pair | a small model multiplied with an LLM's chances at inference (a product of experts) |
+| keep | accept a predictor only if loss on held-out text falls |
+| tell | gossip: offer a kept predictor to linked devices, each of which judges it for itself |
+| the tape | the shared public text, and its fixed split into learned, judged and tested chunks |
+| fuel, a receipt | deterministic instruction counting, so a claim of work is checked by doing it again |
 
 ## What's in it
 
@@ -50,9 +81,10 @@ colony ([`DESIGN.md`](DESIGN.md), "What is next").
 - **Programs.** Apps are WebAssembly programs (WASI preview 1), each in its own Web Worker,
   under a small kernel in the page: processes, a file system, consoles, jobs and pipes. A program
   with a window describes it as a widget tree; the desktop draws it.
-- **Terminal.** A program drawing an xterm screen of `/bin/sh`: Unix-like commands (`ls -l`,
-  `cat -n`, `mv`, `wc`, `rev`, ...), pipes (`a | b`), redirects (`<`, `>`, `>>`), scripts
-  (`sh -c`, `sh file`), history.
+- **Terminal.** A program drawing an xterm screen of `/bin/sh`, a small shell: twenty commands
+  of its own (`ls -l`, `cat -n`, `mv`, `rm -r`, ...) and the programs in `/bin` (`wc`, `rev`),
+  pipes (`a | b`), redirects (`<`, `>`, `>>`), scripts (`sh -c`, `sh file`), history. No
+  variables or loops yet.
 - **Agent.** Type `agent` in the Terminal: a coding agent on the free AI that reads, writes and
   edits your files, runs the shell and checks apps, asking before it writes or runs. It learns a
   lesson from each failure it gets past, and keeps it for next time.
@@ -76,12 +108,14 @@ colony ([`DESIGN.md`](DESIGN.md), "What is next").
 - **One canvas.** Each frame is one instanced WebGL2 draw call. An idle desktop builds nothing;
   its living grain the GPU alone moves, the last frame drawn again, which Settings can still.
 - **Deterministic core.** The window manager, file system and kernel use no floats, clocks or
-  randomness, so their state replays bit for bit.
-- **Small by aim.** The boot download aims at 224 KB gzipped; everything else is a program
-  fetched when it first runs. A module aims at 2,000 lines. `scripts/caps.sh` and
+  randomness, so the same commands give the same state and the same hash. The tests replay
+  them to check it; nothing in the running OS replays yet.
+- **Small by aim.** The boot download aims at 224 KB gzipped and is past it today, at
+  259 KB; everything else is a program fetched when it first runs. A module aims at 2,000 lines. `scripts/caps.sh` and
   `scripts/budget.sh` measure both on every build, as gauges: a size never blocks work.
-- **Server code only where a tab cannot go.** `api/` holds two functions: the proxy that makes
-  the AI free (no key in the browser) and the feedback inbox.
+- **Server code only where a tab cannot go.** `api/` holds three functions: the proxy that
+  makes the AI free (no key in the browser), the feedback inbox, and the meeting place where
+  two tabs swap WebRTC descriptions once.
 
 | Path | What it holds |
 |---|---|

@@ -121,8 +121,11 @@ pub struct Vfs {
     /// Files and directories, the root not counted.
     entries: usize,
     generation: u64,
-    /// The generation of the last change under each top-level name, sorted by name.
+    /// The generation of the last change under each top-level name that is there, sorted by
+    /// name: no more of them than the root has entries.
     tops: Vec<(String, u64)>,
+    /// The generation of the last change that left a top-level name gone (0: none has).
+    gone: u64,
 }
 
 impl Default for Vfs {
@@ -147,10 +150,10 @@ impl Vfs {
     /// A filesystem holding the empty directories `/apps`, `/home`, [`Vfs::HOME`] and `/tmp`.
     pub fn new() -> Vfs {
         let root = Node::Dir(Dir::default());
-        let mut fs = Vfs { root, bytes: 0, entries: 0, generation: 0, tops: Vec::new() };
+        let mut fs = Vfs { root, bytes: 0, entries: 0, generation: 0, tops: Vec::new(), gone: 0 };
         let made = ["/apps", Vfs::HOME, "/tmp"].map(|dir| fs.mkdir_all(dir));
         debug_assert!(made.iter().all(Result::is_ok));
-        Vfs { generation: 0, tops: Vec::new(), ..fs }
+        Vfs { generation: 0, tops: Vec::new(), gone: 0, ..fs }
     }
 
     /// Resolves `path` against the working directory `cwd` into an absolute path with no `.`,
@@ -328,11 +331,21 @@ impl Vfs {
 
     /// The [`Vfs::generation`] of the last change under (or to) the top-level directory that
     /// holds `path`, such as /home for [`Vfs::HOME`]; 0 if none since [`Vfs::new`] (or for the
-    /// root or a bad path).
+    /// root or a bad path). Where no such top-level name is there now, the generation of the last
+    /// change that left any gone: one who watches a directory sees it go, and may see a move
+    /// more when another goes, never one less.
     pub fn generation_of(&self, path: &str) -> u64 {
-        let top = names(path).ok().and_then(|names| names.first().copied()).unwrap_or_default();
-        let at = self.tops.binary_search_by(|(name, _)| name.as_str().cmp(top));
-        at.map_or(0, |i| self.tops[i].1)
+        let Some(top) = names(path).ok().and_then(|names| names.first().copied()) else { return 0 };
+        match self.tops.binary_search_by(|(name, _)| name.as_str().cmp(top)) {
+            Ok(i) => self.tops[i].1,
+            Err(_) if self.has(top) => 0,
+            Err(_) => self.gone,
+        }
+    }
+
+    /// Whether the root holds `name`.
+    fn has(&self, name: &str) -> bool {
+        matches!(&self.root, Node::Dir(root) if root.find(name).is_ok())
     }
 
     /// Writes `data` into the existing file `path` at `off` (`u64::MAX` appends), in place,
@@ -401,13 +414,22 @@ impl Vfs {
     }
 
     /// Moves the generation for one change, stamping the top-level directory of each path (as
-    /// names) it changed.
+    /// names) it changed. A top-level name the change left gone keeps no stamp of its own (or a
+    /// program that made and removed names without end would fill memory with them): the one
+    /// stamp of all that have gone moves instead.
     fn moved(&mut self, paths: &[&[&str]]) {
         self.generation += 1;
         for top in paths.iter().filter_map(|names| names.first()) {
-            match self.tops.binary_search_by(|(name, _)| name.as_str().cmp(top)) {
-                Ok(i) => self.tops[i].1 = self.generation,
-                Err(i) => self.tops.insert(i, (top.to_string(), self.generation)),
+            let at = self.tops.binary_search_by(|(name, _)| name.as_str().cmp(top));
+            match (at, self.has(top)) {
+                (Ok(i), true) => self.tops[i].1 = self.generation,
+                (Err(i), true) => self.tops.insert(i, (top.to_string(), self.generation)),
+                (at, false) => {
+                    if let Ok(i) = at {
+                        self.tops.remove(i);
+                    }
+                    self.gone = self.generation;
+                }
             }
         }
     }
