@@ -34,7 +34,6 @@ jobs:
         run: |
           google-chrome --headless=new --remote-debugging-port=9222 --user-data-dir="$RUNNER_TEMP/boots" \
             --use-angle=swiftshader --enable-unsafe-swiftshader --no-first-run about:blank &
-          sleep 5
           target/release/tab boot "$URL"
 
   stranger:
@@ -52,7 +51,6 @@ jobs:
         run: |
           google-chrome --headless=new --remote-debugging-port=9222 --user-data-dir="$RUNNER_TEMP/stranger" \
             --use-angle=swiftshader --enable-unsafe-swiftshader --no-first-run about:blank &
-          sleep 5
           status=0
           target/release/tab stranger "$URL" "$SECONDS_THERE" || status=$?
           echo "tab ended with $status (0: a link opened; 2: none did; 1: a fault)"

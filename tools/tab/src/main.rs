@@ -52,23 +52,38 @@ impl Tab {
     fn open() -> Result<Tab, String> {
         let port = std::env::var("TAB_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(PORT);
         let at = ("127.0.0.1", port);
-        let none = |e| format!("no browser listens on port {port}: {e}");
-        let mut list = TcpStream::connect(at).map_err(none)?;
-        list.set_read_timeout(Some(Duration::from_secs(3))).map_err(said)?;
-        let ask = format!("GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
-        list.write_all(ask.as_bytes()).map_err(said)?;
-        // (It keeps the connection: what came before it fell silent is the list.)
-        let (mut pages, mut some) = (Vec::new(), [0; 4096]);
-        while let Ok(n @ 1..) = list.read(&mut some) {
-            pages.extend_from_slice(&some[..n]);
-        }
-        let pages = String::from_utf8_lossy(&pages);
+        // The pages the browser lists (it keeps the connection: what came before it fell
+        // silent is the list).
+        let listed = || -> Result<String, String> {
+            let none = |e| format!("no browser listens on port {port}: {e}");
+            let mut list = TcpStream::connect(at).map_err(none)?;
+            list.set_read_timeout(Some(Duration::from_secs(3))).map_err(said)?;
+            let ask = format!("GET /json/list HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
+            list.write_all(ask.as_bytes()).map_err(said)?;
+            let (mut pages, mut some) = (Vec::new(), [0; 4096]);
+            while let Ok(n @ 1..) = list.read(&mut some) {
+                pages.extend_from_slice(&some[..n]);
+            }
+            Ok(String::from_utf8_lossy(&pages).into_owned())
+        };
         // The first that is a page (an extension's has another type): its debugger's path
-        // comes after its type.
-        let page = pages.find("\"type\": \"page\"").and_then(|at| pages.get(at..));
-        let path = page.and_then(|p| p.find("/devtools/page/").and_then(|at| p.get(at..)));
-        let path: String =
-            path.ok_or("the browser shows no page")?.chars().take_while(|c| *c != '"').collect();
+        // comes after its type. A browser just started takes a while to listen, and to have one.
+        let path = |pages: &str| -> Option<String> {
+            let page = pages.find("\"type\": \"page\"").and_then(|at| pages.get(at..))?;
+            let path = page.find("/devtools/page/").and_then(|at| page.get(at..))?;
+            Some(path.chars().take_while(|c| *c != '"').collect())
+        };
+        let until = Instant::now() + Duration::from_secs(45);
+        let path = loop {
+            match listed().map(|pages| path(&pages)) {
+                Ok(Some(path)) => break path,
+                Ok(None) if Instant::now() > until => {
+                    return Err("the browser shows no page".into());
+                }
+                Err(why) if Instant::now() > until => return Err(why),
+                _ => std::thread::sleep(Duration::from_millis(500)),
+            }
+        };
         let mut sock = TcpStream::connect(at).map_err(said)?;
         let ask = format!(
             "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n\
