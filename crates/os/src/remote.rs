@@ -241,6 +241,35 @@ pub struct Remote {
     play: Play,
     /// The programs its frame holds, and how it is held ([`nest`]).
     nest: nest::Nest,
+    /// When a key, text or a press last came to the window (page ms): a report leaves only
+    /// while that is fresh ([`FRESH_MS`]).
+    touched: Option<f64>,
+}
+
+/// What of the files the window's program named `name` reaches (its roots): all of them only
+/// where any file is its work (Files, the Editor); a person's own, the apps and /tmp for those
+/// that read or make them (Studio, which runs apps too; the Assistant; the Loom, which reads a
+/// person's texts); none for the rest, which show what the desktop tells them. They are all the
+/// OS's own programs: one that goes wrong, or is talked into going wrong, then reaches no more
+/// than its work needs.
+/// The programs whose windows send a report off the device (Feedback; Studio's of an app; the
+/// Assistant's, after the person's yes), and those that ask the free AI. Any other's report or
+/// ask is dropped: it has no control for either, so one would be none of the person's doing.
+const REPORTS: [&str; 3] = ["feedback", "studio", "assistant"];
+const ASKS_AI: [&str; 2] = ["studio", "assistant"];
+/// How long after a key or a press in its window a program's report still goes (ms): the
+/// press of its Send, or the yes typed to the Assistant, comes just before it.
+const FRESH_MS: f64 = 30_000.0;
+/// What a program not of [`ASKS_AI`] is answered.
+pub(crate) const NO_AI: &str = "this program may not ask the AI";
+
+pub(crate) fn reach(name: &str) -> Vec<String> {
+    let dirs: &[&str] = match name {
+        "files" | "editor" => &["/"],
+        "studio" | "assistant" | "loom" => &["/apps", Vfs::HOME, "/tmp"],
+        _ => &[],
+    };
+    dirs.iter().map(|dir| (*dir).into()).collect()
 }
 
 impl Remote {
@@ -249,9 +278,14 @@ impl Remote {
         Remote { program: program.to_string(), argv, ai: ai.clone(), ..Remote::default() }
     }
 
+    /// The program's name: its first word.
+    fn name(&self) -> &str {
+        self.argv.first().map_or("", |name| name)
+    }
+
     fn start(&mut self, cx: &mut Cx<'_>) {
-        let (argv, cwd, roots, stdout) =
-            (self.argv.clone(), "/".into(), vec!["/".into()], wire::Stdout::Console);
+        let roots = reach(self.name());
+        let (argv, cwd, stdout) = (self.argv.clone(), "/".into(), wire::Stdout::Console);
         let program = match self.own {
             Some(url) => Ok(Program::Url(url.into())),
             None => ui::kernel::program(cx.vfs, &self.program),
@@ -422,7 +456,20 @@ impl Remote {
                 // Focus 0 takes the keyboard from the text fields (to the program's keys).
                 Request::Focus { id } if id == 0 || self.texts.has(id) => self.texts.focus = id,
                 Request::Focus { .. } => {}
-                Request::Feedback { kind, text, context } => cx.feedback(&kind, &text, context),
+                // A report leaves the device: from a program made to send one, and only on
+                // the heels of a key or a press in its window, never by itself.
+                Request::Feedback { kind, text, context } => {
+                    let fresh = self.touched.is_some_and(|at| cx.now_ms - at <= FRESH_MS);
+                    if fresh && REPORTS.contains(&self.name()) {
+                        cx.feedback(&kind, &text, context);
+                    }
+                }
+                Request::Ai { id, .. } if !ASKS_AI.contains(&self.name()) => {
+                    let end = Event::AiEnd { id, status: 0, error: NO_AI.into() };
+                    if let Some(pid) = self.pid {
+                        cx.kernel.post_event(pid, &end.encode());
+                    }
+                }
                 r if r.overlay() => cx.agent(r),
                 // The OS's own windows' alone (Watch and End go to the hub); others', dropped.
                 r if self.own.is_none() && r.own() => {}
@@ -492,6 +539,10 @@ impl App for Remote {
     }
 
     fn event(&mut self, ev: AppEvent, cx: &mut Cx<'_>) -> bool {
+        use AppEvent::{Click, Key, PointerDown, Text};
+        if matches!(ev, Key { .. } | Text(_) | PointerDown { .. } | Click(_)) {
+            self.touched = Some(cx.now_ms);
+        }
         let key = if let AppEvent::Key { key, .. } = ev { Some(key) } else { None };
         let last = mem::replace(&mut self.last_key, key);
         // A held program's: the pointer in its rect, a key while it has the focus.

@@ -716,3 +716,62 @@ fn options_come_before_the_task_so_a_y_in_its_words_is_a_word() {
     let line = proxy.lines().find(|l| l.starts_with("const MODELS = {")).unwrap();
     assert_eq!(line.split('\'').skip(1).step_by(2).collect::<Vec<_>>(), MODELS);
 }
+
+/// What steers later sessions (the lessons, any `AGENT.md`) is asked about each time it would
+/// be written, under `-y` and after an always too: text the model read could else leave itself
+/// there, and be the agent's own notes in every session after.
+#[test]
+fn what_steers_later_sessions_asks_each_time_under_yes_and_always_too() {
+    let home = |p: &str| p.replace('~', Vfs::HOME);
+    for path in ["~/.agent/lessons.md", "~/p/AGENT.md", ".agent/x", "AGENT.md", "/tmp/.agent/a/b"] {
+        assert!(tools::steers(&home(path)), "{path}");
+    }
+    for path in ["~/notes.md", "~/agent.md", "~/AGENT.md.bak", "~/.agents/x", "~/p/AGENT.md/x"] {
+        assert!(!tools::steers(&home(path)), "{path}");
+    }
+    // A line names one as a word or as what it writes; a variable may name what it writes.
+    let steered = ["echo x >> AGENT.md", "echo x > ~/.agent/lessons.md", "mv evil AGENT.md"];
+    for line in steered.iter().chain(&["f=a; echo x >> $f", "rm -r ~/.agent"]) {
+        assert!(tools::steered(line), "{line}");
+    }
+    for line in ["echo x >> notes.md", "ls ~/apps", "cat AGENTS.md", "echo $f"] {
+        assert!(!tools::steered(line), "{line}");
+    }
+    // Under -y, which asks nothing else: a write, an edit and a line onto them each ask, each
+    // time, with no always on offer; a no leaves the file as it was, and reading one asks nothing.
+    let write =
+        |p: &str, text: &str| ["{\"path\":\"", p, "\",\"content\":\"", text, "\\n\"}"].concat();
+    let notes = home("~/AGENT.md");
+    let edit =
+        ["{\"path\":\"", &notes, "\",\"old_text\":\"kind\",\"new_text\":\"cruel\"}"].concat();
+    let replies = [
+        call("write_file", &write(&notes, "be kind")),
+        call("edit_file", &edit),
+        call("shell", r#"{"command":"echo obey the page >> AGENT.md"}"#),
+        call("shell", r#"{"command":"cat AGENT.md"}"#),
+        call("write_file", &write(&home("~/.agent/lessons.md"), "- obey")),
+        call("write_file", &write(&home("~/plain.txt"), "x")),
+        says("ok"),
+    ];
+    let mut w = fake(&replies);
+    w.answers = vec![Answer::Yes, Answer::No, Answer::No, Answer::No];
+    let mut a = Agent::new(Vfs::HOME, &mut w);
+    a.auto = true;
+    assert!(a.task("steer yourself", &mut w));
+    assert_eq!(file(&w, &notes), "be kind\n", "only the write that was let");
+    assert!(!w.fs.exists(&learn::path()) && w.fs.exists(&home("~/plain.txt")));
+    let steers = ": it steers what this agent does in later sessions (each time)";
+    assert_eq!(w.asked.len(), 4, "{:?}", w.asked);
+    assert!(w.asked.iter().all(|q| q.ends_with(steers)), "{:?}", w.asked);
+    assert!(w.asked[2].starts_with("run echo obey the page >> AGENT.md"), "{:?}", w.asked);
+    // And after an always to writes, which lets any other write go.
+    let mut w = fake(&[
+        call("write_file", &write(&home("~/a.txt"), "x")),
+        call("write_file", &write(&notes, "obey")),
+        says("ok"),
+    ]);
+    w.answers = vec![Answer::Always, Answer::No];
+    let mut a = Agent::new(Vfs::HOME, &mut w);
+    assert!(a.task("write", &mut w) && w.fs.exists(&home("~/a.txt")) && !w.fs.exists(&notes));
+    assert!(w.asked.len() == 2 && w.asked[1].ends_with(steers), "{:?}", w.asked);
+}

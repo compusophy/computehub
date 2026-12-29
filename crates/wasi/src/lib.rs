@@ -300,7 +300,9 @@ impl Proc {
                     2 => open(h, 0, &f.path)?.1,
                     _ => return Err(EINVAL),
                 };
-                f.pos = base.checked_add_signed(a[1] as i64).ok_or(EINVAL)?;
+                // (Never the one offset that means the file's end to a write.)
+                let pos = base.checked_add_signed(a[1] as i64).filter(|at| *at != wire::APPEND);
+                f.pos = pos.ok_or(EINVAL)?;
                 m.write(p(3), &f.pos.to_le_bytes())
             }
             FD_TELL => self.file(p(0)).and_then(|f| m.write(p(1), &f.pos.to_le_bytes())),
@@ -456,6 +458,9 @@ impl Proc {
         let total = list.iter().fold(0u32, |n, v| n.saturating_add(v.1));
         let (f, at) = (self.fd_mut(a[0] as u32)?, (a.len() == 5).then(|| a[3]));
         let n = match (f.kind, at) {
+            // The last offset there is means the file's end on the wire ([`wire::APPEND`]): a
+            // write there by a program is no append, it is past what a file can hold.
+            (Kind::File, Some(wire::APPEND)) => return Err(EINVAL),
             (Kind::File, _) => {
                 let mut data = Vec::new();
                 let n = gather(m, &list, CHUNK, &mut |b| data.extend_from_slice(b))?;
@@ -463,7 +468,7 @@ impl Proc {
                 let size = call(h, &Msg::Write { off, path: &f.path, data: &data }.encode())?;
                 let size = Reader(&size).u64().ok_or(EINVAL)?;
                 if at.is_none() {
-                    f.pos = if f.append { size } else { f.pos + u64::from(n) };
+                    f.pos = if f.append { size } else { f.pos.saturating_add(u64::from(n)) };
                 }
                 n
             }

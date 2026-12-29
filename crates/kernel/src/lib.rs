@@ -470,11 +470,15 @@ impl Kernel {
     }
 
     /// The exit status of `pid` once it ended, once; then the pid is gone, and with it the
-    /// console it held: what waited for that to be taken writes on, to none.
+    /// console it held: what waited for that to be taken writes on, to none. And with it what
+    /// has ended of the jobs it started and never waited for: no one is left to wait for a
+    /// process whose parent is gone, so none is kept past its end.
     pub fn reap(&mut self, pid: u32) -> Option<i32> {
         let i = self.find(pid, false).filter(|&i| self.procs[i].status.is_some())?;
         let status = self.procs.remove(i).status;
         self.release(pid);
+        let here: Vec<u32> = self.procs.iter().map(|p| p.pid).collect();
+        self.procs.retain(|p| p.status.is_none() || p.parent == 0 || here.contains(&p.parent));
         status
     }
 
@@ -592,7 +596,10 @@ impl Kernel {
     }
 
     /// SPAWN from process `i` ([`wire::Job`]): its stages start as children of `i` for its
-    /// window, under its roots, on its console, their pipes joined; its first pid. Nothing starts
+    /// window, on its console, their pipes joined; its first pid. One of the OS's own programs
+    /// (a file of /bin, which only the desktop writes) goes on under the roots of `i`; any other
+    /// file run as a program reaches, of those roots, only what the line that ran it handed
+    /// it: the directory it starts in, /tmp, and the files its redirects name. Nothing starts
     /// unless all can: EINVAL for a job that does not decode or has no stages, a cwd or path not
     /// normalized (or ENOTCAPABLE outside the roots), the file a marker names as its program's
     /// held to the same as the path of the marker, ENOENT for a program not found, ENOEXEC for
@@ -603,7 +610,10 @@ impl Kernel {
         let p = &self.procs[i];
         let (parent, owner, tty, roots) = (p.pid, p.owner, p.tty, &p.roots);
         let (n, first) = (job.stages.len(), self.last_pid.max(wire::HOME_PID) + 1);
-        let running = self.procs.iter().filter(|p| p.status.is_none()).count();
+        // What runs, and what of this process's own jobs ended and it has not waited for: one
+        // that starts jobs and never waits fills no table, it runs out of room for more.
+        let held = |q: &&Process| q.status.is_none() || q.parent == parent;
+        let running = self.procs.iter().filter(held).count();
         checked(roots, job.cwd)?;
         let size = self.procs.iter().find(|p| p.pid == tty).and_then(|p| p.console.as_ref());
         let size = size.map(|c| c.size);
@@ -619,7 +629,22 @@ impl Kernel {
             let stdin = if k == 0 { job.stdin.clone() } else { wire::Stdin::Pipe };
             let stdout = if last { job.stdout.clone() } else { wire::Stdout::Pipe };
             let (role, cwd, env) = (wire::Role::Process, job.cwd.into(), vec![]);
-            let roots = roots.clone();
+            let roots = match path.starts_with("/bin/") {
+                true => roots.clone(),
+                false => {
+                    let read = match &stdin {
+                        wire::Stdin::File(path) => Some(path.as_str()),
+                        _ => None,
+                    };
+                    let written = match &stdout {
+                        wire::Stdout::File { path, .. } => Some(path.as_str()),
+                        _ => None,
+                    };
+                    let handed = [Some(job.cwd), Some("/tmp"), read, written];
+                    let its = handed.into_iter().flatten().filter(|p| checked(roots, p).is_ok());
+                    its.map(String::from).collect()
+                }
+            };
             let st = wire::Start { role, pid, tty: size, stdin, stdout, cwd, roots, argv, env };
             let msg = st.encode();
             if msg.len() > wire::MAX_START {
@@ -689,8 +714,9 @@ impl Kernel {
     /// after a CR while that console is cooked (ONLCR, as the mode was when it was written);
     /// wakes its owner. A console that then holds more than [`MAX_OUTPUT`] untaken tells `i` to
     /// write no more ([`wire::HOLD`]) until it is taken ([`Kernel::take_output_max`]): whoever
-    /// shows it may be slower than its writers, and none of it is dropped. Output on no console
-    /// has no such bound: no one may be taking it, and its writer would wait for ever.
+    /// shows it may be slower than its writers, and none of it is dropped. On no console no one
+    /// may be taking it, and its writer would wait for ever: it never waits, and what is kept
+    /// untaken is the last [`MAX_OUTPUT`] bytes, the oldest dropped.
     fn show(&mut self, tty: u32, i: usize, data: &[u8]) {
         if !data.is_empty() {
             let at = self.find(tty, false).unwrap_or(i);
@@ -703,6 +729,9 @@ impl Kernel {
                 p.out.push(b);
             }
             let full = p.console.is_some() && p.out.len() > MAX_OUTPUT;
+            if p.console.is_none() && p.out.len() > MAX_OUTPUT {
+                p.out.drain(..p.out.len() - MAX_OUTPUT);
+            }
             let p = &mut self.procs[i];
             let (pid, owner) = (p.pid, p.owner);
             if full && p.status.is_none() && !core::mem::replace(&mut p.held, true) {

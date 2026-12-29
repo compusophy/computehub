@@ -1109,3 +1109,55 @@ fn a_task_steps_aside_for_the_window_it_leaves_the_person_in_in_plain_words() {
 }
 
 mod sends;
+
+/// A Terminal's line asks before it runs, shown whole, unless it only reads: what the model
+/// types there may have been put to it by text on the screen or in a file.
+#[test]
+fn a_terminals_line_that_does_more_than_read_asks_first() {
+    let mut a = Agent::default();
+    let row = |text: &str| Run { rect: [20, 60, 400, 15], text: text.into() };
+    let term = |rows: &[&str]| {
+        let runs = rows.iter().map(|r| row(r)).collect();
+        let win =
+            Win { id: 1, app: "terminal".into(), title: "Terminal".into(), runs, ..Win::default() };
+        Scene { w: 800, h: 600, focus: 1, wins: vec![win], ..Scene::default() }
+    };
+    let typed = |text: &str, submit| Act::Type { win: 1, id: 0, text: text.into(), submit };
+    let enter = Act::Key { win: 1, code: "Enter".into(), mods: 0 };
+    let prompt = "guest@compusophy:~$ ";
+    let t = on(&mut a, term(&["compusophyOS terminal", prompt]));
+    // Lines that only read run unasked, and so does Enter on an empty line.
+    for line in ["ls -l", "cat notes.txt", "echo hi", "pwd"] {
+        assert_eq!(held(&t, &typed(line, true), "Typing"), None, "{line}");
+    }
+    assert_eq!(held(&t, &enter, "Pressing"), None);
+    assert_eq!(held(&t, &typed("rm -r notes", false), "Typing"), None, "typed, not entered");
+    // Any other is shown whole and asked about: a removal, a program, two commands, a loop,
+    // a line break typed with no submit.
+    let more = ["rm -r notes", "agent -y fix it", "ls; rm x", "for f in *; do rm $f; done"];
+    for line in more {
+        let (q, shown) = held(&t, &typed(line, true), "Typing").expect(line);
+        assert!(q.contains("does more than read") && q.ends_with("Go ahead?"), "{q}");
+        assert_eq!(shown, line);
+    }
+    assert_eq!(
+        held(&t, &typed("ls\nrm -r notes\n", false), "Typing").map(|q| q.1),
+        Some("ls\nrm -r notes".into())
+    );
+    // What was typed before is part of the line: Enter alone asks for it, and what is typed
+    // now goes after it.
+    let t = on(&mut a, term(&[&[prompt, "rm -r "].concat()]));
+    assert_eq!(held(&t, &enter, "Pressing").map(|q| q.1), Some("rm -r".into()));
+    assert_eq!(held(&t, &typed("notes", true), "Typing").map(|q| q.1), Some("rm -r notes".into()));
+    let t = on(&mut a, term(&[&[prompt, "ls"].concat()]));
+    assert_eq!(held(&t, &enter, "Pressing"), None);
+    // Where no prompt shows (a program reads, a loop waits), what runs is not all on the screen.
+    let t = on(&mut a, term(&["guest@compusophy:~$ for f in *", "> "]));
+    let (q, shown) = held(&t, &typed("do rm $f; done", true), "Typing").expect("asks");
+    assert!(q.contains("no prompt of its shell shows") && shown == "do rm $f; done", "{q}");
+    assert!(held(&t, &enter, "Pressing").is_some());
+    // Another app's Enter asks nothing more than before.
+    let mut t = on(&mut a, term(&[prompt]));
+    t.scene.wins[0].app = "editor".into();
+    assert_eq!(held(&t, &typed("rm -r notes", true), "Typing"), None);
+}

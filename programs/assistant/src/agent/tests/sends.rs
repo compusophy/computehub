@@ -159,7 +159,8 @@ fn what_the_loom_gives_shares_or_joins_waits_for_a_yes() {
     assert!(asks(&loom(false, false, None), &click(view::FREE)).unwrap().ends_with(unseen));
     // The model is told these ask by themselves.
     let asks = "the Loom's Give it, Share, Join, Let my devices' models read and, beside a \
-                model, Write, Pool's Link, Share and Ask) ask the user themselves";
+                model, Write, Pool's Link, Share and Ask, and a Terminal's line that does more \
+                than read) ask the user themselves";
     assert!(SYSTEM.contains(asks));
 }
 

@@ -191,10 +191,27 @@ fn clicks_keys_and_requests_go_through() {
     assert!(s.show(vec![button.clone()], vec![size.clone(), open]));
     // Size only in the first frame.
     let (kind, text, context) = (String::from("idea"), String::from("more"), true);
-    s.show(vec![button], vec![size, Request::Close, Request::Feedback { kind, text, context }]);
+    let report = Request::Feedback { kind, text, context };
+    // A report with no key or press in the window before it is no person's: it goes nowhere.
+    s.show(vec![button.clone()], vec![size, Request::Close, report.clone()]);
     let open = R::Open { name: "studio:/apps/x.app".into(), floating: false };
+    assert_eq!(s.asked, [R::Size(300, 200), open, R::CloseSelf]);
+    // On the heels of a press it goes, from a program made to send one; half a minute on,
+    // or from any other program, it does not.
     let feedback = R::Feedback { kind: "idea".into(), text: "more".into(), context };
-    assert_eq!(s.asked, [R::Size(300, 200), open, R::CloseSelf, feedback]);
+    s.ev(AppEvent::PointerDown { x: 5.0, y: 5.0, id: None });
+    s.show(vec![button.clone()], vec![report.clone()]);
+    assert_eq!(s.asked[3..], [feedback]);
+    let late = Frame { seq: 0, title: "T".into(), requests: vec![report.clone()], nodes: vec![] };
+    let mut cx = Cx::new(&mut s.fs, &mut s.k, 30_001.0);
+    assert!(s.r.frame(2, &late.encode(), &mut cx) && cx.take_requests().is_empty());
+    s.r.argv[0] = "clock".into();
+    s.ev(AppEvent::PointerDown { x: 5.0, y: 5.0, id: None });
+    s.show(vec![button.clone()], vec![report, Request::Ai { id: 9, body: "{}".into() }]);
+    assert_eq!(s.asked.len(), 4, "{:?}", s.asked);
+    let refused = Event::AiEnd { id: 9, status: 0, error: super::NO_AI.into() };
+    assert!(s.events().contains(&refused), "its ask of the AI is answered, and refused");
+    s.r.argv[0] = "studio".into();
     assert!(!s.ev(AppEvent::Click(WidgetId(1))) && !s.ev(AppEvent::Click(WidgetId(0))));
     assert!(s.ev(AppEvent::Focus(false)), "the window's focus, told");
     // Chords and Escape and Enter are keys; plain keys are not.
@@ -580,4 +597,20 @@ fn a_held_programs_end_leaves_a_note_and_the_window() {
     s.ev(AppEvent::Io);
     assert!(!s.asked.iter().any(|r| matches!(r, R::CloseSelf)), "{:?}", s.asked);
     assert!(s.k.runs(2), "the holder's program runs on");
+}
+
+/// A window's program reaches no more of the files than its work needs: all of them only for
+/// Files and the Editor, a person's own and the apps for those that make or read them, none
+/// for the rest (the Terminal's shell is started with its own, by its console).
+#[test]
+fn a_windows_program_reaches_no_more_files_than_its_work_needs() {
+    use super::reach;
+    assert_eq!((reach("files"), reach("editor")), (vec!["/".to_string()], vec!["/".to_string()]));
+    for name in ["studio", "assistant", "loom"] {
+        assert_eq!(reach(name), ["/apps", Vfs::HOME, "/tmp"], "{name}");
+    }
+    let none = ["about", "feedback", "welcome", "activity", "links", "settings", "terminal"];
+    for name in none.into_iter().chain(["fractal", "circles", "clock", "monitor", ""]) {
+        assert!(reach(name).is_empty(), "{name}");
+    }
 }

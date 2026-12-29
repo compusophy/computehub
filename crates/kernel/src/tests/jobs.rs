@@ -169,9 +169,12 @@ fn a_console_holds_its_writers_past_what_may_wait_untaken_and_a_read_wakes_who_t
     assert_eq!(held, [vec![], vec![], vec![hold(3, 1)]]);
     assert_eq!(s.send(sh, Msg::Exit { status: 0 }), [Effect::Kill { pid: sh }]);
     assert_eq!((s.k.reap(sh), s.k.take_effects()), (Some(0), vec![hold(3, 0)]));
-    // On no console no one may be taking what a process writes: it never waits.
+    // On no console no one may be taking what a process writes: it never waits, and what is
+    // kept of it untaken is the last of it, no more than a console may hold.
     assert!((0..3).all(|_| wrote(&mut s, 3, &ring).is_empty()));
-    assert_eq!(s.k.take_output(3).len(), 3 * wire::MAX_PAYLOAD);
+    assert!(wrote(&mut s, 3, b"last").is_empty());
+    let kept = s.k.take_output(3);
+    assert_eq!((kept.len(), &kept[kept.len() - 4..]), (crate::MAX_OUTPUT, &b"last"[..]));
     // An event read makes room: the window is woken if a process of its has output untaken or
     // an end not yet reaped, which may have waited for that room.
     let mut s = Sh::new();
@@ -285,4 +288,72 @@ fn a_kernel_in_a_range_spawns_only_in_it() {
     assert_eq!(s.spawn(&job(&two[..1], Stdin::Console, Stdout::Console, b"")).0, 0);
     assert_eq!(spawn(&mut s.k), Err("no pids are left"));
     assert_eq!(s.k.procs().iter().map(|p| p.0).max(), Some(102));
+}
+
+/// A file run as a program that is not one of /bin's reaches what its line handed it and no
+/// more: where it starts, /tmp, the file its job reads from and the one it writes to. One of
+/// /bin's in the same job goes on under the shell's roots.
+#[test]
+fn a_program_that_is_not_the_oss_own_reaches_only_what_its_line_handed_it() {
+    let mut s = Sh::new();
+    let home = [Vfs::HOME, "/p"].concat();
+    let (tool, read) = ([&home, "/tool.wasm"].concat(), [Vfs::HOME, "/in"].concat());
+    s.fs.mkdir_all(&home).and(s.fs.write(&tool, b"\0asm")).and(s.fs.write(&read, b"x")).unwrap();
+    let word = |w: &str| vec![w.to_string()];
+    let stages = vec![(&tool[..], word("tool")), ("/bin/a", word("a")), ("/tmp/w.wasm", word("w"))];
+    let (stdin, stdout) =
+        (Stdin::File(read.clone()), Stdout::File { path: "/apps/out".into(), append: false });
+    let (errno, first) = s.spawn(&Job { cwd: &home, stdin, stdout, stages, data: b"" });
+    let first = u32::from_le_bytes(first.try_into().expect("the job's first pid"));
+    let starts = s.ready(&[first, first + 1, first + 2]);
+    let roots: Vec<&[String]> = starts.iter().map(|start| &start.0.roots[..]).collect();
+    assert_eq!((errno, roots[0]), (0, &[home.clone(), "/tmp".into(), read][..]));
+    assert_eq!(roots[1], ["/"], "one of /bin's: the roots of the shell that ran it");
+    assert_eq!(roots[2], [&home[..], "/tmp", "/apps/out"], "the last: the file it writes");
+    // Of roots narrower than those, only what is under them: a shell under /tmp hands on /tmp.
+    let (argv, program) = (vec!["sh".into()], Program::Url("bin/toolbox.wasm".into()));
+    let (cwd, stdout, roots) = ("/tmp".into(), Stdout::Console, vec!["/tmp".into()]);
+    let sh = s.k.spawn(Spawn { argv, program, cwd, tty: None, stdout, roots }).unwrap();
+    s.k.message(&mut s.fs, sh, &[wire::READY, wire::VERSION]);
+    s.k.take_effects();
+    s.fs.mkdir("/tmp/d").unwrap();
+    let stdout = Stdout::File { path: "/apps/out".into(), append: true };
+    let one = Job {
+        cwd: "/tmp/d",
+        stdin: Stdin::Console,
+        stdout,
+        stages: vec![("/tmp/w.wasm", word("w"))],
+        data: b"",
+    };
+    let fx = s.send(sh, Msg::Spawn { job: &one.encode() });
+    let Some(Effect::Reply { errno: 0, data, .. }) = fx.last() else { panic!("{fx:?}") };
+    let pid = u32::from_le_bytes(data[..].try_into().expect("a pid"));
+    assert_eq!(s.ready(&[pid])[0].0.roots, ["/tmp/d", "/tmp"], "never the file outside them");
+}
+
+/// A process that starts jobs and never waits for them runs out of room for more: what ended
+/// of its own jobs counts until it is waited for, so the table has an end. When the process
+/// itself is reaped, what ended of its jobs goes with it.
+#[test]
+fn jobs_never_waited_for_fill_no_table() {
+    let mut s = Sh::new();
+    let one = || job(&[("/bin/a", "a")], Stdin::Console, Stdout::Console, b"");
+    let mut ended = 0;
+    let full = loop {
+        let (errno, pid) = s.spawn(&one());
+        if errno != 0 {
+            break errno;
+        }
+        let pid = u32::from_le_bytes(pid.try_into().expect("a pid"));
+        s.ready(&[pid]);
+        s.send(pid, Msg::Exit { status: 0 });
+        ended += 1;
+        assert!(ended <= wire::MAX_PROCS, "the table grows without end");
+    };
+    assert_eq!(
+        (full, ended, s.k.procs().len()),
+        (wire::EAGAIN, wire::MAX_PROCS - 1, wire::MAX_PROCS)
+    );
+    s.send(s.sh, Msg::Exit { status: 0 });
+    assert_eq!((s.k.reap(s.sh), s.k.procs().len()), (Some(0), 0));
 }

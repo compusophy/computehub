@@ -711,8 +711,9 @@ fn a_monitors_desktop_asks_nothing_of_the_pages_ai_hub() {
     ai.pump(&mut Ctl::default(), &mut page);
     assert_eq!(ai.0.borrow().watch, Some(7));
     assert!(ai.0.borrow().mesh.is_empty(), "{:?}", ai.0.borrow().mesh);
-    // And the program that asked for the AI hears at once that there is none there (it waited
-    // for an answer that never came).
+    // And the program that asked for the AI hears at once that it gets none (it waited for an
+    // answer that never came): a Terminal's own program is none that may ask, here as on the
+    // page; one that may (Studio's) would hear from this desktop's hub that it has no AI.
     let mut heard = Vec::new();
     for _ in 0..16 {
         let read = E::Proc { pid, msg: vec![kernel::wire::EVENTS, 0, 0, 1, 0] };
@@ -723,6 +724,6 @@ fn a_monitors_desktop_asks_nothing_of_the_pages_ai_hub() {
             _ => None,
         }));
     }
-    let end = uiwire::Event::AiEnd { id: 1, status: 0, error: ai::HELD.into() };
+    let end = uiwire::Event::AiEnd { id: 1, status: 0, error: crate::remote::NO_AI.into() };
     assert!(heard.contains(&end), "{heard:?}");
 }

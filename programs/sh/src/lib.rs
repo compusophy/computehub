@@ -1833,6 +1833,28 @@ pub fn unfinished(text: &str) -> bool {
 /// A command of a line: its stages, a stage its words, and its `>` file and whether that appends.
 pub type Command = (Vec<Vec<String>>, Option<(String, bool)>);
 
+/// Whether `word` (of [`commands`]) is all there as typed: no variable is in it, whose value
+/// is known only as its command runs.
+pub fn fixed(word: &str) -> bool {
+    !word.contains([VAR, QVAR])
+}
+
+/// The commands that only read: one of them alone is a line that only reads ([`reads`]).
+pub const READS: [&str; 10] =
+    ["ls", "cat", "pwd", "cd", "echo", "apps", "history", "whoami", "uname", "help"];
+
+/// Whether `line` only reads: one of [`READS`] alone, as the shell reads the line (joined to no
+/// other by `;`, a line break, `&&`, `||` or `|`, writing no file), naming no device. What may
+/// run with no one's yes: the coding agent's own lines, and what the Assistant enters in a
+/// Terminal.
+pub fn reads(line: &str) -> bool {
+    let alone = |c: &Command| match (&c.0[..], &c.1) {
+        ([words], None) => words.first().is_some_and(|w| READS.contains(&w.as_str())),
+        _ => false,
+    };
+    matches!(commands(line).as_deref(), Some([c]) if alone(c)) && !line.contains("/dev")
+}
+
 /// The commands of `line`, as [`Shell::run`] reads them before it runs any (quotes and escapes
 /// taken off; patterns not matched yet, variables not filled in, and the words of a loop or an
 /// `if` still the first of their commands, so a command that is more than it shows is under no

@@ -26,9 +26,9 @@ const MATCHES: usize = 100;
 const FILES: usize = 2000;
 const SEARCHED: usize = 256 << 10;
 const SHOWN: usize = 8;
-/// The commands that only read: one of them alone runs without asking ([`reads`]).
-pub const READS: [&str; 10] =
-    ["ls", "cat", "pwd", "cd", "echo", "apps", "history", "whoami", "uname", "help"];
+/// The commands that only read, and whether a line is one of them alone, so runs without
+/// asking: the shell's own word for both.
+pub use sh::{READS, reads};
 /// The shell's other commands that remove, move and overwrite nothing (but by a `>`): with
 /// [`READS`], what the person's always to commands covers of its own ([`risky`]).
 pub const MAKES: [&str; 8] = ["mkdir", "touch", "open", "run", "edit", "theme", "clear", "exit"];
@@ -246,7 +246,11 @@ fn write(a: &mut Agent, v: &Json, w: &mut impl World) -> Result<String, String> 
         _ => "write ",
     };
     let what = [verb, &name, " (", &lines, ")"].concat();
-    if !a.allowed(if replaces { RISK } else { WRITE }, &what, w) {
+    let yes = match steers(&path) {
+        true => a.asked(&[&what, STEERS].concat(), w),
+        false => a.allowed(if replaces { RISK } else { WRITE }, &what, w),
+    };
+    if !yes {
         how(w, "declined");
         return declined(&what);
     }
@@ -309,9 +313,14 @@ fn edit(a: &mut Agent, v: &Json, w: &mut impl World) -> Result<String, String> {
     }
     show(w, &old, "- ", RED);
     show(w, &new, "+ ", GREEN);
-    if !a.allowed(WRITE, &["edit ", &shown(&path)].concat(), w) {
+    let what = ["edit ", &shown(&path)].concat();
+    let yes = match steers(&path) {
+        true => a.asked(&[&what, STEERS].concat(), w),
+        false => a.allowed(WRITE, &what, w),
+    };
+    if !yes {
         how(w, "declined");
-        return declined(&["edit ", &shown(&path)].concat());
+        return declined(&what);
     }
     let at = text.find(&old).unwrap_or(0);
     let changed = if all { text.replace(&old, &new) } else { text.replacen(&old, &new, 1) };
@@ -407,16 +416,6 @@ fn search(a: &Agent, v: &Json, w: &mut impl World) -> Result<String, String> {
     Ok(if out.is_empty() { "No matches.".into() } else { out })
 }
 
-/// Whether `line` only reads, so it runs unasked: one of [`READS`] alone, as the shell reads
-/// the line (joined to no other by `;`, `&&`, `||` or `|`, writing no file), naming no device.
-pub fn reads(line: &str) -> bool {
-    let alone = |c: &sh::Command| match (&c.0[..], &c.1) {
-        ([words], None) => words.first().is_some_and(|w| READS.contains(&w.as_str())),
-        _ => false,
-    };
-    matches!(sh::commands(line).as_deref(), Some([c]) if alone(c)) && !line.contains("/dev")
-}
-
 /// Whether `line`, as the shell reads it, may remove, move or overwrite, or run what could
 /// unseen: a `>` that does not append, or a stage that runs anything but one of the shell's
 /// own commands of [`READS`] and [`MAKES`] or an applet of [`APPLETS`] that `sys` has in /bin
@@ -435,6 +434,29 @@ pub fn risky(line: &str, sys: &mut dyn sh::Sys) -> bool {
     sh::commands(line).unwrap_or_default().iter().any(&mut risk)
 }
 
+/// What a question says after what it asks to do to a file that steers later sessions.
+const STEERS: &str = ": it steers what this agent does in later sessions";
+
+/// Whether the file at `path` steers later sessions: the lessons (anything under a `.agent`
+/// folder) and any `AGENT.md`, which a session reads from the folder it starts in. What writes
+/// one is asked each time ([`Agent::asked`]), whatever the person said of other writes and
+/// under `-y` too: text the model read (a file, a program's output) could else leave itself
+/// there, to be read as the agent's own notes in every session after.
+pub fn steers(path: &str) -> bool {
+    path.rsplit('/').next() == Some("AGENT.md") || path.split('/').any(|name| name == ".agent")
+}
+
+/// Whether `line`, as the shell reads it, names a file that steers later sessions ([`steers`]):
+/// as any word of a command, or as what a `>` or `>>` writes, which a variable may also name
+/// (its value is known only as the line runs).
+pub fn steered(line: &str) -> bool {
+    let names = |(stages, out): &sh::Command| {
+        out.as_ref().is_some_and(|o| steers(&o.0) || !sh::fixed(&o.0))
+            || stages.iter().flatten().any(|word| steers(word))
+    };
+    sh::commands(line).unwrap_or_default().iter().any(names)
+}
+
 fn shell(a: &mut Agent, v: &Json, w: &mut impl World) -> Result<String, String> {
     let line = need(v, "command")?;
     doing(w, "shell", &line);
@@ -442,9 +464,16 @@ fn shell(a: &mut Agent, v: &Json, w: &mut impl World) -> Result<String, String> 
         return Err("one command line at a time, with no control characters".into());
     }
     let (reads, kind) = (reads(&line), if risky(&line, w) { RISK } else { RUN });
-    if !reads && !a.allowed(kind, &["run ", &line].concat(), w) {
+    let what = ["run ", &line].concat();
+    // (A line that only reads one of those files asks nothing, as any that only reads.)
+    let yes = match (reads, steered(&line)) {
+        (true, _) => true,
+        (false, true) => a.asked(&[&what, STEERS].concat(), w),
+        (false, false) => a.allowed(kind, &what, w),
+    };
+    if !yes {
         how(w, "declined");
-        return declined(&["run ", &line].concat());
+        return declined(&what);
     }
     let before = a.cwd.clone();
     let mut out = a.sh(&line, !reads, w);

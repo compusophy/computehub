@@ -24,6 +24,7 @@ compusophy-chats.workspace = true
 compusophy-coder.workspace = true
 compusophy-files.workspace = true
 compusophy-loom.workspace = true
+compusophy-sh.workspace = true
 compusophy-system.workspace = true
 compusophy-uiwire.workspace = true
 

@@ -492,6 +492,12 @@ impl Agent {
         }
     }
 
+    /// Whether the person lets it do `what`, asked each time: under `-y` and after an always
+    /// too, and with no always on offer. For what steers later sessions ([`tools::steers`]).
+    pub fn asked(&mut self, what: &str, w: &mut impl World) -> bool {
+        matches!(w.confirm(&safe(what), false), Answer::Yes | Answer::Always)
+    }
+
     /// Asks with `system` and `user` and no tools, nothing shown (a lesson's request): the
     /// answer's text, or `None` if the request failed.
     pub fn quietly(&mut self, system: &str, user: &str, w: &mut impl World) -> Option<String> {
