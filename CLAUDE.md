@@ -140,6 +140,7 @@ assets/fonts/  the fonts (see Fonts below)
 api/           server functions (Vercel, Node): ai, feedback, signal
 tools/serve/   dev-only server for dist/; mocks /api/*
 tools/eval/    dev-only eval runner (the free AI)
+tools/tab/     dev-only: a headless Chrome driven (boots; a stranger's tab)
 train/         dev: fine-tuning on the 3090 (Python)
 web/index.html the page: <canvas id="os"> + a one-line bootstrap
 web/card/      the X player card's image: post compusophy.com/play, X frames /embed
@@ -173,7 +174,7 @@ cargo run -p serve --release -- dist 8080   # preview; --plain: no COOP/COEP
 ```
 
 `?debug` marks each frame (`performance.mark`); idle, only the
-grain's (`grain`).
+grain's (`grain`); and a link's life (`link`, `ice`, `linked`).
 
 Fonts: **boot** (Inter Regular, in `os`), **deferred** (`fonts/deferred/*`,
 after the first frame), **lazy** (`fonts/symbols-*.ttf`, when a terminal

@@ -184,10 +184,28 @@ fn make(s: &Rc<Shared>, id: u32, offer: Option<String>) {
         return later(s, Event::Unlinked { id });
     };
     on(s, &pc, "onicecandidate", id, |s, id, e| {
-        if get(e, "candidate").is_null() {
+        let candidate = get(e, "candidate");
+        if candidate.is_null() {
             said(s, id);
+        } else if s.debug {
+            // Which kind of address it found (host, srflx, prflx, relay), never the address.
+            let kind = get(&candidate, "type").as_string().unwrap_or_default();
+            crate::mark_debug(s, "candidate", &[id, kind.bytes().next().unwrap_or(0).into()]);
         }
     });
+    if s.debug {
+        // With `?debug`, a link's life is marked as frames are: `link:id:answers`, a
+        // `candidate:id:letter` for each kind of address found, `ice:id:letter` at each state
+        // (its third letter: checking e, connected n, completed m, failed i, disconnected s,
+        // closed o), `linked:id` and `unlinked:id`. What a test of two tabs on two networks
+        // reads (`tools/tab`), and a person with the browser's own tools.
+        crate::mark_debug(s, "link", &[id, offer.is_some().into()]);
+        on(s, &pc, "oniceconnectionstatechange", id, |s, id, _| {
+            let state = find(s, id, |l| get(&l.pc, "iceConnectionState").as_string()).flatten();
+            let letter = state.and_then(|t| t.as_bytes().get(2).copied()).unwrap_or(0);
+            crate::mark_debug(s, "ice", &[id, letter.into()]);
+        });
+    }
     let mut dc = JsValue::UNDEFINED;
     match offer {
         None => {
@@ -222,7 +240,10 @@ fn describe(s: &Rc<Shared>, id: u32, d: &web_sys::Event) {
 /// Wires a data channel's open, messages and close to link `id`.
 fn wire(s: &Rc<Shared>, id: u32, dc: &JsValue) {
     set(dc, "binaryType", &"arraybuffer".into());
-    on(s, dc, "onopen", id, |s, id, _| _ = dispatch(s, Event::Linked { id }));
+    on(s, dc, "onopen", id, |s, id, _| {
+        crate::mark_debug(s, "linked", &[id]);
+        dispatch(s, Event::Linked { id });
+    });
     on(s, dc, "onmessage", id, |s, id, e| {
         // Bytes alone, as many as a message holds: a text message comes as a string whatever
         // `binaryType` says, and `new Uint8Array(..)` takes a string for a length to allocate (a
@@ -233,7 +254,10 @@ fn wire(s: &Rc<Shared>, id: u32, dc: &JsValue) {
             dispatch(s, Event::LinkData { id, data });
         }
     });
-    on(s, dc, "onclose", id, |s, id, _| unlinked(s, id));
+    on(s, dc, "onclose", id, |s, id, _| {
+        crate::mark_debug(s, "unlinked", &[id]);
+        unlinked(s, id);
+    });
 }
 
 /// Whether a message whose data is `byte_length` bytes (none: it is no bytes, but text) is one a

@@ -66,6 +66,7 @@ members = [
     "tools/eval",
     "tools/colony",
     "tools/same",
+    "tools/tab",
 ]
 
 # Every crate inherits these. The version lives here, once.

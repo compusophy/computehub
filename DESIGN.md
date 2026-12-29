@@ -127,6 +127,7 @@ frame: os → shell::draw → gfx::DrawList → platform::Renderer: one draw cal
 | `lab` | the model lab, a dev tool never shipped: the corpus of verified applang programs (`data/manifest.tsv`), decoding constrained by applang's lexer and parser, and the commands that train tiny and measure what it writes (`data/results.md`) |
 | `tools/serve` | dev-only static server for `dist/`, never shipped |
 | `tools/eval` | dev-only eval runner: the system's `curl` against the free AI, paced under its limits; never shipped |
+| `tools/tab` | dev-only driver of a page in a headless Chrome over its debugging port: that a page boots there, and a stranger's tab that joins the public loom from another network (`.github/workflows/browser.yml`, started by hand); never shipped |
 
 Package names are `compusophy-<x>`; each crate's `[lib] name` is the short
 one. Forked crates keep their Apache-2.0 license and note their origin.

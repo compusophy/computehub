@@ -1,0 +1,59 @@
+name: browser
+
+# A real browser on a runner, started by hand (Actions, "Run workflow"): never on a push.
+# `tools/tab` drives the runner's own headless Chrome over its debugging port.
+#
+#   boots     the live page draws its first frame there.
+#   stranger  a guest's tab on the runner joins the public loom and says whether a link to
+#             another device opened: a stranger from another network, with only what the
+#             page has (a public STUN server, no relay). It prints the kinds of address a
+#             link found and the states it went through, never an address. No link is a
+#             finding, not a failure, so the job passes either way and says which.
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: The page
+        default: https://compusophy.com/?debug
+      seconds:
+        description: How long the stranger stays
+        default: "600"
+
+jobs:
+  boots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.96.0"
+      - run: cargo build --release -p tab
+      - name: the page draws its first frame
+        env:
+          URL: ${{ inputs.url }}
+        run: |
+          google-chrome --headless=new --remote-debugging-port=9222 --user-data-dir="$RUNNER_TEMP/boots" \
+            --use-angle=swiftshader --enable-unsafe-swiftshader --no-first-run about:blank &
+          sleep 5
+          target/release/tab boot "$URL"
+
+  stranger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.96.0"
+      - run: cargo build --release -p tab
+      - name: a stranger's tab joins the public loom
+        env:
+          URL: ${{ inputs.url }}
+          SECONDS_THERE: ${{ inputs.seconds }}
+        run: |
+          google-chrome --headless=new --remote-debugging-port=9222 --user-data-dir="$RUNNER_TEMP/stranger" \
+            --use-angle=swiftshader --enable-unsafe-swiftshader --no-first-run about:blank &
+          sleep 5
+          status=0
+          target/release/tab stranger "$URL" "$SECONDS_THERE" || status=$?
+          echo "tab ended with $status (0: a link opened; 2: none did; 1: a fault)"
+          test "$status" != 1

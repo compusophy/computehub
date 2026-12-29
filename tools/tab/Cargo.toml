@@ -1,0 +1,12 @@
+[package]
+name = "tab"
+description = "Development-only driver of a page in a headless Chrome, over its debugging port: loads a page, sets a line of its storage, presses a key and reads the marks it left. So a runner on another network can be a stranger's tab, and a build can be shown to boot in a real browser. Never shipped."
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
