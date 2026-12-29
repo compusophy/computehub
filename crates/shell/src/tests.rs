@@ -1281,3 +1281,23 @@ fn what_is_typed_under_an_open_menu_reaches_no_app() {
     let _ = (s.k(Escape, ""), s.input(Input::Text("ls".into())));
     assert_eq!(log.take(), [("terminal", E::Text("ls".into()))]);
 }
+
+/// While the person's files are not being kept, the desktop says so under its bar, and no
+/// longer once they are.
+#[test]
+fn the_desktop_says_while_files_are_not_being_kept() {
+    let (mut s, _) = desk();
+    let said = |s: &mut Shell| {
+        let mut list = DrawList::recording();
+        s.draw(&mut list);
+        let runs = &list.sem().unwrap().runs;
+        runs.iter().find(|r| r.text.starts_with("Changes to your files")).map(|r| r.rect)
+    };
+    assert_eq!(said(&mut s), None);
+    s.set_ai(ui::AiStatus { unkept: true, ..ui::AiStatus::default() });
+    let at = said(&mut s).expect("the line under the bar");
+    let bar = home::bar::buttons(s.size.0)[0].0;
+    assert!(at.y >= bar.y + bar.h && at.y < bar.y + bar.h + 40.0, "{at:?}");
+    s.set_ai(ui::AiStatus::default());
+    assert_eq!(said(&mut s), None);
+}

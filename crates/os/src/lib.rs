@@ -351,10 +351,15 @@ impl Desktop {
             ctl.wake_in(ms);
         }
         for _ in 0..2 {
-            let told = self.ai.pump(ctl, shell.kernel_mut()) | self.home.retell();
+            let unkept = self.home.retell();
+            let told = self.ai.pump(ctl, shell.kernel_mut()) | unkept;
             if self.report.retell() | told {
                 let status = self.report.status(self.ai.status());
                 shell.set_ai(ui::AiStatus { unkept: self.home.unkept, ..status });
+            }
+            // (The desktop says it itself, under its bar: a frame, to show or to clear it.)
+            if unkept {
+                ctl.request_frame();
             }
             // The mesh: the asks the AI hub passed on, then what it does now.
             let (asks, now) = (mem::take(&mut self.ai.0.borrow_mut().mesh), ctl.monotonic_ms());

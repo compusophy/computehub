@@ -19,6 +19,8 @@ use crate::desktop::Target;
 const TIP_H: f32 = 24.0;
 const TIP_GAP: f32 = 10.0;
 const TIP_BELOW: f32 = 6.0;
+/// What the desktop says under its bar while the person's files are not being kept.
+const UNKEPT: &str = "Changes to your files are not being saved: Settings, Privacy says why";
 /// How long a working Assistant's dot takes to beat once.
 const BEAT_MS: f64 = 1200.0;
 
@@ -126,6 +128,29 @@ impl Shell {
         let Some(item) = self.tiles.get(i) else { return };
         let look = Look { r, ..self.look(i, item) };
         look.draw_carried(list, &mut self.host.text, theme, &self.grid.inside);
+    }
+
+    /// While the person's files are not being kept (storage full or blocked, another tab has
+    /// them, or what was kept did not read back): a line under the top bar that says so, for as
+    /// long as it is so. Settings says which and what to do; until this, nothing on the desktop
+    /// said it at all, and a reload then lost the changes with no word.
+    pub(crate) fn draw_notice(&mut self, list: &mut DrawList, theme: &Theme) {
+        if !self.host.ai.unkept {
+            return;
+        }
+        let bar = home::bar::buttons(self.size.0).into_iter().next();
+        let y = bar.map_or(0.0, |b| b.0.y + b.0.h) + TIP_BELOW + 6.0;
+        let (text, sw) = (&mut self.host.text, self.size.0);
+        let line = px(text, 1.0);
+        let style = TextStyle::new(FontId::Sans, 12.0, theme.text);
+        let tw = text.measure(UNKEPT, style);
+        let w = (tw + 24.0).round().min(sw - 8.0);
+        let pill = RectF::new(((sw - w) / 2.0).round().max(4.0), y.round(), w, TIP_H);
+        list.shadow_offset(pill, 8.0, 12.0, 4.0, faded(theme.shadow, 0.5));
+        list.fill(pill, 8.0, theme.surface);
+        list.border(pill, 8.0, line, theme.accent);
+        let base = cap_baseline(text, pill.y, TIP_H, style.size);
+        text.draw_text(list, text.snap(pill.x + (w - tw) / 2.0), base, UNKEPT, style);
     }
 
     /// The hovered tile's name above it (the Assistant's while the overlay hides), or the top

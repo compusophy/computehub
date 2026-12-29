@@ -440,6 +440,7 @@ impl Shell {
                 self.draw_folder(list, &theme);
                 self.draw_menu(list, &theme);
                 self.draw_tooltip(list, &theme, now);
+                self.draw_notice(list, &theme);
                 if self.host.text.atlas_generation() == cleared {
                     break;
                 }
