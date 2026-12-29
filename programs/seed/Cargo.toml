@@ -14,6 +14,8 @@ name = "seed"
 [dependencies]
 
 [dev-dependencies]
-# Only to hold the node in the seed to the node in Rust, bit for bit: the counts and the weave.
+# Only to hold the node in the seed to the node in Rust, bit for bit: its counts, its recall
+# and its weave.
+compusophy-recall.workspace = true
 compusophy-tiny.workspace = true
 compusophy-weave.workspace = true

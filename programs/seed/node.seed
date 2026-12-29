@@ -1,9 +1,11 @@
-// The loom's node, in the seed: what its figure is made of, so far its counts and its weave.
+// The loom's node, in the seed: what its figure is made of, its counts, its recall (recall.seed,
+// joined after this) and its weave.
 //
-// It reads, on standard input, the chunks a node learns from and the windows it judges by (each
-// a count, then each one's length and bytes, as 32-bit numbers low byte first) and writes the
-// figure a node keeping no card makes of them: the bits its weave spends on the judged text, given
-// its counts' row before each byte. It writes `bits <the f64's bits> digest <the weave's digest>`;
+// It reads, on standard input, how many rows it reads by (1, its counts' alone; 2, its counts'
+// and its recall's, as the loom's node keeping no card), the chunks it learns from and holds, and
+// the windows it judges by (each a count, then each one's length and bytes, as 32-bit numbers low
+// byte first), and writes the figure it makes of them: the bits its weave spends on the judged
+// text, given its rows before each byte. It writes `bits <the f64's bits> digest <the weave's digest>`;
 // both are what the loom in Rust makes, to the last bit (programs/seed/src/tests.rs holds it).
 // Every operation is one IEEE's basic ones rounds alike everywhere, in the order Rust does it.
 
@@ -743,9 +745,33 @@ fn texts(b: [byte], at: int) -> Texts {
     return Texts { all: out, at: at };
 }
 
+// The chunks given, as bytes: what the recall holds.
+fn chunks_of(b: [byte], at: int) -> [[byte]] {
+    let out = new [[byte]](0);
+    let n = word(b, at);
+    at = at + 4;
+    let i = 0;
+    while i < n {
+        let len = word(b, at);
+        at = at + 4;
+        let c = new [byte](0);
+        let j = 0;
+        while j < len {
+            push(c, b[at + j]);
+            j = j + 1;
+        }
+        at = at + len;
+        push(out, c);
+        i = i + 1;
+    }
+    return out;
+}
+
 fn main() {
     let input = read();
-    let learned = texts(input, 0);
+    // 1: the counts' row alone; 2: the counts' and the recall's (recall.seed), as the loom's node.
+    let rows = word(input, 0);
+    let learned = texts(input, 4);
     let judged = texts(input, learned.at);
     let counts = counts_new();
     let i = 0;
@@ -753,8 +779,15 @@ fn main() {
         count(counts, learned.all[i]);
         i = i + 1;
     }
-    let wv = weave_new(1);
+    let h = Held { chunks: 0 };
+    let r = Reader { tl: 0 };
+    if rows == 2 {
+        h = held_new(chunks_of(input, 4));
+        r = reader_new(h);
+    }
+    let wv = weave_new(rows);
     let row = zeros(257);
+    let given = zeros(rows * 257);
     let least = single(1.0e-9);
     let total = 0.0;
     i = 0;
@@ -765,16 +798,29 @@ fn main() {
             spread(counts, w, j, row);
             let b = 0;
             while b < 257 {
-                if row[b] < least {
-                    row[b] = least;
-                }
+                given[b] = fmax(row[b], least);
                 b = b + 1;
             }
-            chances(wv, row);
+            if rows == 2 {
+                reader_chances(r, h);
+                b = 0;
+                while b < 256 {
+                    given[257 + b] = fmax(single(r.p[b]), least);
+                    b = b + 1;
+                }
+                given[513] = least;
+            }
+            chances(wv, given);
             total = total + came(wv, w[j]);
+            if rows == 2 {
+                reader_came(r, h, w[j], true);
+            }
             j = j + 1;
         }
         weave_end(wv);
+        if rows == 2 {
+            reader_end(r);
+        }
         i = i + 1;
     }
     let out = new [byte](0);

@@ -1,0 +1,2104 @@
+// The loom's recall, in the seed: how a node remembers what it holds (programs/recall, whose
+// notes say what each part is for). Joined after node.seed, one program.
+//
+// Every place of the text held is sorted by the text before it, read backwards, so what followed
+// any run of bytes is one stretch of that array; beside it, small tables of what a run cannot
+// see. Before each byte 34 sights each give a row, and the rows are multiplied, each to a weight
+// learned as it reads (its sums and weights kept in 32-bit floats, as the Rust keeps them). What
+// it gives is what the Rust gives, to the last bit: the same operations in the same order, and
+// the weave's own `ln` and `exp`. Where the Rust keeps something in another shape for speed (its
+// tables, its places packed in three bytes, a cache of long stretches counted) this keeps what
+// those shapes answer, and answers the same.
+
+// ------------------------------------------------------------------------------------ bits
+
+fn imin(a: int, b: int) -> int {
+    if a < b {
+        return a;
+    }
+    return b;
+}
+
+fn imax(a: int, b: int) -> int {
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+// `x` shifted right by `k` (1 to 63) as 64 bits with no sign are.
+fn shr(x: int, k: int) -> int {
+    return (x >> k) & ((1 << (64 - k)) - 1);
+}
+
+// One more thing seen, into a hash.
+fn mix(h: int, v: int) -> int {
+    let x = (h ^ v) * 0x9e37_79b9_7f4a_7c15;
+    return x ^ shr(x, 29);
+}
+
+// A sight as a table keeps it: 32 bits, never 0.
+fn tkey(h: int) -> int {
+    let x = (h ^ shr(h, 31)) * 0xbf58_476d_1ce4_e5b9;
+    let k = shr(x, 32);
+    if k == 0 {
+        return 1;
+    }
+    return k;
+}
+
+fn wordy(b: int) -> bool {
+    return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+}
+
+// ------------------------------------------------------------------------------------ lists
+
+// Lists that are emptied and filled again, in the room they had (nothing is freed).
+struct Ints { a: [int], n: int }
+
+fn ints_new() -> Ints {
+    return Ints { a: new [int](0), n: 0 };
+}
+
+fn iput(l: Ints, x: int) {
+    if l.n < l.a.len {
+        l.a[l.n] = x;
+    } else {
+        push(l.a, x);
+    }
+    l.n = l.n + 1;
+}
+
+// `x` put in at `r`, what was there and after one on.
+fn insert(l: Ints, r: int, x: int) {
+    iput(l, 0);
+    let i = l.n - 1;
+    while i > r {
+        l.a[i] = l.a[i - 1];
+        i = i - 1;
+    }
+    l.a[r] = x;
+}
+
+fn take_out(l: Ints, r: int) {
+    let i = r;
+    while i + 1 < l.n {
+        l.a[i] = l.a[i + 1];
+        i = i + 1;
+    }
+    l.n = l.n - 1;
+}
+
+// Bytes with how often each.
+struct Pairs { b: [int], c: [int], n: int }
+
+fn pairs_new() -> Pairs {
+    return Pairs { b: new [int](0), c: new [int](0), n: 0 };
+}
+
+fn put(l: Pairs, b: int, c: int) {
+    if l.n < l.b.len {
+        l.b[l.n] = b;
+        l.c[l.n] = c;
+    } else {
+        push(l.b, b);
+        push(l.c, c);
+    }
+    l.n = l.n + 1;
+}
+
+// ------------------------------------------------------------------------------------ tables
+
+// What followed each sight (programs/recall/src/store.rs): a sight's key (32 bits) and either the
+// one byte that ever followed with its count (`det`: as long as only one kind came) or the bytes
+// that followed in their order, each with its count, and how often in all.
+
+struct Sight { key: int, det: bool, db: int, dn: int, total: int, b: [int], c: [int], n: int }
+
+struct Store { slots: [int], keys: [int], all: [Sight], used: int }
+
+fn store_new() -> Store {
+    return Store { slots: new [int](1024), keys: new [int](1024), all: new [Sight](0), used: 0 };
+}
+
+// Where `key` is, or the empty place it would go.
+fn splace(s: Store, key: int) -> int {
+    let slots = s.slots;
+    let keys = s.keys;
+    let mask = slots.len - 1;
+    let at = key & mask;
+    while slots[at] != 0 {
+        if keys[at] == key {
+            return at;
+        }
+        at = (at + 1) & mask;
+    }
+    return at;
+}
+
+fn sgrow(s: Store) {
+    let size = s.slots.len * 2;
+    s.slots = new [int](size);
+    s.keys = new [int](size);
+    let i = 0;
+    while i < s.used {
+        let key = s.all[i].key;
+        let at = splace(s, key);
+        s.slots[at] = i + 1;
+        s.keys[at] = key;
+        i = i + 1;
+    }
+}
+
+// The sight `key`, or -1.
+fn sfind(s: Store, key: int) -> int {
+    return s.slots[splace(s, key)] - 1;
+}
+
+// The sight `key`, made (one byte, seen none) if it is new.
+fn sentry(s: Store, key: int) -> Sight {
+    let at = splace(s, key);
+    let x = s.slots[at];
+    if x != 0 {
+        return s.all[x - 1];
+    }
+    if s.used == s.all.len {
+        push(s.all, Sight { key: 0, b: new [int](0), c: new [int](0) });
+    }
+    let e = s.all[s.used];
+    e.key = key;
+    e.det = true;
+    e.db = 0;
+    e.dn = 0;
+    e.total = 0;
+    e.n = 0;
+    s.used = s.used + 1;
+    s.slots[at] = s.used;
+    s.keys[at] = key;
+    if s.used * 2 > s.slots.len {
+        sgrow(s);
+    }
+    return e;
+}
+
+fn epush(e: Sight, b: int, c: int) {
+    if e.n < e.b.len {
+        e.b[e.n] = b;
+        e.c[e.n] = c;
+    } else {
+        push(e.b, b);
+        push(e.c, c);
+    }
+    e.n = e.n + 1;
+}
+
+// `byte` followed the sight `key` once more.
+fn sadd(s: Store, key: int, byte: int) {
+    let e = sentry(s, key);
+    if e.det {
+        if e.dn == 0 {
+            e.db = byte;
+            e.dn = 1;
+        } else if e.db == byte {
+            if e.dn < 8388607 {
+                e.dn = e.dn + 1;
+            }
+        } else {
+            e.det = false;
+            e.total = e.dn + 1;
+            e.n = 0;
+            if e.db < byte {
+                epush(e, e.db, e.dn);
+                epush(e, byte, 1);
+            } else {
+                epush(e, byte, 1);
+                epush(e, e.db, e.dn);
+            }
+        }
+        return;
+    }
+    if e.total < 0xffff_ffff {
+        e.total = e.total + 1;
+    }
+    let j = 0;
+    while j < e.n && e.b[j] < byte {
+        j = j + 1;
+    }
+    if j < e.n && e.b[j] == byte {
+        if e.c[j] < 16777215 {
+            e.c[j] = e.c[j] + 1;
+        }
+        return;
+    }
+    epush(e, 0, 0);
+    let i = e.n - 1;
+    while i > j {
+        e.b[i] = e.b[i - 1];
+        e.c[i] = e.c[i - 1];
+        i = i - 1;
+    }
+    e.b[j] = byte;
+    e.c[j] = 1;
+}
+
+// One `byte` after `key` taken out again.
+fn sremove(s: Store, key: int, byte: int) {
+    let x = sfind(s, key);
+    if x < 0 {
+        return;
+    }
+    let e = s.all[x];
+    if e.det {
+        if e.db == byte && e.dn > 0 {
+            e.dn = e.dn - 1;
+        }
+        return;
+    }
+    let j = 0;
+    while j < e.n && e.b[j] != byte {
+        j = j + 1;
+    }
+    if j == e.n {
+        return;
+    }
+    e.c[j] = e.c[j] - 1;
+    if e.c[j] == 0 {
+        while j + 1 < e.n {
+            e.b[j] = e.b[j + 1];
+            e.c[j] = e.c[j + 1];
+            j = j + 1;
+        }
+        e.n = e.n - 1;
+    }
+    e.total = e.total - 1;
+}
+
+// The bytes that followed `key` with how often, in the bytes' order, onto `out`: how often it
+// was seen in all.
+fn spairs(s: Store, key: int, out: Pairs) -> int {
+    let x = sfind(s, key);
+    if x < 0 {
+        return 0;
+    }
+    let e = s.all[x];
+    if e.det {
+        if e.dn > 0 {
+            put(out, e.db, e.dn);
+        }
+        return e.dn;
+    }
+    let j = 0;
+    while j < e.n {
+        put(out, e.b[j], e.c[j]);
+        j = j + 1;
+    }
+    return e.total;
+}
+
+fn sclear(s: Store) {
+    if s.used == 0 {
+        return;
+    }
+    let i = 0;
+    while i < s.slots.len {
+        s.slots[i] = 0;
+        i = i + 1;
+    }
+    s.used = 0;
+}
+
+// ------------------------------------------------------------------------------------ the scan
+
+// Where a text is being read (programs/recall/src/scan.rs): its words, lines and brackets, and
+// where each began. No place is -1.
+
+struct Scan { at: int, in_word: bool, word: int, word_len: int, prev: int, gap: int, first: int, line: int, above: int, above_len: int, indent: int, indent_above: int, blank: bool, depth: int, quote: bool, comment: bool, tail: int, tail_above: int, marks: int, shape: int, digits: bool, callee: [int], commas: [int], last_word: int, word_start: int, prev_start: int, prev2_start: int, gap_start: int, open_at: [int] }
+
+fn scan_new() -> Scan {
+    let s = Scan { at: 0, callee: new [int](8), commas: new [int](8), open_at: new [int](8) };
+    scan_reset(s);
+    return s;
+}
+
+fn scan_reset(s: Scan) {
+    s.at = 0;
+    s.in_word = false;
+    s.word = 0;
+    s.word_len = 0;
+    s.prev = 0;
+    s.gap = 0;
+    s.first = 0;
+    s.line = 0;
+    s.above = 0;
+    s.above_len = 0;
+    s.indent = 0;
+    s.indent_above = 0;
+    s.blank = true;
+    s.depth = 0;
+    s.quote = false;
+    s.comment = false;
+    s.tail = 0;
+    s.tail_above = 0;
+    s.marks = 0;
+    s.shape = 0;
+    s.digits = false;
+    s.last_word = 0;
+    s.word_start = -1;
+    s.prev_start = -1;
+    s.prev2_start = -1;
+    s.gap_start = 0;
+    let i = 0;
+    while i < 8 {
+        s.callee[i] = 0;
+        s.commas[i] = 0;
+        s.open_at[i] = -1;
+        i = i + 1;
+    }
+}
+
+// The byte at `s.at` of `t` is read.
+fn scan_step(s: Scan, t: [byte]) {
+    let b = int(t[s.at]);
+    if wordy(b) {
+        if !s.in_word {
+            s.in_word = true;
+            s.word = 0x77;
+            s.word_len = 0;
+            s.digits = true;
+            s.word_start = s.at;
+        }
+        s.digits = s.digits && b >= 48 && b <= 57;
+        s.word_len = s.word_len + 1;
+        s.word = mix(s.word, b);
+        s.blank = false;
+        s.tail = b;
+    } else {
+        if s.in_word {
+            s.in_word = false;
+            s.prev = s.word;
+            s.last_word = s.word;
+            if s.first == 0 {
+                s.first = s.word;
+            }
+            s.word = 0;
+            s.word_len = 0;
+            s.gap = 0x99;
+            let kind = 2;
+            if s.digits {
+                kind = 1;
+            }
+            s.shape = mix(s.shape, kind);
+            s.prev2_start = s.prev_start;
+            s.prev_start = s.word_start;
+            s.word_start = -1;
+            s.gap_start = s.at;
+        }
+        s.gap = mix(s.gap, b);
+        if b == 10 {
+            s.above = s.line;
+            s.above_len = s.at - s.line;
+            s.line = s.at + 1;
+            s.first = 0;
+            s.quote = false;
+            s.comment = false;
+            s.indent_above = s.indent;
+            s.indent = 0;
+            s.blank = true;
+            s.tail_above = s.tail;
+            s.tail = 0;
+            s.marks = 0;
+            s.shape = 0;
+        } else if b == 32 || b == 9 {
+            if s.blank {
+                s.indent = s.indent + 1;
+            }
+        } else {
+            s.blank = false;
+            s.tail = b;
+            if !s.comment {
+                bracket(s, t, b);
+            }
+            s.marks = mix(s.marks, b);
+            s.shape = mix(s.shape, b);
+        }
+    }
+    s.at = s.at + 1;
+}
+
+// A mark outside a comment: strings, comments, brackets and commas.
+fn bracket(s: Scan, t: [byte], b: int) {
+    if b == 34 {
+        s.quote = !s.quote;
+    } else if b == 47 {
+        if !s.quote && s.at > 0 && int(t[s.at - 1]) == 47 {
+            s.comment = true;
+        }
+    } else if b == 40 || b == 91 || b == 123 {
+        if !s.quote {
+            s.depth = s.depth + 1;
+            let at = imin(s.depth, 7);
+            if s.at > 0 && wordy(int(t[s.at - 1])) {
+                s.callee[at] = s.last_word;
+            } else {
+                s.callee[at] = b;
+            }
+            s.commas[at] = 0;
+            s.open_at[at] = s.at;
+        }
+    } else if b == 41 || b == 93 || b == 125 {
+        if !s.quote && s.depth > 0 {
+            s.depth = s.depth - 1;
+        }
+    } else if b == 44 {
+        if !s.quote {
+            let at = imin(s.depth, 7);
+            if s.commas[at] < 255 {
+                s.commas[at] = s.commas[at] + 1;
+            }
+        }
+    }
+}
+
+// The word being written, or the run of marks and blanks being written.
+fn tok(s: Scan) -> int {
+    if s.in_word {
+        return mix(1, s.word);
+    }
+    return mix(2, s.gap);
+}
+
+// In a comment, a string or neither, and in a word or not: 6 states.
+fn state(s: Scan) -> int {
+    let a = 0;
+    if s.comment {
+        a = 2;
+    } else if s.quote {
+        a = 1;
+    }
+    let w = 0;
+    if s.in_word {
+        w = 1;
+    }
+    return a * 2 + w;
+}
+
+// ------------------------------------------------------------------------------------ sights
+
+// The sights, in the order their weights are kept. A run: its source (0 all held and the text so
+// far, 1 the text so far) and how far back it looks (n: the last n bytes; -1 the longest held,
+// -2 the word, -3 the word before, -4 the one before that, -5 the line, -6 the line above, -7
+// the bracket open). A table: which (0 the token, 1 the words around it, 2 the line, 3 the line's
+// first word, 4 its marks, 5 the call, 6 the indent, 7 strings and the last bytes, 8 indent and
+// depth, 9 the bytes above, 10 the line's shape), over all held or the text only, and the
+// longest word it is looked at in.
+struct Kinds { run: [bool], src: [int], depth: [int], tab: [int], all: [bool], classes: [int], upto: [int], base: [int] }
+
+fn krun(k: Kinds, src: int, depth: int, classes: int) {
+    push(k.run, true);
+    push(k.src, src);
+    push(k.depth, depth);
+    push(k.tab, 0);
+    push(k.all, false);
+    push(k.classes, classes);
+    push(k.upto, 0xffff_ffff);
+}
+
+fn ktab(k: Kinds, tab: int, all: bool, upto: int) {
+    push(k.run, false);
+    push(k.src, 0);
+    push(k.depth, 0);
+    push(k.tab, tab);
+    push(k.all, all);
+    push(k.classes, 1);
+    push(k.upto, upto);
+}
+
+fn kinds_new() -> Kinds {
+    let k = Kinds { run: new [bool](0), src: new [int](0), depth: new [int](0), tab: new [int](0), all: new [bool](0), classes: new [int](0), upto: new [int](0), base: new [int](0) };
+    krun(k, 0, 1, 1);
+    krun(k, 0, 2, 1);
+    krun(k, 0, 4, 1);
+    krun(k, 0, 6, 1);
+    krun(k, 0, 12, 1);
+    krun(k, 0, 24, 1);
+    krun(k, 0, 48, 1);
+    krun(k, 1, 1, 1);
+    krun(k, 1, 2, 1);
+    krun(k, 1, 4, 1);
+    krun(k, 1, 6, 1);
+    krun(k, 0, -2, 6);
+    krun(k, 0, -3, 6);
+    krun(k, 0, -4, 6);
+    krun(k, 0, -5, 6);
+    krun(k, 0, -6, 6);
+    krun(k, 0, -7, 6);
+    krun(k, 1, -2, 6);
+    krun(k, 1, -3, 6);
+    krun(k, 1, -5, 6);
+    krun(k, 0, -1, 6);
+    krun(k, 1, -1, 6);
+    ktab(k, 0, false, 0xffff_ffff);
+    ktab(k, 1, false, 0xffff_ffff);
+    ktab(k, 2, false, 0xffff_ffff);
+    ktab(k, 3, false, 0xffff_ffff);
+    ktab(k, 4, false, 0xffff_ffff);
+    ktab(k, 5, false, 0xffff_ffff);
+    ktab(k, 6, true, 0xffff_ffff);
+    ktab(k, 7, true, 0xffff_ffff);
+    ktab(k, 5, true, 1);
+    ktab(k, 8, true, 1);
+    ktab(k, 9, true, 1);
+    ktab(k, 10, true, 1);
+    let at = 1;
+    let i = 0;
+    while i < k.run.len {
+        push(k.base, at);
+        at = at + k.classes[i];
+        i = i + 1;
+    }
+    return k;
+}
+
+// What the table sight `k` sees before the byte at `s.at` of `t`.
+fn sight(s: Scan, k: int, t: [byte]) -> int {
+    let at = s.at;
+    if k == 0 {
+        return mix(0x400, tok(s));
+    }
+    if k == 1 {
+        return mix(mix(mix(0x500, s.prev), s.gap), s.word);
+    }
+    if k == 2 {
+        let from = imax(s.line, imax(at - 32, 0));
+        let h = 0xb00;
+        while from < at {
+            h = mix(h, int(t[from]));
+            from = from + 1;
+        }
+        return h;
+    }
+    if k == 3 {
+        return mix(mix(0x700, s.first), tok(s));
+    }
+    if k == 4 {
+        return mix(mix(0x1300, s.marks), tok(s));
+    }
+    if k == 5 {
+        let d = imin(s.depth, 7);
+        let h = 0x1800;
+        if s.depth != 0 {
+            h = mix(mix(0x1801, s.callee[d]), s.commas[d]);
+        }
+        return mix(h, tok(s));
+    }
+    if k == 6 {
+        let h = mix(0xc00, imin(s.indent, 40));
+        h = mix(h, imin(s.indent_above, 40));
+        h = mix(h, s.tail_above);
+        if s.blank {
+            return mix(h, 1);
+        }
+        return mix(mix(h, 2), back(t, at, 1));
+    }
+    if k == 7 {
+        let st = 0;
+        if s.comment {
+            st = 2;
+        }
+        if s.quote {
+            st = st + 1;
+        }
+        let h = mix(0xe00, st);
+        let j = 1;
+        while j <= 3 {
+            h = mix(h, back(t, at, j));
+            j = j + 1;
+        }
+        return h;
+    }
+    if k == 8 {
+        let h = mix(0xf00, imin(s.indent, 31));
+        return mix(mix(h, imin(s.depth, 15)), tok(s));
+    }
+    if k == 9 {
+        let col = at - s.line;
+        return mix(mix(mix(0xd00, above(s, t, col)), above(s, t, col + 1)), back(t, at, 1));
+    }
+    return mix(mix(mix(0x1600, s.first), s.shape), tok(s));
+}
+
+// The byte `j` back from `at`, or 256 before the text.
+fn back(t: [byte], at: int, j: int) -> int {
+    if at >= j {
+        return int(t[at - j]);
+    }
+    return 256;
+}
+
+// The byte above, at column `c` of the line above; 257 where there is none.
+fn above(s: Scan, t: [byte], c: int) -> int {
+    if s.line > 0 && c < s.above_len {
+        return int(t[s.above + c]);
+    }
+    return 257;
+}
+
+// ------------------------------------------------------------------------------------ the index
+
+// The text held, sorted (programs/recall/src/index.rs): the text (a mark before each chunk),
+// which zeros are marks, where each chunk's mark is; its places sorted, the byte at each, every
+// byte's count at each 2,048 places, and where the places after each sign, and each two signs,
+// begin. A sign is a byte, or 256 for a mark.
+struct Index { buf: [byte], mark: [bool], starts: [int], sa: [int], col: [byte], cum: [int], first: [int], sk: [int], sr: [int] }
+
+fn sym(ix: Index, i: int) -> int {
+    let b = int(ix.buf[i]);
+    if b != 0 || !ix.mark[i] {
+        return b;
+    }
+    return 256;
+}
+
+// The order of places `a` and `b` of the text held: by what stands before each, read backwards
+// to its mark or 512 signs; then by where they are.
+fn order_ix(ix: Index, a: int, b: int) -> int {
+    let d = 1;
+    while d <= 512 {
+        let x = sym(ix, a - d);
+        let y = sym(ix, b - d);
+        if x != y {
+            if x < y {
+                return -1;
+            }
+            return 1;
+        }
+        if x == 256 {
+            break;
+        }
+        d = d + 1;
+    }
+    if a < b {
+        return -1;
+    }
+    if a > b {
+        return 1;
+    }
+    return 0;
+}
+
+// The first `n` places of `a` sorted, by merging runs that double.
+fn sort_places(ix: Index, a: [int], n: int) {
+    let src = a;
+    let dst = new [int](n);
+    let width = 1;
+    let swapped = false;
+    while width < n {
+        let lo = 0;
+        while lo < n {
+            let mid = imin(lo + width, n);
+            let hi = imin(lo + 2 * width, n);
+            let i = lo;
+            let j = mid;
+            let o = lo;
+            while o < hi {
+                if j >= hi || (i < mid && order_ix(ix, src[i], src[j]) < 0) {
+                    dst[o] = src[i];
+                    i = i + 1;
+                } else {
+                    dst[o] = src[j];
+                    j = j + 1;
+                }
+                o = o + 1;
+            }
+            lo = hi;
+        }
+        let t = src;
+        src = dst;
+        dst = t;
+        swapped = !swapped;
+        width = width * 2;
+    }
+    if swapped {
+        let i = 0;
+        while i < n {
+            a[i] = src[i];
+            i = i + 1;
+        }
+    }
+}
+
+// The index of `chunks`, but those that would take it past 15,728,640 bytes.
+fn index_new(chunks: [[byte]]) -> Index {
+    let ix = Index { buf: new [byte](0), mark: new [bool](0), starts: new [int](0), sa: new [int](0), col: new [byte](0), cum: new [int](0), first: new [int](0), sk: new [int](0), sr: new [int](0) };
+    let i = 0;
+    while i < chunks.len {
+        let c = chunks[i];
+        if ix.buf.len + 1 + c.len <= 15728640 {
+            let at = ix.buf.len;
+            push(ix.starts, at);
+            push(ix.buf, byte(0));
+            push(ix.mark, true);
+            let j = 0;
+            while j < c.len {
+                push(ix.buf, c[j]);
+                push(ix.mark, false);
+                push(ix.sa, at + 1 + j);
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    let n = ix.sa.len;
+    sort_places(ix, ix.sa, n);
+    let r = 0;
+    while r < n {
+        push(ix.col, ix.buf[ix.sa[r]]);
+        r = r + 1;
+    }
+    let run = new [int](256);
+    let x = 0;
+    while x < 256 {
+        push(ix.cum, 0);
+        x = x + 1;
+    }
+    let from = 0;
+    while from + 2048 <= n {
+        r = from;
+        while r < from + 2048 {
+            let b = int(ix.col[r]);
+            run[b] = run[b] + 1;
+            r = r + 1;
+        }
+        x = 0;
+        while x < 256 {
+            push(ix.cum, run[x]);
+            x = x + 1;
+        }
+        from = from + 2048;
+    }
+    let last = -1;
+    r = 0;
+    while r < n {
+        let p = ix.sa[r];
+        let a = sym(ix, p - 1);
+        while ix.first.len <= a {
+            push(ix.first, r);
+        }
+        if a != 256 {
+            let key = a * 257 + sym(ix, p - 2);
+            if key != last {
+                push(ix.sk, key);
+                push(ix.sr, r);
+                last = key;
+            }
+        }
+        r = r + 1;
+    }
+    while ix.first.len < 258 {
+        push(ix.first, n);
+    }
+    return ix;
+}
+
+fn chunks_held(ix: Index) -> int {
+    return ix.starts.len;
+}
+
+// Where chunk `i` ends.
+fn chunk_end(ix: Index, i: int) -> int {
+    if i + 1 < ix.starts.len {
+        return ix.starts[i + 1];
+    }
+    return ix.buf.len;
+}
+
+fn chunk(ix: Index, i: int) -> [byte] {
+    let out = new [byte](0);
+    let p = ix.starts[i] + 1;
+    let end = chunk_end(ix, i);
+    while p < end {
+        push(out, ix.buf[p]);
+        p = p + 1;
+    }
+    return out;
+}
+
+// ------------------------------------------------------------------------------------ here
+
+// Where a text being read stands. A text never seen comes after all that is held (its mark at
+// the end of the held text, its bytes after); a chunk held read again as if never seen is read
+// where it is, its places not read yet kept apart. For each run's length, the stretches after
+// it: of the places held, of this text's read, of its not read yet; past those, the one place
+// left, matching up to `deep` bytes.
+struct Here { text: [byte], tn: int, past: Ints, future: Ints, start: int, q: int, again: bool, ah0: Ints, ah1: Ints, ap0: Ints, ap1: Ints, af0: Ints, af1: Ints, lone: bool, lp: int, lown: bool, deep: int, acc: [int], touched: Ints, all: [int], r0: int, r1: int }
+
+fn here_new() -> Here {
+    return Here { text: new [byte](0), past: ints_new(), future: ints_new(), ah0: ints_new(), ah1: ints_new(), ap0: ints_new(), ap1: ints_new(), af0: ints_new(), af1: ints_new(), acc: new [int](256), touched: ints_new(), all: new [int](256) };
+}
+
+fn here_end(h: Here) {
+    h.tn = 0;
+    h.past.n = 0;
+    h.future.n = 0;
+    h.again = false;
+    h.ah0.n = 0;
+    h.ah1.n = 0;
+    h.ap0.n = 0;
+    h.ap1.n = 0;
+    h.af0.n = 0;
+    h.af1.n = 0;
+    h.lone = false;
+    h.deep = 0;
+}
+
+fn here_begin(h: Here, ix: Index) {
+    here_end(h);
+    h.start = ix.buf.len;
+    h.q = h.start + 1;
+}
+
+fn here_again(h: Here, ix: Index, i: int) {
+    here_end(h);
+    h.again = true;
+    h.start = ix.starts[i];
+    h.q = h.start + 1;
+    let p = h.q;
+    let end = chunk_end(ix, i);
+    while p < end {
+        iput(h.future, p);
+        p = p + 1;
+    }
+    sort_places(ix, h.future.a, h.future.n);
+}
+
+// The sign at place `i`: of the text held, or of the text never seen after it.
+fn hsign(h: Here, ix: Index, i: int) -> int {
+    let n = ix.buf.len;
+    if i < n {
+        return sym(ix, i);
+    }
+    if i == n {
+        return 256;
+    }
+    return int(h.text[i - n - 1]);
+}
+
+fn hbyte(h: Here, ix: Index, p: int) -> int {
+    let n = ix.buf.len;
+    if p < n {
+        return int(ix.buf[p]);
+    }
+    return int(h.text[p - n - 1]);
+}
+
+// Of the places `lo` to `hi` of `arr`, all with the same `d - 1` signs before them, those with
+// the sign `c` the `d`th back: into `r0` and `r1`.
+fn narrow(h: Here, ix: Index, arr: [int], lo: int, hi: int, d: int, c: int) {
+    h.r0 = lo;
+    h.r1 = hi;
+    if lo == hi {
+        return;
+    }
+    if hi - lo == 1 {
+        if hsign(h, ix, arr[lo] - d) != c {
+            h.r1 = lo;
+        }
+        return;
+    }
+    let a = lo;
+    let b = hi;
+    while a < b {
+        let m = (a + b) >> 1;
+        if hsign(h, ix, arr[m] - d) < c {
+            a = m + 1;
+        } else {
+            b = m;
+        }
+    }
+    h.r0 = a;
+    b = hi;
+    while a < b {
+        let m = (a + b) >> 1;
+        if hsign(h, ix, arr[m] - d) <= c {
+            a = m + 1;
+        } else {
+            b = m;
+        }
+    }
+    h.r1 = a;
+}
+
+// The stretch of the places after the two signs `a` (the last) and `b`: into `r0` and `r1`.
+fn after_two(h: Here, ix: Index, a: int, b: int) {
+    let key = a * 257 + b;
+    let lo = 0;
+    let hi = ix.sk.len;
+    while lo < hi {
+        let m = (lo + hi) >> 1;
+        if ix.sk[m] < key {
+            lo = m + 1;
+        } else {
+            hi = m;
+        }
+    }
+    h.r0 = 0;
+    h.r1 = 0;
+    if lo < ix.sk.len && ix.sk[lo] == key {
+        let end = ix.first[a + 1];
+        if lo + 1 < ix.sk.len {
+            end = imin(ix.sr[lo + 1], end);
+        }
+        h.r0 = ix.sr[lo];
+        h.r1 = end;
+    }
+}
+
+// The places held after a run, all told.
+fn held_of(h: Here, i: int) -> int {
+    let own = h.ap1.a[i] - h.ap0.a[i];
+    if h.again {
+        own = 0;
+    }
+    return h.ah1.a[i] - h.ah0.a[i] + own - (h.af1.a[i] - h.af0.a[i]);
+}
+
+// The one place of run `i` that is held, and whether it is of this text: into `lp`, `lown`.
+fn one(h: Here, ix: Index, i: int) {
+    if !h.again && h.ap1.a[i] - h.ap0.a[i] == 1 {
+        h.lp = h.past.a[h.ap0.a[i]];
+        h.lown = true;
+        return;
+    }
+    let end = h.q + h.future.n;
+    let r = h.ah0.a[i];
+    let found = -1;
+    while r < h.ah1.a[i] && found < 0 {
+        let p = ix.sa[r];
+        if !(h.again && p >= h.q && p < end) {
+            found = p;
+        }
+        r = r + 1;
+    }
+    if found < 0 {
+        found = ix.sa[h.ah0.a[i]];
+    }
+    h.lp = found;
+    h.lown = h.again && found > h.start && found < h.q;
+}
+
+// Finds the stretches for every length of run before the place about to come.
+fn locate(h: Here, ix: Index) {
+    let q = h.q;
+    let most = imin(q - h.start, 512);
+    h.ah0.n = 0;
+    h.ah1.n = 0;
+    h.ap0.n = 0;
+    h.ap1.n = 0;
+    h.af0.n = 0;
+    h.af1.n = 0;
+    h.lone = false;
+    let x0 = 0;
+    let x1 = ix.sa.len;
+    let y0 = 0;
+    let y1 = h.past.n;
+    let z0 = 0;
+    let z1 = h.future.n;
+    let d = 0;
+    while d < most {
+        d = d + 1;
+        let c = hsign(h, ix, q - d);
+        if d == 1 {
+            x0 = ix.first[c];
+            x1 = ix.first[c + 1];
+        } else if d == 2 {
+            after_two(h, ix, hsign(h, ix, q - 1), c);
+            x0 = h.r0;
+            x1 = h.r1;
+        } else {
+            narrow(h, ix, ix.sa, x0, x1, d, c);
+            x0 = h.r0;
+            x1 = h.r1;
+        }
+        narrow(h, ix, h.past.a, y0, y1, d, c);
+        y0 = h.r0;
+        y1 = h.r1;
+        narrow(h, ix, h.future.a, z0, z1, d, c);
+        z0 = h.r0;
+        z1 = h.r1;
+        let own = y1 - y0;
+        if h.again {
+            own = 0;
+        }
+        let left = x1 - x0 + own - (z1 - z0);
+        if left == 0 {
+            d = d - 1;
+            break;
+        }
+        iput(h.ah0, x0);
+        iput(h.ah1, x1);
+        iput(h.ap0, y0);
+        iput(h.ap1, y1);
+        iput(h.af0, z0);
+        iput(h.af1, z1);
+        if left == 1 {
+            // One place left: it is followed back byte by byte.
+            one(h, ix, h.ah0.n - 1);
+            h.lone = true;
+            let p = h.lp;
+            while d < most && hsign(h, ix, p - d - 1) == hsign(h, ix, q - d - 1) {
+                d = d + 1;
+                if hsign(h, ix, q - d) == 256 {
+                    break;
+                }
+            }
+            break;
+        }
+    }
+    h.deep = d;
+}
+
+// How long the longest run before the place about to come is that `src` holds a place after.
+fn longest(h: Here, src: int) -> int {
+    if h.lone && (src == 0 || h.lown) {
+        return h.deep;
+    }
+    let d = h.ah0.n;
+    while d > 0 && !has(h, d - 1, src) {
+        d = d - 1;
+    }
+    return d;
+}
+
+fn has(h: Here, i: int, src: int) -> bool {
+    let past = h.ap1.a[i] - h.ap0.a[i];
+    if src == 1 {
+        return past > 0;
+    }
+    if h.again {
+        past = 0;
+    }
+    return h.ah1.a[i] - h.ah0.a[i] + past > h.af1.a[i] - h.af0.a[i];
+}
+
+fn touch(h: Here, b: int, n: int) {
+    if h.acc[b] == 0 {
+        iput(h.touched, b);
+    }
+    h.acc[b] = h.acc[b] + n;
+}
+
+// Adds the bytes at the held places `lo` to `hi` to `acc`: a long stretch from the blocks' counts
+// and the bytes at its two ends.
+fn add_held(h: Here, ix: Index, lo: int, hi: int) {
+    let col = ix.col;
+    if hi - lo < 4096 {
+        let r = lo;
+        while r < hi {
+            touch(h, int(col[r]), 1);
+            r = r + 1;
+        }
+        return;
+    }
+    let bl = (lo + 2047) >> 11;
+    let bh = hi >> 11;
+    let all = h.all;
+    let x = 0;
+    while x < 256 {
+        all[x] = ix.cum[bh * 256 + x] - ix.cum[bl * 256 + x];
+        x = x + 1;
+    }
+    let r = lo;
+    while r < bl * 2048 {
+        let b = int(col[r]);
+        all[b] = all[b] + 1;
+        r = r + 1;
+    }
+    r = bh * 2048;
+    while r < hi {
+        let b = int(col[r]);
+        all[b] = all[b] + 1;
+        r = r + 1;
+    }
+    x = 0;
+    while x < 256 {
+        if all[x] > 0 {
+            touch(h, x, all[x]);
+        }
+        x = x + 1;
+    }
+}
+
+// What followed the last `d` bytes in `src`: each byte with how often, in the bytes' order, onto
+// `out`; how often in all.
+fn hist(h: Here, ix: Index, d: int, src: int, out: Pairs) -> int {
+    if d == 0 || d > h.deep {
+        return 0;
+    }
+    if d > h.ah0.n {
+        if !h.lone || (src == 1 && !h.lown) {
+            return 0;
+        }
+        put(out, hbyte(h, ix, h.lp), 1);
+        return 1;
+    }
+    let i = d - 1;
+    if src == 0 {
+        add_held(h, ix, h.ah0.a[i], h.ah1.a[i]);
+    }
+    if src == 1 || !h.again {
+        let k = h.ap0.a[i];
+        while k < h.ap1.a[i] {
+            touch(h, hbyte(h, ix, h.past.a[k]), 1);
+            k = k + 1;
+        }
+    }
+    if h.again && src == 0 {
+        let k = h.af0.a[i];
+        while k < h.af1.a[i] {
+            let b = int(ix.buf[h.future.a[k]]);
+            h.acc[b] = h.acc[b] - 1;
+            k = k + 1;
+        }
+    }
+    let t = h.touched;
+    let j = 1;
+    while j < t.n {
+        let v = t.a[j];
+        let m = j - 1;
+        while m >= 0 && t.a[m] > v {
+            t.a[m + 1] = t.a[m];
+            m = m - 1;
+        }
+        t.a[m + 1] = v;
+        j = j + 1;
+    }
+    let n = 0;
+    j = 0;
+    while j < t.n {
+        let b = t.a[j];
+        let c = h.acc[b];
+        if c > 0 {
+            put(out, b, c);
+            n = n + c;
+        }
+        h.acc[b] = 0;
+        j = j + 1;
+    }
+    t.n = 0;
+    return n;
+}
+
+fn order_here(h: Here, ix: Index, a: int, b: int) -> int {
+    let d = 1;
+    while d <= 512 {
+        let x = hsign(h, ix, a - d);
+        let y = hsign(h, ix, b - d);
+        if x != y {
+            if x < y {
+                return -1;
+            }
+            return 1;
+        }
+        if x == 256 {
+            break;
+        }
+        d = d + 1;
+    }
+    if a < b {
+        return -1;
+    }
+    if a > b {
+        return 1;
+    }
+    return 0;
+}
+
+// Where the place `p` goes among `l`, sorted.
+fn rank(h: Here, ix: Index, l: Ints, p: int) -> int {
+    let lo = 0;
+    let hi = l.n;
+    while lo < hi {
+        let m = (lo + hi) >> 1;
+        if order_here(h, ix, l.a[m], p) < 0 {
+            lo = m + 1;
+        } else {
+            hi = m;
+        }
+    }
+    return lo;
+}
+
+// The byte that came at the place just looked at, in a text never seen; its place is among those
+// a later run may match only if it was `given`.
+fn here_push(h: Here, ix: Index, b: int, given: bool) {
+    let q = h.q;
+    if h.tn < h.text.len {
+        h.text[h.tn] = byte(b);
+    } else {
+        push(h.text, byte(b));
+    }
+    h.tn = h.tn + 1;
+    if given {
+        insert(h.past, rank(h, ix, h.past, q), q);
+    }
+    h.q = q + 1;
+}
+
+// The place just looked at, in a chunk held read again, is read.
+fn here_step(h: Here, ix: Index) {
+    let q = h.q;
+    take_out(h.future, rank(h, ix, h.future, q));
+    insert(h.past, rank(h, ix, h.past, q), q);
+    h.q = q + 1;
+}
+
+// ------------------------------------------------------------------------------------ weights
+
+// Each row's weight in each bucket and in each state of each chooser, the sums of their squared
+// slopes, and how often each sight's guess of a byte never seen was given and how often it came:
+// all as 32-bit floats. 180 rows; 84 buckets; 53 states; 35 by 405 guesses.
+struct Weights { wa: [float], ws: [float], ga: [float], gs: [float], e0: [float], e1: [float] }
+
+fn filled(n: int, x: float) -> [float] {
+    let out = new [float](n);
+    let i = 0;
+    while i < n {
+        out[i] = x;
+        i = i + 1;
+    }
+    return out;
+}
+
+fn copied(a: [float]) -> [float] {
+    let out = new [float](a.len);
+    let i = 0;
+    while i < a.len {
+        out[i] = a[i];
+        i = i + 1;
+    }
+    return out;
+}
+
+fn weights_new() -> Weights {
+    return Weights { wa: filled(15120, single(0.2)), ws: new [float](9540), ga: new [float](15120), gs: new [float](9540), e0: new [float](14175), e1: new [float](14175) };
+}
+
+fn weights_copy(w: Weights) -> Weights {
+    return Weights { wa: copied(w.wa), ws: copied(w.ws), ga: copied(w.ga), gs: copied(w.gs), e0: copied(w.e0), e1: copied(w.e1) };
+}
+
+// Buckets: how often a sight was seen (n) and how many kinds of byte followed it (m).
+fn en(n: int) -> int {
+    if n <= 1 {
+        return 0;
+    }
+    if n <= 4 {
+        return n - 1;
+    }
+    if n <= 6 {
+        return 4;
+    }
+    if n <= 8 {
+        return 5;
+    }
+    if n <= 12 {
+        return 6;
+    }
+    if n <= 16 {
+        return 7;
+    }
+    if n <= 24 {
+        return 8;
+    }
+    if n <= 32 {
+        return 9;
+    }
+    if n <= 64 {
+        return 10;
+    }
+    if n <= 128 {
+        return 11;
+    }
+    if n <= 256 {
+        return 12;
+    }
+    if n <= 1024 {
+        return 13;
+    }
+    return 14;
+}
+
+fn em(m: int) -> int {
+    if m <= 1 {
+        return 0;
+    }
+    if m <= 4 {
+        return m - 1;
+    }
+    if m <= 6 {
+        return 4;
+    }
+    if m <= 9 {
+        return 5;
+    }
+    if m <= 14 {
+        return 6;
+    }
+    if m <= 22 {
+        return 7;
+    }
+    return 8;
+}
+
+fn wn(n: int) -> int {
+    if n <= 1 {
+        return 0;
+    }
+    if n == 2 {
+        return 1;
+    }
+    if n <= 4 {
+        return 2;
+    }
+    if n <= 8 {
+        return 3;
+    }
+    if n <= 16 {
+        return 4;
+    }
+    if n <= 64 {
+        return 5;
+    }
+    return 6;
+}
+
+fn wm(m: int) -> int {
+    if m <= 1 {
+        return 0;
+    }
+    if m == 2 {
+        return 1;
+    }
+    if m <= 4 {
+        return 2;
+    }
+    return 3;
+}
+
+// The set of weights a run of `d` bytes is weighed by.
+fn dclass(d: int, classes: int) -> int {
+    if classes != 6 || d <= 2 {
+        return 0;
+    }
+    if d <= 4 {
+        return 1;
+    }
+    if d <= 8 {
+        return 2;
+    }
+    if d <= 16 {
+        return 3;
+    }
+    if d <= 32 {
+        return 4;
+    }
+    return 5;
+}
+
+// ------------------------------------------------------------------------------------ held
+
+// All that is held: the index, the tables counted over it, the counts of its bytes and what
+// they give, and the weights learned by reading some of it again.
+struct Held { k: Kinds, ix: Index, tape: Store, c0: [int], chunks: int, l0: [float], p0: [float], lp0: [float], lnint: [float], start: Weights, scan: Scan }
+
+fn held_new(chunks: [[byte]]) -> Held {
+    let h = Held { k: kinds_new(), ix: index_new(chunks), tape: store_new(), c0: new [int](256), chunks: 0, l0: new [float](256), p0: new [float](256), lp0: new [float](256), lnint: new [float](4096), start: weights_new(), scan: scan_new() };
+    let i = 0;
+    while i < 4096 {
+        h.lnint[i] = ln(float(imax(i, 1)));
+        i = i + 1;
+    }
+    let n = chunks_held(h.ix);
+    let all = 0;
+    i = 0;
+    while i < n {
+        let c = chunk(h.ix, i);
+        all = all + c.len;
+        held_count(h, c, true);
+        i = i + 1;
+    }
+    refresh(h);
+    // The weights, learned by reading about 65,536 bytes of it again, each chunk as if never seen.
+    let r = reader_new(h);
+    let every = imax(all / 65536, 1);
+    i = 0;
+    while i < n {
+        let c = chunk(h.ix, i);
+        held_count(h, c, false);
+        refresh(h);
+        reader_again(r, h, i);
+        let j = 0;
+        while j < c.len {
+            reader_came(r, h, int(c[j]), true);
+            j = j + 1;
+        }
+        reader_end(r);
+        held_count(h, c, true);
+        refresh(h);
+        i = i + every;
+    }
+    h.start = r.w;
+    return h;
+}
+
+// Counts `c` into the counts of bytes and the tables over all held, or takes it out.
+fn held_count(h: Held, c: [byte], add: bool) {
+    let k = h.k;
+    let s = h.scan;
+    scan_reset(s);
+    let j = 0;
+    while j < c.len {
+        let b = int(c[j]);
+        let i = 22;
+        while i < 34 {
+            if k.all[i] && s.word_len <= k.upto[i] {
+                let key = tkey(sight(s, k.tab[i], c));
+                if add {
+                    sadd(h.tape, key, b);
+                } else {
+                    sremove(h.tape, key, b);
+                }
+            }
+            i = i + 1;
+        }
+        if add {
+            h.c0[b] = h.c0[b] + 1;
+        } else if h.c0[b] > 0 {
+            h.c0[b] = h.c0[b] - 1;
+        }
+        scan_step(s, c);
+        j = j + 1;
+    }
+    if add {
+        h.chunks = h.chunks + 1;
+    } else if h.chunks > 0 {
+        h.chunks = h.chunks - 1;
+    }
+}
+
+// The counts' rows, from the counts.
+fn refresh(h: Held) {
+    let counted = unbits(0x8000_0000_0000_0000);
+    let kinds = 0;
+    let x = 0;
+    while x < 256 {
+        counted = counted + float(h.c0[x]);
+        if h.c0[x] > 0 {
+            kinds = kinds + 1;
+        }
+        x = x + 1;
+    }
+    let n = counted + 0.5 * 256.0;
+    x = 0;
+    while x < 256 {
+        h.l0[x] = ln((float(h.c0[x]) + 0.5) / n);
+        x = x + 1;
+    }
+    // The blend's shortest order, as the counts' spread has it: every byte counted and one end
+    // token a text, over 257 tokens.
+    let total = counted + float(h.chunks);
+    let kf = float(kinds) + float(imin(h.chunks, 1));
+    let all = fmax(total + kf, 1.0);
+    x = 0;
+    while x < 256 {
+        if total > 0.0 {
+            h.p0[x] = kf / all / 257.0 + float(h.c0[x]) / all;
+        } else {
+            h.p0[x] = 1.0 / 257.0;
+        }
+        h.lp0[x] = ln(h.p0[x]);
+        x = x + 1;
+    }
+}
+
+fn ln_of(h: Held, c: float) -> float {
+    let i = int(c);
+    if float(i) == c && i < 4096 {
+        return h.lnint[i];
+    }
+    return ln(c);
+}
+
+// ------------------------------------------------------------------------------------ reading
+
+// One reading: its weights, where the text stands, and room for the byte about to come.
+struct Reader { w: Weights, here: Here, near: Store, more: Store, scan: Scan, text: [byte], tl: int, begun: bool, again: bool, given: bool, lists: Pairs, spare: Pairs, ours: Pairs, md: Ints, ms: Ints, mf: Ints, mt: Ints, mn: Ints, hn: [int], hf: [int], ht: [int], hrel: [int], hrow: [int], hdep: [int], kk: Ints, ka: Ints, ord: Ints, arow: Ints, awb: Ints, aeb: Ints, afrom: Ints, ato: Ints, db: Ints, dd: [float], sel: [int], pr0: [float], lr0: [float], ex: [float], touched: Ints, p: [float], s: [float], rn: int, rfrom: int, rto: int, parts: [float], invs: [float], froms: [int], tos: [int] }
+
+fn reader_new(h: Held) -> Reader {
+    return Reader { w: weights_copy(h.start), here: here_new(), near: store_new(), more: store_new(), scan: scan_new(), text: new [byte](0), lists: pairs_new(), spare: pairs_new(), ours: pairs_new(), md: ints_new(), ms: ints_new(), mf: ints_new(), mt: ints_new(), mn: ints_new(), hn: new [int](34), hf: new [int](34), ht: new [int](34), hrel: new [int](34), hrow: new [int](34), hdep: new [int](34), kk: ints_new(), ka: ints_new(), ord: ints_new(), arow: ints_new(), awb: ints_new(), aeb: ints_new(), afrom: ints_new(), ato: ints_new(), db: ints_new(), dd: new [float](0), sel: new [int](6), pr0: new [float](256), lr0: new [float](256), ex: new [float](256), touched: ints_new(), p: new [float](256), s: new [float](256), parts: new [float](2), invs: new [float](2), froms: new [int](2), tos: new [int](2) };
+}
+
+fn reader_again(r: Reader, h: Held, i: int) {
+    reader_end(r);
+    here_again(r.here, h.ix, i);
+    r.begun = true;
+    r.again = true;
+}
+
+fn reader_end(r: Reader) {
+    here_end(r.here);
+    sclear(r.near);
+    sclear(r.more);
+    scan_reset(r.scan);
+    r.tl = 0;
+    r.begun = false;
+    r.again = false;
+    r.given = false;
+}
+
+// What followed the last `d` bytes in `src`, onto the lists (once for each `d` and `src`): how
+// often in all, and where, into `rn`, `rfrom`, `rto`.
+fn look(r: Reader, h: Held, d: int, src: int) {
+    r.rn = 0;
+    r.rfrom = 0;
+    r.rto = 0;
+    if d == 0 || d > r.here.deep {
+        return;
+    }
+    let j = 0;
+    while j < r.md.n {
+        if r.md.a[j] == d && r.ms.a[j] == src {
+            r.rn = r.mn.a[j];
+            r.rfrom = r.mf.a[j];
+            r.rto = r.mt.a[j];
+            return;
+        }
+        j = j + 1;
+    }
+    r.rfrom = r.lists.n;
+    r.rn = hist(r.here, h.ix, d, src, r.lists);
+    r.rto = r.lists.n;
+    iput(r.md, d);
+    iput(r.ms, src);
+    iput(r.mf, r.rfrom);
+    iput(r.mt, r.rto);
+    iput(r.mn, r.rn);
+}
+
+// What followed the sight `key` in its table, onto the lists: over all held (with this text's
+// part), or in this text only.
+fn tabled(r: Reader, h: Held, key: int, all: bool) -> int {
+    if !all {
+        return spairs(r.near, key, r.lists);
+    }
+    let l = r.lists;
+    let from = l.n;
+    let n = spairs(h.tape, key, l);
+    if r.more.used == 0 {
+        return n;
+    }
+    let sp = r.spare;
+    sp.n = 0;
+    n = n + spairs(r.more, key, sp);
+    if sp.n == 0 {
+        return n;
+    }
+    // Both in the bytes' order: merged, each byte once.
+    let o = r.ours;
+    o.n = 0;
+    let j = from;
+    while j < l.n {
+        put(o, l.b[j], l.c[j]);
+        j = j + 1;
+    }
+    l.n = from;
+    let i = 0;
+    j = 0;
+    while i < o.n || j < sp.n {
+        if i < o.n && j < sp.n && o.b[i] == sp.b[j] {
+            put(l, o.b[i], o.c[i] + sp.c[j]);
+            i = i + 1;
+            j = j + 1;
+        } else if i < o.n && (j >= sp.n || o.b[i] < sp.b[j]) {
+            put(l, o.b[i], o.c[i]);
+            i = i + 1;
+        } else {
+            put(l, sp.b[j], sp.c[j]);
+            j = j + 1;
+        }
+    }
+    return n;
+}
+
+// How far back `depth` looks, where the text stands.
+fn reach(r: Reader, src: int, depth: int) -> int {
+    let at = r.tl;
+    let s = r.scan;
+    let d = 0;
+    if depth > 0 {
+        d = depth;
+    } else if depth == -1 {
+        d = longest(r.here, src);
+    } else if depth == -2 {
+        if s.in_word {
+            d = from_back(at, s.word_start);
+        } else {
+            d = from_back(at, s.gap_start);
+        }
+    } else if depth == -3 {
+        d = from_back(at, s.prev_start);
+    } else if depth == -4 {
+        d = from_back(at, s.prev2_start);
+    } else if depth == -5 {
+        d = from_back(at, s.line);
+    } else if depth == -6 {
+        if s.line > 0 {
+            d = from_back(at, s.above);
+        }
+    } else {
+        let o = s.open_at[imin(s.depth, 7)];
+        if s.depth != 0 && o != -1 {
+            // With the word before the bracket, if one stands there.
+            let from = o;
+            while from > 0 && wordy(int(r.text[from - 1])) && o - from < 24 {
+                from = from - 1;
+            }
+            d = from_back(at, from);
+        }
+    }
+    return imin(d, at + 1);
+}
+
+fn from_back(at: int, from: int) -> int {
+    if from == -1 {
+        return 0;
+    }
+    return at - from + 1;
+}
+
+// Looks every sight up, where the text stands.
+fn gather(r: Reader, h: Held) {
+    let k = h.k;
+    locate(r.here, h.ix);
+    r.lists.n = 0;
+    r.md.n = 0;
+    r.ms.n = 0;
+    r.mf.n = 0;
+    r.mt.n = 0;
+    r.mn.n = 0;
+    r.kk.n = 0;
+    r.ka.n = 0;
+    let i = 0;
+    while i < 34 {
+        let n = 0;
+        let from = 0;
+        let to = 0;
+        let d = 0;
+        if k.run[i] {
+            d = reach(r, k.src[i], k.depth[i]);
+            look(r, h, d, k.src[i]);
+            n = r.rn;
+            from = r.rfrom;
+            to = r.rto;
+        } else {
+            from = r.lists.n;
+            let all = 0;
+            if k.all[i] {
+                all = 1;
+            }
+            if r.scan.word_len > k.upto[i] {
+                iput(r.kk, 0);
+                iput(r.ka, all);
+            } else {
+                let key = tkey(sight(r.scan, k.tab[i], r.text));
+                iput(r.kk, key);
+                iput(r.ka, all);
+                n = tabled(r, h, key, k.all[i]);
+            }
+            to = r.lists.n;
+        }
+        r.hn[i] = n;
+        r.hf[i] = from;
+        r.ht[i] = to;
+        r.hrel[i] = 0;
+        r.hrow[i] = k.base[i] + dclass(d, k.classes[i]);
+        r.hdep[i] = d;
+        i = i + 1;
+    }
+    blend(r, h);
+    // The runs of each source, shortest first: how each stands to the next longer one.
+    let src = 0;
+    while src < 2 {
+        let o = r.ord;
+        o.n = 0;
+        i = 0;
+        while i < 34 {
+            if k.run[i] && k.src[i] == src && r.hn[i] > 0 {
+                iput(o, i);
+            }
+            i = i + 1;
+        }
+        let j = 1;
+        while j < o.n {
+            let v = o.a[j];
+            let m = j - 1;
+            while m >= 0 && (r.hdep[o.a[m]] > r.hdep[v] || (r.hdep[o.a[m]] == r.hdep[v] && o.a[m] > v)) {
+                o.a[m + 1] = o.a[m];
+                m = m - 1;
+            }
+            o.a[m + 1] = v;
+            j = j + 1;
+        }
+        j = 1;
+        while j < o.n {
+            let a = o.a[j - 1];
+            let up = o.a[j];
+            if r.hn[up] >= r.hn[a] {
+                r.hrel[a] = 2;
+            } else {
+                r.hrel[a] = 1;
+            }
+            j = j + 1;
+        }
+        src = src + 1;
+    }
+    let s = r.scan;
+    let seen = 0;
+    i = 0;
+    while i < 7 {
+        if r.hn[i] > 0 {
+            seen = seen + 1;
+        }
+        i = i + 1;
+    }
+    r.sel[0] = seen;
+    seen = 0;
+    while i < 11 {
+        if r.hn[i] > 0 {
+            seen = seen + 1;
+        }
+        i = i + 1;
+    }
+    r.sel[1] = seen;
+    r.sel[2] = state(s);
+    r.sel[3] = 0;
+    if s.first != 0 {
+        r.sel[3] = 1 + (shr(s.first, 40) & 15);
+    }
+    r.sel[4] = imin(s.word_len, 6);
+    let last = 0;
+    if r.tl > 0 {
+        let b = int(r.text[r.tl - 1]);
+        if (b >= 97 && b <= 122) || b == 95 {
+            last = 1;
+        } else if b >= 65 && b <= 90 {
+            last = 2;
+        } else if b >= 48 && b <= 57 {
+            last = 3;
+        } else if b == 32 || b == 9 {
+            last = 4;
+        } else if b == 10 {
+            last = 5;
+        } else if b == 34 {
+            last = 6;
+        } else if b == 40 || b == 91 || b == 123 {
+            last = 7;
+        } else if b == 41 || b == 93 || b == 125 {
+            last = 8;
+        } else {
+            last = 9;
+        }
+    }
+    r.sel[5] = last;
+}
+
+// The blend: the chance of each byte by the shortest runs blended as the counts' spread blends
+// them, over 257 tokens, floored.
+fn blend(r: Reader, h: Held) {
+    let parts = r.parts;
+    let invs = r.invs;
+    let froms = r.froms;
+    let tos = r.tos;
+    let orders = 0;
+    let k = 1;
+    while k <= 2 && k <= r.tl + 1 {
+        look(r, h, k, 0);
+        if r.rn == 0 {
+            break;
+        }
+        let all = float(r.rn) + float(r.rto - r.rfrom);
+        parts[orders] = float(r.rto - r.rfrom) / all;
+        invs[orders] = 1.0 / all;
+        froms[orders] = r.rfrom;
+        tos[orders] = r.rto;
+        orders = orders + 1;
+        k = k + 1;
+    }
+    let ex = r.ex;
+    let left = 1.0;
+    let o = orders - 1;
+    while o >= 0 {
+        let j = froms[o];
+        while j < tos[o] {
+            let x = r.lists.b[j];
+            if ex[x] == 0.0 {
+                iput(r.touched, x);
+            }
+            ex[x] = ex[x] + float(r.lists.c[j]) * invs[o] * left;
+            j = j + 1;
+        }
+        left = left * parts[o];
+        o = o - 1;
+    }
+    let ln_left = ln(left);
+    let least = ln(1.0e-9);
+    let x = 0;
+    while x < 256 {
+        r.pr0[x] = fmax(h.p0[x] * left, 1.0e-9);
+        r.lr0[x] = fmax(h.lp0[x] + ln_left, least);
+        x = x + 1;
+    }
+    let t = r.touched;
+    let j = 0;
+    while j < t.n {
+        x = t.a[j];
+        r.pr0[x] = fmax(h.p0[x] * left + ex[x], 1.0e-9);
+        r.lr0[x] = ln(r.pr0[x]);
+        ex[x] = 0.0;
+        j = j + 1;
+    }
+    t.n = 0;
+}
+
+// The first state of each chooser among the 53.
+fn sel_at(j: int) -> int {
+    if j == 0 {
+        return 0;
+    }
+    if j == 1 {
+        return 8;
+    }
+    if j == 2 {
+        return 13;
+    }
+    if j == 3 {
+        return 19;
+    }
+    if j == 4 {
+        return 36;
+    }
+    return 43;
+}
+
+// Row `row`'s weight in bucket `wb`, where the text stands.
+fn weight(r: Reader, row: int, wb: int) -> float {
+    let w = r.w.wa[row * 84 + wb];
+    let ws = r.w.ws;
+    let j = 0;
+    while j < 6 {
+        w = w + ws[(sel_at(j) + r.sel[j]) * 180 + row];
+        j = j + 1;
+    }
+    return w;
+}
+
+// The weight at `at` of `w` moves down the slope `g`, by its own step (AdaGrad).
+fn step(w: [float], sum: [float], at: int, g: float) {
+    let all = sum[at] + g * g;
+    sum[at] = single(all);
+    w[at] = single(clamp(w[at] - 0.02 * g / sqrt(all + 1.0e-12), -2.0, 6.0));
+}
+
+fn bump(r: Reader, row: int, wb: int, g: float) {
+    step(r.w.wa, r.w.ga, row * 84 + wb, g);
+    let j = 0;
+    while j < 6 {
+        step(r.w.ws, r.w.gs, (sel_at(j) + r.sel[j]) * 180 + row, g);
+        j = j + 1;
+    }
+}
+
+fn act(r: Reader, row: int, wb: int, eb: int, from: int, to: int) {
+    iput(r.arow, row);
+    iput(r.awb, wb);
+    iput(r.aeb, eb);
+    iput(r.afrom, from);
+    iput(r.ato, to);
+}
+
+fn delta(r: Reader, b: int, d: float) {
+    if r.db.n < r.dd.len {
+        r.dd[r.db.n] = d;
+    } else {
+        push(r.dd, d);
+    }
+    iput(r.db, b);
+}
+
+// The chance of each next byte, where the text stands, into `p`: 256 that sum to one.
+fn reader_chances(r: Reader, h: Held) {
+    if r.given {
+        return;
+    }
+    if !r.begun {
+        here_begin(r.here, h.ix);
+        r.begun = true;
+    }
+    gather(r, h);
+    let s = r.s;
+    let w0 = weight(r, 0, 0);
+    let wb0 = weight(r, 90, 0);
+    let x = 0;
+    while x < 256 {
+        s[x] = w0 * h.l0[x] + wb0 * r.lr0[x];
+        x = x + 1;
+    }
+    r.arow.n = 0;
+    r.awb.n = 0;
+    r.aeb.n = 0;
+    r.afrom.n = 0;
+    r.ato.n = 0;
+    r.db.n = 0;
+    let l = r.lists;
+    let i = 0;
+    while i < 34 {
+        let n = r.hn[i];
+        if n != 0 {
+            let m = r.ht[i] - r.hf[i];
+            let rel = r.hrel[i];
+            let eb = (i + 1) * 405 + rel * 135 + en(n) * 9 + em(m);
+            let wb = rel * 28 + wn(n) * 4 + wm(m);
+            let nf = float(n);
+            let mf = float(m);
+            let e = clamp((r.w.e0[eb] + 2.0 * mf / (nf + mf)) / (r.w.e1[eb] + 2.0), 1.0e-6, 1.0 - 1.0e-6);
+            let base = ln(1.0 - e) - ln(e) + ln_of(h, float(imax(256 - m, 1))) - ln_of(h, nf);
+            // The sight's own row.
+            let row = r.hrow[i];
+            let w = weight(r, row, wb);
+            let from = r.db.n;
+            let j = r.hf[i];
+            while j < r.ht[i] {
+                let b = l.b[j];
+                let d = base + ln_of(h, float(l.c[j]));
+                s[b] = s[b] + w * d;
+                delta(r, b, d);
+                j = j + 1;
+            }
+            act(r, row, wb, eb, from, r.db.n);
+            // What it adds to the blend: ln(1 + c / (m r)) for each byte it counted, r the
+            // blend's chance of it.
+            row = 90 + row;
+            w = weight(r, row, wb);
+            from = r.db.n;
+            j = r.hf[i];
+            while j < r.ht[i] {
+                let b = l.b[j];
+                let d = ln(1.0 + float(l.c[j]) / (mf * r.pr0[b]));
+                s[b] = s[b] + w * d;
+                delta(r, b, d);
+                j = j + 1;
+            }
+            act(r, row, wb, -1, from, r.db.n);
+        }
+        i = i + 1;
+    }
+    let top = unbits(0xffef_ffff_ffff_ffff);
+    x = 0;
+    while x < 256 {
+        top = fmax(top, s[x]);
+        x = x + 1;
+    }
+    let all = 0.0;
+    x = 0;
+    while x < 256 {
+        // (A byte so far under the likeliest is left to the floor below.)
+        if s[x] - top < -60.0 {
+            s[x] = 0.0;
+        } else {
+            s[x] = exp(s[x] - top);
+        }
+        all = all + s[x];
+        x = x + 1;
+    }
+    let p = r.p;
+    let under = 1.0 + 1.0e-12 * 256.0;
+    x = 0;
+    while x < 256 {
+        p[x] = (s[x] / all + 1.0e-12) / under;
+        x = x + 1;
+    }
+    r.given = true;
+}
+
+// `b` came, after the chances, and the text goes on. Given (`teach`), the weights move and it is
+// counted where the text is; drawn, it is only read past.
+fn reader_came(r: Reader, h: Held, b: int, teach: bool) {
+    reader_chances(r, h);
+    let p = r.p;
+    if teach {
+        let g0 = unbits(0x8000_0000_0000_0000);
+        let gb = unbits(0x8000_0000_0000_0000);
+        let x = 0;
+        while x < 256 {
+            g0 = g0 + p[x] * h.l0[x];
+            x = x + 1;
+        }
+        x = 0;
+        while x < 256 {
+            gb = gb + p[x] * r.lr0[x];
+            x = x + 1;
+        }
+        bump(r, 0, 0, g0 - h.l0[b]);
+        bump(r, 90, 0, gb - r.lr0[b]);
+        let i = 0;
+        while i < r.arow.n {
+            let g = 0.0;
+            let hit = false;
+            let j = r.afrom.a[i];
+            while j < r.ato.a[i] {
+                let x2 = r.db.a[j];
+                let d = r.dd[j];
+                g = g + p[x2] * d;
+                if x2 == b {
+                    g = g - d;
+                    hit = true;
+                }
+                j = j + 1;
+            }
+            bump(r, r.arow.a[i], r.awb.a[i], g);
+            let eb = r.aeb.a[i];
+            if eb >= 0 {
+                r.w.e1[eb] = single(r.w.e1[eb] + 1.0);
+                if !hit {
+                    r.w.e0[eb] = single(r.w.e0[eb] + 1.0);
+                }
+            }
+            i = i + 1;
+        }
+        let j = 0;
+        while j < r.kk.n {
+            let key = r.kk.a[j];
+            if key != 0 {
+                if r.ka.a[j] == 1 {
+                    sadd(r.more, key, b);
+                } else {
+                    sadd(r.near, key, b);
+                }
+            }
+            j = j + 1;
+        }
+    }
+    if r.again {
+        here_step(r.here, h.ix);
+    } else {
+        here_push(r.here, h.ix, b, teach);
+    }
+    if r.tl < r.text.len {
+        r.text[r.tl] = byte(b);
+    } else {
+        push(r.text, byte(b));
+    }
+    r.tl = r.tl + 1;
+    scan_step(r.scan, r.text);
+    r.given = false;
+}
