@@ -131,8 +131,10 @@ impl LocalTime {
 /// [`Host::fetched`] with `id`, what the kernel asked for (workers, timer),
 /// store a preference ([`ui::Request::Pref`]) in the page's storage, send
 /// feedback ([`ui::Request::Feedback`]), sign out (the person's own act, from
-/// the desktop's menu: no app, and not the Assistant, can ask for it), or erase all the device
-/// keeps ([`ui::Request::Reset`], never from a window the Assistant acted on).
+/// the desktop's menu: no app, and not the Assistant, can ask for it), erase all the device
+/// keeps ([`ui::Request::Reset`], never from a window the Assistant acted on), or put text on
+/// the system clipboard ([`ui::Request::Copy`]; what a window shows, for
+/// [`ui::Request::CopyShown`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
     Fetch {
@@ -153,6 +155,8 @@ pub enum Effect {
     Reset,
     /// Lock the pointer to the page (an app's [`ui::Request::Lock`]), or let it go.
     Lock(bool),
+    /// Put this text on the system clipboard.
+    Copy(String),
 }
 
 /// For the kernel: a worker's message or failure, the one-shot timer, the page hidden.
@@ -485,6 +489,11 @@ impl Host {
                     let rect = size.map(|(w, h)| Rect::new(r.x, r.y, w, h));
                     out.redraw |=
                         rect.is_some_and(|rect| self.wm.apply(Cmd::Resize { win, rect }).is_ok());
+                }
+                Request::Copy(text) => out.effects.push(Effect::Copy(text)),
+                Request::CopyShown => {
+                    let text = self.shown(win);
+                    out.effects.extend((!text.is_empty()).then_some(Effect::Copy(text)));
                 }
             }
         }

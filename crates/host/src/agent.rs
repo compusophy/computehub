@@ -14,7 +14,8 @@
 //!   title bar's control; opening an app is the home screen's tile.
 //!   Each act flashes what it touched ([`Agent::flash`]); a window it put input into can no
 //!   longer reset the device, nor what runs in it (a Terminal's) ask the AI ([`Agent::touched`],
-//!   [`ui::Cx::driven`]).
+//!   [`ui::Cx::driven`]); and what a window copies at an act's own keys or typing never
+//!   reaches the clipboard, which only the person writes.
 //! - **Settling.** An act is answered by one [`Event::Acted`] once no window is
 //!   [`ui::App::busy`] or [`SETTLE_MS`] passed (a wait: once its time passed), with the scene
 //!   then; the platform's timer is armed for the deadline, and again whenever it fires before it
@@ -248,7 +249,14 @@ impl Host {
                 let cmd = [Cmd::Focus, Cmd::Close, Cmd::Minimize, Cmd::Maximize, Cmd::Restore];
                 self.apply(cmd[op as usize](w));
             }
-            act => return self.touch(act, out),
+            act => {
+                // What a window copies at the Assistant's keys or typing is no copy of the
+                // person's: their clipboard is theirs alone to write.
+                let (from, mut n) = (out.effects.len(), 0);
+                let code = self.touch(act, out);
+                out.effects.retain(|e| (n += 1, n <= from || !matches!(e, Effect::Copy(_))).1);
+                return code;
+            }
         }
         acted::OK
     }
@@ -417,6 +425,41 @@ impl Host {
         let ((w, h), focus) = (self.agent.screen, self.focused_app().map_or(0, |w| w.0));
         let (w, h, touch) = (w as u16, h as u16, self.agent.touch);
         Scene { w, h, touch, theme: name, focus, apps, wins }
+    }
+
+    /// All the text window `win` shows (the overlay's too), for a copy: drawn again at rest
+    /// into a recording list, as the scene's windows are, a line a drawn line, top to bottom;
+    /// what was drawn on one line reads left to right, a space apart.
+    pub(crate) fn shown(&mut self, win: WinId) -> String {
+        let (now, layout) = (self.now_ms, self.wm.layout());
+        let at = layout.iter().find(|p| p.win == win).map(|p| content_rect(rectf(p.rect)));
+        let Some(c) = at.or(self.agent.shown.filter(|_| win == OVERLAY)) else {
+            return String::new();
+        };
+        let (theme, mut list) = (self.theme.at(now), DrawList::recording());
+        let ui = UiState { focused: true, now_ms: now, ..UiState::default() };
+        self.draw_content(&mut list, win, [c, c], &theme, ui);
+        let (mut out, mut line) = (String::new(), Vec::<gfx::Run>::new());
+        // A run whose middle is beside the last one's is on its line, in its place across.
+        for run in list.take_sem().unwrap_or_default().runs.into_iter().map(Some).chain([None]) {
+            let mid = run.as_ref().map(|r| r.rect.y + r.rect.h / 2.0);
+            let last = line.last().map(|l| (l.rect.y, l.rect.y + l.rect.h));
+            if !last.zip(mid).is_some_and(|((top, bottom), mid)| mid > top && mid < bottom) {
+                for (i, r) in line.drain(..).enumerate() {
+                    out += match (i, out.is_empty()) {
+                        (0, true) => "",
+                        (0, false) => "\n",
+                        _ => " ",
+                    };
+                    out += &r.text;
+                }
+            }
+            if let Some(run) = run {
+                let i = line.iter().position(|l| l.rect.x > run.rect.x).unwrap_or(line.len());
+                line.insert(i, run);
+            }
+        }
+        out
     }
 
     /// A scene's window `id` at `r` in `state`, with its app and title.

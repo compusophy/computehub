@@ -13,10 +13,10 @@ const SANS: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
 const SYM_A: &[u8] = include_bytes!("../../../assets/fonts/lazy/symbols-a.ttf");
 const SYM_B: &[u8] = include_bytes!("../../../assets/fonts/lazy/symbols-b.ttf");
 /// The names the registry knows (`welcome` and `sized` are compact; `page` draws a page, `long`
-/// a page of too much, `board` a grid of 9 squares; `desk` is a desktop in a window, its
-/// kernel's pids 1000 to 1999).
-const KNOWN: &str =
-    "welcome terminal /apps/counter.app sized huge nan assistant files about page long board desk";
+/// a page of too much, `board` a grid of 9 squares, `pair` two texts on a line and one under
+/// them; `desk` is a desktop in a window, its kernel's pids 1000 to 1999).
+const KNOWN: &str = "welcome terminal /apps/counter.app sized huge nan assistant files about page \
+    long board desk pair";
 
 thread_local! {
     /// What a Probe told `agent` asks of the desktop, the Probe that is busy, the one that ended.
@@ -46,6 +46,14 @@ impl App for Probe {
             ui.mark(W(1), sem::GRID, 0, &"0".repeat(4100));
             ui.mark(W(2), sem::GRID, 0, &"1".repeat(20_000));
             ui.mark(W(3), sem::CANVAS, 0, &"line 1 2 3 4 5 6\n".repeat(100));
+        }
+        if self.1 == "pair" {
+            // A row's name and, drawn before it, the detail at its right; a line under them.
+            let (r, t) = (ui.rect(), ui.theme());
+            ui.text(r.x + 200.0, r.y + 40.0, "1.5 KB", t.small());
+            ui.text(r.x + 20.0, r.y + 40.0, "notes.txt", t.body());
+            ui.text(r.x + 20.0, r.y + 70.0, "under", t.body());
+            return;
         }
         if self.1 != "page" {
             let sense = if self.1 == "board" { ui::Sense::Pad } else { ui::Sense::Click };
@@ -87,6 +95,8 @@ impl App for Probe {
                 ("size", _) => cx.set_size(500, 300),
                 ("seen", _) => cx.pref("seen", &cx.ai.model.clone()),
                 ("reset", _) => cx.reset(),
+                ("copy", arg) => cx.copy(arg),
+                ("shown", _) => cx.copy_shown(),
                 ("driven", _) => cx.pref("driven", if cx.driven { "yes" } else { "no" }),
                 ("agent", _) => ASKS.with(|a| a.take().into_iter().for_each(|r| cx.agent(r))),
                 ("pref", kv) => {
@@ -974,4 +984,36 @@ fn a_desktop_in_a_window_hears_its_processes_and_asks_through_the_page() {
     let closing = |e: &(u32, E)| e.1 == E::Text("closing".into());
     let told: Vec<u32> = log.take().iter().filter(|e| closing(e)).map(|e| e.0).collect();
     assert_eq!((told, h.wm().layout().len()), (vec![3, 1, 2], 0));
+}
+
+#[test]
+fn a_copy_goes_to_the_page_and_a_window_copies_the_text_it_shows() {
+    let (mut h, log, _) = host();
+    // What an app copied is the page's to put on the clipboard, as it is.
+    assert_eq!(h.say(2, "copy two\nlines ").effects, [Effect::Copy("two\nlines ".into())]);
+    // A window's copy of what it shows: its text as drawn, a line a line, top to bottom, and
+    // only what is in view (a page of 2,000 words shows some dozens of lines).
+    h.say(2, "open page");
+    let out = h.say(3, "shown");
+    let [Effect::Copy(text)] = &out.effects[..] else { panic!("{:?}", out.effects) };
+    let lines: Vec<&str> = text.split('\n').collect();
+    assert_eq!(lines[..3], ["Privacy", "Reports", "Ada"]);
+    assert!((5..60).contains(&lines.len()), "{}", lines.len());
+    assert!(lines[3..].iter().all(|l| l.starts_with("word word") && l.ends_with("word")));
+    // What was drawn on one line reads left to right, whatever was drawn first.
+    h.say(2, "open pair");
+    assert_eq!(h.say(4, "shown").effects, [Effect::Copy("notes.txt 1.5 KB\nunder".into())]);
+    // A window that shows no text copies nothing, nor does one that does not show.
+    assert!(h.say(2, "shown").effects.is_empty());
+    h.apply(Cmd::Minimize(WinId(4)));
+    assert!(h.say(4, "shown").effects.is_empty() && h.shown(OVERLAY).is_empty());
+    // What a window copies at the Assistant's own typing is not put on the clipboard: only
+    // the person writes it, as they still do there.
+    h.open_overlay();
+    log.take();
+    let typed = Act::Type { win: 3, id: 5, text: "copy theirs".into(), submit: false };
+    let out = h.acts(1, typed);
+    assert!(log.borrow().contains(&(3, E::Text("copy theirs".into()))), "it was typed");
+    assert!(!out.effects.iter().any(|e| matches!(e, Effect::Copy(_))), "{:?}", out.effects);
+    assert_eq!(h.say(3, "copy mine").effects, [Effect::Copy("mine".into())]);
 }

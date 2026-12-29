@@ -1,7 +1,8 @@
 //! A terminal's screen as [`uiwire::Node::Screen`] carries it, drawn cell by cell: Mono 13 px in
 //! [`uiwire::CELL`] cells from [`uiwire::INSET`] in (the same before that font arrives, its cells
 //! empty), in the theme's xterm colors, with a steady accent block cursor (an outline
-//! unfocused).
+//! unfocused). The desktop selects its cells ([`Picked`]: a press and a drag, [`cell_at`]),
+//! shown in the theme's selection under the characters, and reads them as text ([`text()`]).
 
 use gfx::{DrawList, RectF, Rgba};
 use text::TextSystem;
@@ -41,15 +42,62 @@ fn cell(cells: &[u8], i: usize) -> Cell {
     Cell { ch, width, fg: word(1), bg: word(2), attrs }
 }
 
-/// The screen `cols` x `rows` of `cells` in `r`, and the cursor at (row, column) if shown:
-/// background runs, then the characters and their lines.
+/// Cells selected of a screen: from one edge between cells to another, each as (row, the
+/// cells before it in its row), in either order. They are the cells between the two in reading
+/// order: the rest of the first's row, the rows between, the last's row up to it.
+pub type Picked = [(u16, u16); 2];
+
+/// The edge between cells nearest `(x, y)`, a point from the corner of the rect a screen
+/// `cols` x `rows` is drawn in: its row (the nearest, outside them) and the cells before it.
+pub fn cell_at((cols, rows): (u16, u16), x: f32, y: f32) -> (u16, u16) {
+    let (cw, lh) = (f32::from(uiwire::CELL.0), f32::from(uiwire::CELL.1));
+    let inset = f32::from(uiwire::INSET);
+    // `as` saturates, and NaN is 0.
+    let col = ((x - inset) / cw).round().max(0.0) as u16;
+    let row = ((y - inset) / lh).max(0.0) as u16;
+    (row.min(rows.saturating_sub(1)), col.min(cols))
+}
+
+/// The cells of row `row` that `picked` holds of a screen `cols` wide: the first, and past the
+/// last (none: the same).
+fn span(cols: usize, [a, b]: Picked, row: usize) -> (usize, usize) {
+    let (a, b) = (a.min(b), a.max(b));
+    let (first, last) = (usize::from(a.0), usize::from(b.0));
+    if row < first || row > last {
+        return (0, 0);
+    }
+    let from = if row == first { usize::from(a.1) } else { 0 };
+    let to = if row == last { usize::from(b.1) } else { cols };
+    (from.min(cols), to.min(cols))
+}
+
+/// The text of the cells `picked` of a screen `cols` wide: each row's characters (a wide one
+/// once), the blanks at its end left out, a line break between rows.
+pub fn text(cols: u16, cells: &[u8], picked: Picked) -> String {
+    let (cols, mut out) = (usize::from(cols), String::new());
+    let (first, last) = (picked[0].0.min(picked[1].0), picked[0].0.max(picked[1].0));
+    for row in usize::from(first)..=usize::from(last) {
+        if row > usize::from(first) {
+            out.push('\n');
+        }
+        let ((from, to), start) = (span(cols, picked, row), out.len());
+        let line = (from..to).map(|x| cell(cells, row * cols + x)).filter(|c| c.width != 0);
+        out.extend(line.map(|c| if c.ch < ' ' { ' ' } else { c.ch }));
+        let kept = out.get(start..).map_or(0, |l| l.trim_end_matches(' ').len());
+        out.truncate(start + kept);
+    }
+    out
+}
+
+/// The screen `cols` x `rows` of `cells` in `r`, the cursor at (row, column) if shown, and the
+/// cells `picked`: background runs and what is selected, then the characters and their lines.
 pub fn draw(
     list: &mut DrawList,
     ts: &mut TextSystem,
     t: &Theme,
     r: RectF,
     (cols, rows, cursor, cells): (u16, u16, Option<(u16, u16)>, &[u8]),
-    focused: bool,
+    (focused, picked): (bool, Option<Picked>),
 ) {
     let (cw, lh) = (f32::from(uiwire::CELL.0), f32::from(uiwire::CELL.1));
     let asc = ts.ascent(TextStyle::new(FontId::Mono, SIZE, t.text));
@@ -68,6 +116,14 @@ pub fn draw(
                 list.fill(RectF::new(ox + x as f32 * cw, y, n as f32 * cw, lh), 0.0, bg);
             }
             x += n;
+        }
+        // What is selected of the row: on device pixels, so the rows' bands meet and none
+        // shows through another.
+        let (from, to) = picked.map_or((0, 0), |p| span(cols, p, row));
+        if to > from {
+            let (x0, y0) = (ts.snap(ox + from as f32 * cw), ts.snap(y));
+            let (x1, y1) = (ts.snap(ox + to as f32 * cw), ts.snap(y + lh));
+            list.fill(RectF::new(x0, y0, x1 - x0, y1 - y0), 0.0, t.selection);
         }
         for x in 0..cols {
             let c = at(x);

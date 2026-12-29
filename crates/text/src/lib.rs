@@ -13,13 +13,16 @@
 //! - Vector shapes ([`TextSystem::draw_vector`]: icons) share the cache and atlas.
 //! - On a recording list ([`DrawList::recording`]) text is noted, not drawn, and shapes are
 //!   skipped: recording never touches the atlas.
-//! - [`Editor`] is the text buffer behind `ui`'s code editor.
+//! - [`Editor`] is the text buffer behind `ui`'s code editor, and [`History`] what an editor
+//!   can undo.
 
 #![forbid(unsafe_code)]
 
 mod edit;
+mod undo;
 pub use edit::Editor;
 pub use font::Point;
+pub use undo::History;
 
 use font::{Bitmap, Font};
 use gfx::{Atlas, DrawList, RectF, Rgba};

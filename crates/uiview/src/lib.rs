@@ -4,7 +4,8 @@
 //! the content grows, an [`Area`] being typed in keeps its caret in view, and while the content
 //! (or a Scroll's) overflows, a thumb at the right shows how far down it is. Only what is in view
 //! is drawn, so a long list costs little. While the user edits an Input, a Code or an Area its
-//! text is the host's ([`Texts`]). A Glyph or an Entry's tile whose glyph the desktop does not
+//! text is the host's ([`Texts`]), as is what they select of it, copy, cut and undo ([`Edit`]).
+//! A Glyph or an Entry's tile whose glyph the desktop does not
 //! know is empty space; a revealed mark comes in ring by ring by the window's own clock (the page
 //! clock at its first draw), frames asked for only meanwhile ([`View::animating`]). In a window
 //! narrower than [`NARROW`] (a phone's) chips and quiet buttons are touch targets, [`TOUCH`] tall.
@@ -14,7 +15,8 @@
 //! the window or its boards changed (so a board keeps its size and place as a button comes and
 //! goes: [`View::around`]), and with an id they are pads ([`Sense::Pad`]) a press or a drag taps
 //! ([`Play::tap`]). A frame whose first node is its Pages lays the rest out beside or under
-//! them; one whose only node is a Screen is a terminal's, edge to edge ([`ui::screen`]).
+//! them; one whose only node is a Screen is a terminal's, edge to edge ([`ui::screen`]), the
+//! cells its window selected of it ([`Texts::picked`]) drawn so.
 
 #![forbid(unsafe_code)]
 
@@ -29,7 +31,7 @@ use std::mem;
 
 pub use area::Area;
 use gfx::RectF;
-pub use texts::Texts;
+pub use texts::{Edit, Texts};
 use ui::icon::Glyph;
 use ui::{AppIcon, BUTTON_H, CARD_PAD, FIELD_H, FontId, PAD, RADIUS_SM, Rgba, SPACING, Sense};
 use ui::{TextStyle, TextSystem, Theme, Ui, WidgetId};
@@ -355,8 +357,8 @@ pub fn draw(ui: &mut Ui<'_>, nodes: &[Node], texts: &mut Texts, view: &mut View)
         ui.hit(WidgetId(*id), whole, Sense::Text);
         // A Ui lends its draw list and its text system one at a time.
         let mut list = mem::take(ui.list());
-        let screen = (*cols, *rows, *cursor, &cells[..]);
-        ui::screen::draw(&mut list, ui.text_system(), theme, whole, screen, focused);
+        let (screen, on) = ((*cols, *rows, *cursor, &cells[..]), (focused, texts.picked));
+        ui::screen::draw(&mut list, ui.text_system(), theme, whole, screen, on);
         return *ui.list() = list;
     }
     let (r, left, nodes) = match nodes {

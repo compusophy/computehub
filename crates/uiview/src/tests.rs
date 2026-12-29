@@ -197,16 +197,17 @@ fn areas_edit_wrap_grow_and_keep_the_caret_in_view() {
     let keys = [Key::Home, Key::Left, Key::Backspace, Key::Delete, Key::End];
     let changes = [false, false, true, true, false];
     for ((key, at), changed) in keys.into_iter().zip([4, 3, 2, 2, 3]).zip(changes) {
-        assert_eq!((a.key(key), a.at), (Some(changed), at), "{key:?}");
+        assert_eq!((a.key(key, false), a.at), (Some(changed), at), "{key:?}");
     }
     assert_eq!((a.text.as_str(), a.version), ("abd", 3));
-    assert_eq!(a.key(Key::Enter), Some(true));
-    assert!(a.key(Key::Tab).is_none() && a.key(Key::Escape).is_none() && a.text == "abd\n");
+    assert_eq!(a.key(Key::Enter, false), Some(true));
+    assert!(a.key(Key::Tab, false).is_none() && a.key(Key::Escape, false).is_none());
+    assert_eq!(a.text, "abd\n");
     a.set("other");
     assert_eq!((a.text.as_str(), a.at), ("other", 5));
     // A char goes whole, however many bytes it takes.
     let mut b = Area::new("éaü");
-    let keys = [Key::Backspace, Key::Home, Key::Delete].map(|k| b.key(k));
+    let keys = [Key::Backspace, Key::Home, Key::Delete].map(|k| b.key(k, false));
     assert_eq!((keys, b.text.as_str(), b.at), ([Some(true), Some(false), Some(true)], "a", 0));
     // In a frame: a text hit, at least 144 tall, growing with its rows.
     let area = |value: &str| Node::Area { id: 9, value: value.into(), placeholder: "Say".into() };
@@ -227,7 +228,7 @@ fn areas_edit_wrap_grow_and_keep_the_caret_in_view() {
     // caret where it lands.
     let ed = &mut texts.areas[0].1;
     ed.insert("one\ntwo\nthree");
-    ed.key(Key::Up);
+    ed.key(Key::Up, false);
     draw(&[area("")], &mut texts, &mut view, None);
     assert_eq!(texts.areas[0].1.at, 7, "the end of the row above");
     let r = box1.rect;
@@ -236,7 +237,7 @@ fn areas_edit_wrap_grow_and_keep_the_caret_in_view() {
     assert_eq!(texts.areas[0].1.at, 0);
     // Many rows grow the box past the window; typing at the end scrolls it into view.
     let ed = &mut texts.areas[0].1;
-    ed.key(Key::Down);
+    ed.key(Key::Down, false);
     ed.set(&"line\n".repeat(40));
     ed.insert("x");
     let d = draw(&[text(Style::Body, "intro"), area("")], &mut texts, &mut view, None);
@@ -996,4 +997,171 @@ fn charts_skip_what_they_do_not_know_meters_fill_and_columns_head_the_cells() {
     let (cpu, mem) = (d.hit(21).rect, d.hit(22).rect);
     assert_eq!((cpu.w, mem.w, mem.x + mem.w, mem.x - cpu.x), (80.0, 80.0, 551.0, 80.0));
     assert_eq!((d.hit(20).rect.x, d.hit(20).rect.x + d.hit(20).rect.w), (20.0, cpu.x));
+}
+
+#[test]
+fn areas_select_by_keys_and_drags_and_undo_their_edits() {
+    let mut a = Area::new("one two\nthree");
+    // A move with Shift selects from where the caret was; Left or Right without it ends the
+    // selection at that end, no further.
+    let keys = [(Key::Home, true), (Key::Left, true), (Key::Left, false), (Key::Right, false)];
+    let moved = keys.map(|(k, shift)| (a.key(k, shift), a.selected().to_string(), a.at));
+    let at = |picked: &str, at| (Some(false), picked.to_string(), at);
+    assert_eq!(moved, [at("three", 8), at("\nthree", 7), at("", 7), at("", 8)]);
+    a.key(Key::Left, false);
+    (0..3).for_each(|_| _ = a.key(Key::Left, true));
+    assert_eq!((a.selected(), a.at, a.version), ("two", 4, 0));
+    // What is typed takes the selection's place; a run of typing is one step to undo, up to a
+    // space, and each undo is an edit: a version.
+    "2ab c".chars().for_each(|c| assert!(a.insert(&c.to_string())));
+    assert_eq!((a.text.as_str(), a.at, a.version), ("one 2ab c\nthree", 9, 5));
+    let back = [(); 3].map(|()| (a.undo(), a.text.clone(), a.at, a.version));
+    let was = |did, text: &str, at, v| (did, text.to_string(), at, v);
+    let (some, first) = ("one 2ab \nthree", "one two\nthree");
+    assert_eq!(back, [was(true, some, 8, 6), was(true, first, 4, 7), was(false, first, 4, 7)]);
+    let again = [(); 3].map(|()| (a.redo(), a.text.clone(), a.at, a.version));
+    let all = "one 2ab c\nthree";
+    assert_eq!(again, [was(true, some, 8, 8), was(true, all, 9, 9), was(false, all, 9, 9)]);
+    // Backspaces in a row are one step, a Delete after them another; an edit ends what could
+    // be done again.
+    [Key::Backspace, Key::Backspace, Key::Delete].into_iter().for_each(|k| _ = a.key(k, false));
+    assert_eq!((a.text.as_str(), a.version), ("one 2abthree", 12));
+    let back = [(); 2].map(|()| (a.undo(), a.text.clone()).1);
+    assert!(back == ["one 2ab\nthree", all] && a.insert("!") && !a.redo() && a.undo());
+    // All of it selected, a cut takes it (nothing selected: none); Backspace and Delete take a
+    // selection alone; a line break typed over one takes its place.
+    a.select_all();
+    let cut = (a.selected().to_string(), a.cut(), a.text.clone(), a.cut(), a.undo());
+    assert_eq!(cut, (all.to_string(), true, String::new(), false, true));
+    for key in [Key::Backspace, Key::Delete] {
+        a.key(Key::End, false);
+        a.key(Key::Home, true);
+        assert_eq!((a.key(key, false), a.text.as_str(), a.at), (Some(true), "one 2ab c\n", 10));
+        assert!(a.undo());
+    }
+    a.key(Key::End, false);
+    a.key(Key::Home, true);
+    assert!(a.key(Key::Enter, false) == Some(true) && a.text == "one 2ab c\n\n");
+    // Another text from a frame has nothing selected and nothing to undo.
+    a.select_all();
+    a.set("new");
+    assert!(a.selected().is_empty() && !a.undo() && !a.redo() && a.text == "new");
+    // In a frame: a press puts the caret down, a drag selects from there to where it went
+    // (resolved where text is measured: the next draw), past the row's end to its end.
+    let area = [Node::Area { id: 9, value: "".into(), placeholder: "".into() }];
+    let mut texts = Texts { areas: vec![(9, Area::new(first))], focus: 9, ..Texts::default() };
+    let mut view = View::default();
+    let r = draw(&area, &mut texts, &mut view, None).hit(9).rect;
+    assert!(texts.press(9, r.x + 13.0, r.y + 14.0) && texts.drag(r.x + 500.0, r.y + 13.0 + 30.0));
+    let (d, mut ts) = paint(600.0, 0.0, &area, &mut texts, &mut view, None);
+    assert_eq!((texts.areas[0].1.selected(), texts.areas[0].1.at), (first, 13));
+    // Drawn in the theme's selection under the rows, on device pixels: the first row and a
+    // little past it, where the selection goes on; the second up to the caret.
+    let t = &THEMES[0];
+    let picked: Vec<_> = d.of(Kind::Fill).into_iter().filter(|i| i.color == t.selection).collect();
+    let [one, two] = picked[..] else { panic!("a band a row: {picked:?}") };
+    let w = |ts: &mut TextSystem, s: &str| ts.measure(s, t.body());
+    assert!((one.rect[2] - w(&mut ts, "one two") - 4.0).abs() <= 1.0, "{:?}", one.rect);
+    assert!((two.rect[2] - w(&mut ts, "three")).abs() <= 1.0 && two.rect[1] > one.rect[1]);
+    assert!(
+        [one, two]
+            .iter()
+            .all(|i| i.rect[0] == r.x + 13.0 && i.rect.iter().all(|v| v.fract() == 0.0))
+    );
+    let first_at = |f: &dyn Fn(&Instance) -> bool| d.list.instances().iter().position(f);
+    assert!(
+        first_at(&|i| i.color == t.selection) < first_at(&|i| i.kind == Kind::Glyph as u8 as f32)
+    );
+    // A drag back to the press selects nothing; without the keyboard nothing shows selected.
+    assert!(texts.drag(r.x + 13.0, r.y + 14.0));
+    draw(&area, &mut texts, &mut view, None);
+    assert_eq!((texts.areas[0].1.selected(), texts.areas[0].1.at), ("", 0));
+    texts.areas[0].1.select_all();
+    texts.focus = 0;
+    let d = draw(&area, &mut texts, &mut view, None);
+    assert!(!d.of(Kind::Fill).iter().any(|i| i.color == t.selection));
+    // A drag goes on through a frame; a press elsewhere ends it (a Code's the same).
+    texts.adopt(&area, &[]);
+    assert!(texts.drag(r.x + 20.0, r.y + 14.0));
+    texts.press(2, 0.0, 0.0);
+    assert!(!texts.drag(0.0, 0.0));
+    let text = "let a;\nb".into();
+    let code = [Node::Code { id: 4, version: 1, line_numbers: false, text, spans: vec![] }];
+    let mut texts = Texts::default();
+    texts.adopt(&code, &[]);
+    let c = draw(&code, &mut texts, &mut view, None).hit(4).rect;
+    assert!(texts.press(4, c.x + 6.0, c.y + 8.0) && texts.drag(c.x + 6.0 + 8.0 * 3.0, c.y + 8.0));
+    assert_eq!(texts.codes[0].1.selected(), "let");
+    assert!(!texts.drag(c.x + 6.0 + 8.0 * 3.0, c.y + 8.0), "the same char: nothing to redraw");
+}
+
+#[test]
+fn chords_select_copy_cut_and_undo_in_the_text_that_has_the_keyboard() {
+    use Edit::*;
+    // Ctrl+A; with Ctrl or Cmd, C (with Shift too), X, Z, and Shift+Z; Ctrl+Y.
+    let of = |key: char, mods: &str| {
+        let [ctrl, meta, shift, alt] = ['c', 'm', 's', 'a'].map(|m| mods.contains(m));
+        Edit::of(Key::Char(key), ui::Mods { ctrl, meta, shift, alt })
+    };
+    let chords = "a/c c/c c/m c/cs x/c x/m z/c z/m z/cs z/ms y/c";
+    let asked: Vec<_> = chords.split(' ').map(|c| of(c.chars().next().unwrap(), &c[2..])).collect();
+    let want = [All, Copy, Copy, Copy, Cut, Cut, Undo, Undo, Redo, Redo, Redo].map(Some);
+    assert_eq!(asked, want);
+    // Never Cmd+A (the desktop's), a plain key, Alt, Ctrl and Cmd both, nor any other key.
+    for chord in "a/m a/cs c/ c/s c/ca c/cm x/cs y/m y/cs s/c v/c".split(' ') {
+        assert_eq!(of(chord.chars().next().unwrap(), &chord[2..]), None, "{chord}");
+    }
+    let ctrl = ui::Mods { ctrl: true, ..ui::Mods::default() };
+    assert_eq!(Edit::of(Key::Enter, ctrl), None);
+    // With no field under the keyboard, none takes them.
+    let (inputs, areas) = (vec![(5, "name".into(), 2)], vec![(9, Area::new("one two"))]);
+    let mut t =
+        Texts { inputs, areas, codes: vec![(4, Code::new("let a;", 1))], ..Texts::default() };
+    assert_eq!((t.edit(Copy), t.edit(Undo)), (None, None));
+    // A one-line Input copies and cuts its whole value (a cut is an edit); the rest it takes
+    // and does nothing with.
+    let did = |changed, text: &str| Some((changed, (!text.is_empty()).then(|| text.to_string())));
+    t.focus = 5;
+    assert_eq!(
+        [t.edit(Copy), t.edit(All), t.edit(Cut)],
+        [did(false, "name"), did(false, ""), did(true, "name")]
+    );
+    assert_eq!((t.inputs[0].1.as_str(), t.inputs[0].2), ("", 3));
+    assert_eq!(
+        [t.edit(Cut), t.edit(Copy), t.edit(Undo), t.edit(Redo)],
+        [did(false, ""), did(false, ""), did(false, ""), did(false, "")]
+    );
+    // An Area and a Code: nothing selected, nothing copied or cut; all of it selected, a copy
+    // leaves it and a cut takes it; undone and done again, an edit each.
+    for (id, all) in [(9, "one two"), (4, "let a;")] {
+        t.focus = id;
+        let text = |t: &Texts| match id {
+            9 => (t.areas[0].1.text.clone(), t.areas[0].1.version),
+            _ => (t.codes[0].1.ed.text(), t.codes[0].1.version),
+        };
+        let v = text(&t).1;
+        assert_eq!(
+            [t.edit(Copy), t.edit(Cut), t.edit(Undo)],
+            [did(false, ""), did(false, ""), did(false, "")]
+        );
+        assert_eq!(
+            [t.edit(All), t.edit(Copy), t.edit(Cut)],
+            [did(false, ""), did(false, all), did(true, all)]
+        );
+        assert_eq!(text(&t), (String::new(), v + 1));
+        assert_eq!([t.edit(Undo), t.edit(Undo)], [did(true, ""), did(false, "")]);
+        assert_eq!(text(&t), (all.to_string(), v + 2));
+        assert_eq!([t.edit(Redo), t.edit(Redo)], [did(true, ""), did(false, "")]);
+        assert_eq!(text(&t), (String::new(), v + 3));
+        // A move with Shift selects, and what is typed then takes its place.
+        t.edit(Undo);
+        t.key(Key::Home, false, false);
+        (0..3).for_each(|_| _ = t.key(Key::Right, true, false));
+        assert_eq!(t.edit(Copy), did(false, &all[..3]));
+        assert!(t.insert("X", false) && text(&t).0 == ["X", &all[3..]].concat());
+    }
+    // What the window selected of a Screen stays through a frame.
+    t.picked = Some([(0, 1), (2, 3)]);
+    t.adopt(&[], &[]);
+    assert_eq!((t.picked, t.focus), (Some([(0, 1), (2, 3)]), 0));
 }

@@ -120,7 +120,7 @@ frame: os → shell::draw → gfx::DrawList → platform::Renderer: one draw cal
 | `host` | the wm plus one app per window, the home screen's apps, windows held by the pointer, the keyboard's squeeze; motion, frame geometry |
 | `home` | the top bar, the home grid in the person's order (icons carried, the selection box), folders, the bottom row (the person's dock of apps and folders at the left, the Assistant at the right), menus, touch |
 | `shell` | the desktop around `host`: chrome, keys, the overlay; wires the home screen to the pointer |
-| `platform` | the browser boundary: canvas, WebGL2, input, textarea, fetch, storage, cursor |
+| `platform` | the browser boundary: canvas, WebGL2, input, textarea, fetch, storage, cursor, the clipboard a copy goes to |
 | `os` | the wasm entry: fonts, VFS, the app registry, theme storage, event glue |
 | `report` | telemetry: notes of what the page saw, feedback and error reports to compusophy's inbox (`api/feedback.mjs`), the outbox that keeps each until it is taken, a panic's beacon |
 | `tiny` | a decoder-only transformer in plain Rust, no dependencies: a byte-level BPE, forward and hand-written backward passes in f32, AdamW on threads, sampling with a KV cache, a weights file checked by its hash; seeded, the same bits on any number of threads; the n-gram baseline it must beat; a map over threads |
@@ -671,6 +671,33 @@ one. Forked crates keep their Apache-2.0 license and note their origin.
   scrolls the window instead), but on a pad (`ui::Sense::Pad`: a canvas or
   grid an app plays) it presses at once and drags, as a mouse does: a
   paddle follows the finger, and the window never scrolls from there.
+- Text is selected, copied out of the tab, cut and undone (2026-12-29; an
+  outside review found that nothing could be: no terminal output, no code,
+  no answer of the AI's left the tab, and no edit could be taken back). A
+  selection is where it began beside the caret, the desktop's as the edited
+  text is (`uiview::Texts`): a move with Shift takes its end along, a mouse
+  drag does from its press, what is typed or pasted takes its place, and it
+  is drawn in the theme's selection under the glyphs. Ctrl+A selects all
+  (Cmd+A is the Assistant's); Ctrl or Cmd with C copies and with X cuts;
+  with Z it undoes, and with Shift+Z, or Ctrl+Y, does again. The window
+  takes these chords before its program could hear of them (`os::remote`),
+  and an undo is an edit like any other, a version on, so the program's
+  copy follows. A Code and an Area each keep their last 100 edits, a MiB
+  of them at most (`text::History`), a run of typing or of erasing one
+  step; a one-line Input, which has no caret to move, copies and cuts its
+  whole value. A Terminal's screen is selected by its cells, on the
+  desktop's side, with no word on the wire (`ui::screen`): Ctrl+Shift+C or
+  Cmd+C copies them, and so does Ctrl+C while any are selected, which is
+  then no interrupt. A copy with nothing to copy takes all the text the
+  window shows, read from a recording draw of it, as the Assistant's
+  scene is (`Host::shown`). What is copied leaves as `ui::Request::Copy`,
+  `host::Effect::Copy` and `platform::Ctl::copy`, which calls
+  `navigator.clipboard.writeText` inside the key's own event (browsers ask
+  for that user activation) and says nothing when refused; the DOM gains
+  nothing. A window's copy at the Assistant's own keys never reaches the
+  clipboard: only the person writes it. Not yet: a selection by finger, by
+  word or by Shift and a click, a copy from a menu, the Terminal's
+  scrollback past its screen, and a caret in the one-line Input.
 - Browsers keep Ctrl+W, Ctrl+T and Ctrl+N in a tab; an installed app's
   window, or fullscreen with Keyboard Lock, gets them.
 

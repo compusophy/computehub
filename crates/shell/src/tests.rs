@@ -62,6 +62,7 @@ impl App for Probe {
                 ("open", name) => cx.open(name),
                 ("grain", value) => cx.pref("grain", value),
                 ("lock", on) => cx.lock_pointer(on == "on"),
+                ("copy", text) => cx.copy(text),
                 // Stepping aside, hiding (its task done) or not.
                 ("yield" | "lend", w) => {
                     let (win, hide) = (w.parse().unwrap(), cmd.starts_with('y'));
@@ -1300,4 +1301,23 @@ fn the_desktop_says_while_files_are_not_being_kept() {
     assert!(at.y >= bar.y + bar.h && at.y < bar.y + bar.h + 40.0, "{at:?}");
     s.set_ai(ui::AiStatus::default());
     assert_eq!(said(&mut s), None);
+}
+
+#[test]
+fn the_chords_that_copy_cut_and_undo_are_the_focused_apps_and_its_copy_the_pages() {
+    let (mut s, log) = desk();
+    // Ctrl or Cmd with C, X or Z (with Shift too), Ctrl+A and Ctrl+Y: the app hears each, and
+    // the browser does nothing of its own with it.
+    for chord in ["c/c", "c/m", "c/cs", "x/c", "x/m", "z/c", "z/m", "z/cs", "z/ms", "a/c", "y/c"] {
+        let key = Char(chord.chars().next().unwrap());
+        assert!(s.k(key, &chord[2..]).consumed, "{chord}");
+        assert!(matches!(log.take()[..], [("welcome", E::Key { .. })]), "{chord}");
+    }
+    // What the app copies leaves with the answer to its event, for the page to write then.
+    let out = s.input(Input::Text("copy two words".into()));
+    assert_eq!(out.effects, [Effect::Copy("two words".into())]);
+    // Cmd+A is the desktop's own (the Assistant): no app hears it as a key.
+    log.take();
+    assert!(s.k(Char('a'), "m").consumed);
+    assert!(!log.take().iter().any(|(_, e)| matches!(e, E::Key { .. })));
 }

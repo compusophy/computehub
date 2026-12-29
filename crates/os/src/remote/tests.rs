@@ -614,3 +614,159 @@ fn a_windows_program_reaches_no_more_files_than_its_work_needs() {
         assert!(reach(name).is_empty(), "{name}");
     }
 }
+
+#[test]
+fn text_is_selected_copied_cut_and_undone_by_chords_the_program_never_hears() {
+    let mut s = Sys::new(true);
+    let area = || Node::Area { id: 8, value: "one two".into(), placeholder: "".into() };
+    let nodes = || vec![input(5, "name"), area(), code(1, "let a;\nb", vec![])];
+    s.show(nodes(), vec![]);
+    let chord = |s: &mut Sys, ch: char, mods: &str| s.ev(key(Key::Char(ch), mods));
+    let asked = |s: &mut Sys| mem::take(&mut s.asked);
+    let copy = |text: &str| vec![R::Copy(text.into())];
+    // No field has the keyboard: a copy copies what the window shows; the other chords are the
+    // program's, as any chord is.
+    assert!(!chord(&mut s, 'c', "c") && asked(&mut s) == [R::CopyShown] && s.events().is_empty());
+    assert!(!chord(&mut s, 'z', "c") && asked(&mut s).is_empty());
+    let ctrl_z = Event::Key { id: 0, key: uiwire::Key::Char, mods: mods::CTRL, ch: 'z' };
+    assert_eq!(s.events(), [ctrl_z]);
+    // A one-line Input copies its whole value, and a cut takes it (an edit: its Change); with
+    // none left, a copy copies what the window shows.
+    s.ev(press(5));
+    assert!(chord(&mut s, 'c', "m") && asked(&mut s) == copy("name") && s.events().is_empty());
+    assert!(chord(&mut s, 'x', "c") && asked(&mut s) == copy("name"));
+    assert_eq!(s.events(), [change(5, 1, "")]);
+    assert!(chord(&mut s, 'c', "c") && asked(&mut s) == [R::CopyShown]);
+    assert!(chord(&mut s, 'z', "c") && s.r.texts.inputs[0].1.is_empty(), "an Input has no undo");
+    // An Area: Shift with a move selects, Ctrl+C copies that and Ctrl+X cuts it.
+    s.show(nodes(), vec![]);
+    s.ev(press(8));
+    s.draw();
+    let keys = [key(Key::End, ""), key(Key::Left, "s"), key(Key::Left, "s"), key(Key::Left, "s")];
+    keys.into_iter().for_each(|k| _ = s.ev(k));
+    assert!(chord(&mut s, 'c', "c") && asked(&mut s) == copy("two") && s.events().is_empty());
+    assert!(chord(&mut s, 'x', "m") && asked(&mut s) == copy("two"));
+    assert_eq!(s.events(), [change(8, 1, "one ")]);
+    // Undo and redo are edits as any other: each a version on, so the program's copy follows.
+    let mut heard = Vec::new();
+    for (ch, mods) in [('z', "c"), ('y', "c"), ('z', "m"), ('z', "ms"), ('z', "c"), ('z', "cs")] {
+        s.show(nodes(), vec![]);
+        assert!(chord(&mut s, ch, mods), "{ch} {mods}");
+        heard.extend(s.events());
+    }
+    let texts = ["one two", "one ", "one two", "one ", "one two", "one "];
+    let want: Vec<_> = (2..).zip(texts).map(|(v, t)| change(8, v, t)).collect();
+    assert_eq!(heard, want);
+    // Nothing left to do again: no edit, no Change. Ctrl+A selects all of it, and what is
+    // typed then takes its place.
+    s.show(nodes(), vec![]);
+    assert!(chord(&mut s, 'y', "c") && chord(&mut s, 'a', "c") && s.events().is_empty());
+    assert!(s.ev(text("X")) && s.events() == [change(8, 8, "X")] && asked(&mut s).is_empty());
+    // A Code: a drag selects from the press, to the char under it; Ctrl+Shift+C copies too.
+    s.show(nodes(), vec![]);
+    let well = s.draw().1.iter().find(|h| h.id == WidgetId(4)).expect("the Code").rect;
+    let (x, y) = (well.x + 4.0 * 8.0, well.y + 6.0 + 8.0);
+    s.ev(AppEvent::PointerDown { x, y, id: Some(WidgetId(4)) });
+    assert!(s.ev(AppEvent::Drag { x: x + 24.0, y }) && !s.ev(AppEvent::Drag { x: x + 25.0, y }));
+    assert!(chord(&mut s, 'c', "cs") && asked(&mut s) == copy("let"));
+    // All of it, as it is (its line break too); cut, and the cut undone.
+    assert!(
+        chord(&mut s, 'a', "c") && chord(&mut s, 'c', "c") && asked(&mut s) == copy("let a;\nb")
+    );
+    assert!(chord(&mut s, 'x', "c") && asked(&mut s) == copy("let a;\nb"));
+    assert_eq!(s.events(), [change(4, 2, "")]);
+    s.show(vec![input(5, ""), area(), code(2, "", vec![])], vec![]);
+    assert!(chord(&mut s, 'z', "c") && s.events() == [change(4, 3, "let a;\nb")]);
+    // Typed as the page sends it (each character a key, then its text), a word is one step.
+    s.show(vec![input(5, ""), area(), code(3, "let a;\nb", vec![])], vec![]);
+    s.ev(key(Key::End, ""));
+    for c in ['x', 'y', 'z'] {
+        assert!(!s.ev(key(Key::Char(c), "")) && s.ev(text(&c.to_string())));
+        s.show(vec![input(5, ""), area(), code(3, "let a;\nb", vec![])], vec![]);
+    }
+    assert_eq!(s.events().last(), Some(&change(4, 6, "let a;\nbxyz")));
+    assert!(chord(&mut s, 'z', "c") && s.events() == [change(4, 7, "let a;\nb")]);
+    // With nothing selected there a copy copies what the window shows; Ctrl+S and the other
+    // chords are still the program's.
+    s.ev(key(Key::Left, ""));
+    assert!(chord(&mut s, 'c', "c") && asked(&mut s) == [R::CopyShown]);
+    chord(&mut s, 's', "c");
+    let ctrl_s = Event::Key { id: 4, key: uiwire::Key::Char, mods: mods::CTRL, ch: 's' };
+    assert!(s.events() == [ctrl_s] && asked(&mut s).is_empty());
+    // A window that failed says why, and that is copied too.
+    let mut s = Sys::new(true);
+    s.k.message(&mut s.fs, 2, &wire::Msg::Exit { status: 101 }.encode());
+    s.ev(AppEvent::Io);
+    s.asked.clear();
+    assert!(!s.ev(key(Key::Char('c'), "c")) && s.asked == [R::CopyShown]);
+}
+
+#[test]
+fn a_terminals_cells_are_selected_by_a_drag_and_ctrl_c_interrupts_only_with_none() {
+    let mut s = Sys::new(false);
+    let term = Remote::new(TERMINAL, vec!["terminal".into()], &Ai::default());
+    s.r = Remote { own: Some("bin/terminal.wasm"), tty: Some(Default::default()), ..term };
+    s.ev(AppEvent::Resized { w: 600.0, h: 400.0 });
+    s.events();
+    // A screen of two rows of six cells.
+    let screen = |rows: [&str; 2]| {
+        let cell = |c: char| [&(c as u32 | 1 << 24).to_le_bytes()[..], &[0; 9]].concat();
+        let cells = rows.concat().chars().flat_map(cell).collect();
+        vec![Node::Screen { id: 1, cols: 6, rows: 2, cursor: None, cells }]
+    };
+    s.show(screen(["ls -la", "ok    "]), vec![]);
+    let chord = |s: &mut Sys, mods: &str| s.ev(key(Key::Char('c'), mods));
+    let asked = |s: &mut Sys| mem::take(&mut s.asked);
+    let copy = |text: &str| vec![R::Copy(text.into())];
+    let ctrl_c = Event::Key { id: 0, key: uiwire::Key::Char, mods: mods::CTRL, ch: 'c' };
+    // With nothing selected Ctrl+C is the shell's: its interrupt.
+    assert!(!chord(&mut s, "c") && s.events() == [ctrl_c.clone()] && asked(&mut s).is_empty());
+    // A press and a drag select the cells between them, in reading order: the program hears
+    // none of it, and they are drawn selected.
+    let drag = |s: &mut Sys, from: (f32, f32), to: (f32, f32)| {
+        let at = |(col, row): (f32, f32)| (14.0 + 8.0 * col, 14.0 + 17.0 * row + 8.0);
+        let ((x, y), id) = (at(from), Some(WidgetId(1)));
+        s.ev(AppEvent::PointerDown { x, y, id });
+        let (x, y) = at(to);
+        [s.ev(AppEvent::Drag { x, y }), s.ev(AppEvent::Drag { x, y })]
+    };
+    assert_eq!(drag(&mut s, (3.1, 0.0), (1.9, 1.0)), [true, false]);
+    assert!(s.r.texts.picked == Some([(0, 3), (1, 2)]) && s.events().is_empty());
+    let picked = |s: &mut Sys| {
+        s.draw().0.instances().iter().filter(|i| i.color == THEMES[0].selection).count()
+    };
+    assert_eq!(picked(&mut s), 2, "a band a row");
+    // Ctrl+C then copies them, ends the selection and is no interrupt; the next one is.
+    assert!(chord(&mut s, "c") && asked(&mut s) == copy("-la\nok") && s.events().is_empty());
+    assert!(s.r.texts.picked.is_none() && picked(&mut s) == 0);
+    assert!(!chord(&mut s, "c") && s.events() == [ctrl_c] && asked(&mut s).is_empty());
+    // Ctrl+Shift+C and Cmd+C copy what is selected and leave it so; neither is the shell's.
+    drag(&mut s, (1.9, 1.0), (3.1, 0.0));
+    for mods in ["cs", "m"] {
+        assert!(!chord(&mut s, mods) && asked(&mut s) == copy("-la\nok"), "{mods}");
+    }
+    assert!(s.r.texts.picked.is_some() && s.events().is_empty());
+    // A frame that leaves the text under it keeps the selection; one that changes it ends it.
+    s.show(screen(["ls -la", "ok  $ "]), vec![]);
+    assert!(s.r.texts.picked.is_some());
+    s.show(screen(["ls -la", "no    "]), vec![]);
+    assert!(s.r.texts.picked.is_none());
+    // So does a key that goes to the shell, or text; the wheel, the Terminal's own, does not.
+    let enter = Event::Key { id: 0, key: uiwire::Key::Enter, mods: 0, ch: '\0' };
+    drag(&mut s, (0.0, 0.0), (2.0, 0.0));
+    s.ev(AppEvent::Wheel { x: 0.0, y: 0.0, dy: 34.0 });
+    assert!(s.r.texts.picked.is_some() && s.events() == [Event::Wheel { dy: 34 }]);
+    assert!(s.ev(key(Key::Enter, "")) && s.r.texts.picked.is_none() && s.events() == [enter]);
+    drag(&mut s, (0.0, 0.0), (2.0, 0.0));
+    assert!(s.ev(text("x")) && s.r.texts.picked.is_none());
+    assert_eq!(s.events(), [Event::Text { text: "x".into() }]);
+    // A press alone selects nothing, and ends what was selected.
+    drag(&mut s, (0.0, 0.0), (2.0, 0.0));
+    assert!(s.ev(press(1)) && picked(&mut s) == 0);
+    // With nothing selected, Ctrl+Shift+C and Cmd+C copy all the screen shows, less the blank
+    // rows under it.
+    s.show(screen(["ls -la", "      "]), vec![]);
+    for mods in ["cs", "m"] {
+        assert!(!chord(&mut s, mods) && asked(&mut s) == copy("ls -la") && s.events().is_empty());
+    }
+}

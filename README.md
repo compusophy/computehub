@@ -86,6 +86,11 @@ The code and notes use their own words. What each is, in the field's:
 - **Programs.** Apps are WebAssembly programs (WASI preview 1), each in its own Web Worker,
   under a small kernel in the page: processes, a file system, consoles, jobs and pipes. A program
   with a window describes it as a widget tree; the desktop draws it.
+- **Text.** Select it with Shift and the arrows or a mouse drag (in the Terminal, the cells of
+  its screen), copy it out of the tab with Ctrl/Cmd+C and cut it with Ctrl/Cmd+X; with nothing
+  selected, a copy takes all the text the window shows. Ctrl/Cmd+Z undoes an edit and Shift+Z
+  (or Ctrl+Y) does it again. Not yet: a selection by finger or by word, and a caret in the
+  one-line fields.
 - **Terminal.** A program drawing an xterm screen of `/bin/sh`, a small shell: two dozen
   commands of its own (`ls -l`, `cat -n`, `mv`, `rm -r`, `test`, ...) and the programs in `/bin`
   (`wc`, `rev`), pipes (`a | b`), redirects (`<`, `>`, `>>`), variables (`x=1`, `$x`, `$?`),

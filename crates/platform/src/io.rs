@@ -97,6 +97,7 @@ pub(crate) fn apply(s: &Rc<Shared>, effects: Vec<Effect>) {
             Effect::LinkSend { id, data } => crate::link::send(s, id, &data),
             Effect::Unlink(id) => crate::link::close(s, id),
             Effect::Estimate => crate::link::estimate(s),
+            Effect::Copy(text) => crate::nav::copy(&text),
         }
     }
 }
