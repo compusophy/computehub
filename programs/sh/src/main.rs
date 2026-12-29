@@ -175,10 +175,18 @@ fn main() -> ExitCode {
         }
     };
     if let Some(text) = script {
-        // A script: a line a command, on a console left as it was.
+        // A script: a line a command (a loop or an `if` may take several), on a console left
+        // as it was.
         os.ctl = None;
-        for line in text.lines() {
-            sh.run(line, &mut os);
+        let mut held = String::new();
+        // (After the last line, what is held is a loop never ended: run, it says so.)
+        for line in text.lines().map(Some).chain([None]) {
+            held.push_str(line.unwrap_or_default());
+            if line.is_some() && sh::unfinished(&held) {
+                held.push('\n');
+                continue;
+            }
+            sh.run(&std::mem::take(&mut held), &mut os);
             show(&std::mem::take(&mut sh.out), false);
             if sh.quit {
                 break;

@@ -5,7 +5,10 @@
 //! kernel's jobs ([`job`]): programs joined by `|`, the first of which may be a command (its
 //! output the job's input), reading a file with `<`, writing one with `>` (`>>` appends). A line's
 //! commands run in turn (`;`, `&&`, `||`), and a word with a bare `*` or `?` is the names it
-//! matches. What only the desktop does (open an app, switch the theme) the shell asks of its
+//! matches. A line (or a script's lines) may hold variables (`x=1`, `$x`, `"$x"`, `$?`), filled
+//! in as each command runs, and loops and tests around its commands (`for`, `while`, `until`,
+//! `if`, with `test`), which always end: the loops of one line take 100,000 turns at most. Not
+//! read: `$( )`, functions, a script's arguments. What only the desktop does (open an app, switch the theme) the shell asks of its
 //! Terminal in an escape, `OSC 1729 ; verb ; arg BEL`; what a command shows holds no escape but
 //! a CSI, and a file's name shows with a `?` for each control, so neither a file's text nor its
 //! name asks. Files and jobs are reached through a [`Sys`]: the program's WASI calls, or a VFS
@@ -13,6 +16,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::iter::Peekable;
 use std::mem;
 
 pub use vfs::Entry;
@@ -72,7 +76,7 @@ const RM: &str = "rm [-rf] <path>...";
 /// Every command: name, flag letters, fewest and most operands (flags not counted), synopsis
 /// (for `help` and usage errors), what it does (for `help`; empty is left out), what it runs.
 #[rustfmt::skip]
-const COMMANDS: [(&str, &str, usize, usize, &str, &str, Cmd); 20] = [
+const COMMANDS: [(&str, &str, usize, usize, &str, &str, Cmd); 24] = [
     ("ls", "aAlh1", 0, ANY, "ls [-alh1] [path]...",
         "list directories; -a shows dot files, -l kinds (d a directory) and sizes (-h as \
         1.5K), -1 a name a line", ls),
@@ -142,6 +146,13 @@ const COMMANDS: [(&str, &str, usize, usize, &str, &str, Cmd); 20] = [
             let parts: Vec<&str> = (0..4).filter(|i| f & (2 << i) != 0).map(|i| UNAME[i]).collect();
             io.line(&parts, " ");
         }),
+    ("test", "", 0, ANY, TEST,
+        "whether its words hold, for if, while and until: a = b, a != b, -n a (not empty), -z a, \
+        a -eq b (-ne -lt -le -gt -ge: numbers), -e path, -f file, -d dir, ! before any; \
+        [ words ] is the same", test),
+    ("[", "", 0, ANY, "[ <words> ]", "", test),
+    ("true", "", 0, ANY, "true", "succeed (false: fail)", |_, _, _, _, _| {}),
+    ("false", "", 0, ANY, "false", "", |_, _, _, io, _| io.failed = 1),
     ("exit", "", 0, 1, "exit [status]",
         "end the shell; its terminal closes, or shows a status other than 0", |s, a, _, io, _| {
         match a.first().map(|n| (n, n.parse::<u8>())) {
@@ -182,7 +193,127 @@ fn help(io: &mut Io<'_>, cols: usize) {
         wrap_line(&line, cols, lead, &mut s);
         s.push('\n');
     }
+    push_all(&mut s, &[bold, "Scripts", end, "\n"]);
+    for line in SCRIPTS {
+        wrap_line(&["  ", line].concat(), cols, 6, &mut s);
+        s.push('\n');
+    }
     io.out(&s);
+}
+
+/// `help`'s last section: what a line may hold beside commands.
+const SCRIPTS: [&str; 4] = [
+    "x=1 sets a variable; $x, ${x} and \"$x\" are its value ($x cut at its blanks), $? the last \
+     status, $HOME, $PWD",
+    "for x in a b; do ...; done",
+    "while ...; do ...; done (until: while it fails); break, continue",
+    "if ...; then ...; elif ...; then ...; else ...; fi",
+];
+
+/// `test`'s synopsis.
+const TEST: &str = "test <words>";
+
+/// `test` and `[`: whether its words hold (status 0), or not (1); 2 for words it does not read.
+fn test(s: &mut Shell, words: &[&str], _: u32, io: &mut Io<'_>, sys: &mut dyn Sys) {
+    let words = match (io.cmd, words) {
+        ("[", [inner @ .., "]"]) => inner,
+        ("[", _) => return io.usage("[ <words> ]"),
+        _ => words,
+    };
+    let (not, words) = match words {
+        ["!", rest @ ..] => (true, rest),
+        _ => (false, words),
+    };
+    let mut kind = |path: &str| s.abs(path).ok().and_then(|p| sys.kind(&p));
+    let number = |a: &str| a.parse::<i64>().ok();
+    let holds = match *words {
+        [] => Some(false),
+        [a] | ["-n", a] => Some(!a.is_empty()),
+        ["-z", a] => Some(a.is_empty()),
+        ["-e", path] => Some(kind(path).is_some()),
+        ["-f", path] => Some(kind(path) == Some(false)),
+        ["-d", path] => Some(kind(path) == Some(true)),
+        [a, "=", b] => Some(a == b),
+        [a, "!=", b] => Some(a != b),
+        [a, op @ ("-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge"), b] => {
+            number(a).zip(number(b)).map(|(a, b)| match op {
+                "-eq" => a == b,
+                "-ne" => a != b,
+                "-lt" => a < b,
+                "-le" => a <= b,
+                "-gt" => a > b,
+                _ => a >= b,
+            })
+        }
+        _ => None,
+    };
+    match holds {
+        Some(holds) => io.failed = u8::from(holds == not),
+        None => io.usage(TEST),
+    }
+}
+
+/// The most turns the loops of one line take, the longest value a variable holds and the most
+/// variables: a line always ends, and a shell holds no more than a job may.
+const TURNS: u32 = 100_000;
+const VALUE: usize = 64 << 10;
+const VARS: usize = 256;
+
+/// In a parsed word, a variable to fill in when its command runs: its name between [`VAR`] (its
+/// value is cut into words at its blanks: typed bare) or [`QVAR`] (taken whole: typed in
+/// `"…"`) and [`VEND`]. Private-use characters, which a line is cleared of as it is read.
+const VAR: char = '\u{e000}';
+const QVAR: char = '\u{e001}';
+const VEND: char = '\u{e002}';
+
+/// The parts of a parsed word: text as it is (`None`), and each variable's name with whether
+/// its value is cut at blanks.
+fn parts(mut text: &str) -> Vec<(Option<bool>, &str)> {
+    let mut out = Vec::new();
+    while let Some((before, var)) = text.split_once([VAR, QVAR]) {
+        // (The marker itself, which the split took: the character before `var`.)
+        let cut = text.get(before.len()..).is_some_and(|m| m.starts_with(VAR));
+        let (name, after) = var.split_once(VEND).unwrap_or((var, ""));
+        out.extend([(None, before), (Some(cut), name)]);
+        text = after;
+    }
+    out.push((None, text));
+    out
+}
+
+/// Whether `name` may name a variable: letters, digits and `_`, no digit first.
+fn named(name: &str) -> bool {
+    let ok = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    name.chars().all(ok) && name.starts_with(|c: char| ok(c) && !c.is_ascii_digit())
+}
+
+/// The variable a `$` just read names, taken off `chars`: `?`, `{name}` or a name; none for a
+/// `$` that names nothing, which is then a `$`.
+fn variable(
+    chars: &mut Peekable<impl Iterator<Item = char>>,
+) -> Result<Option<String>, &'static str> {
+    let part = |c: &char| c.is_ascii_alphanumeric() || *c == '_';
+    let mut name = String::new();
+    match chars.peek() {
+        Some('(') => return Err("$( ) is not read: a $ takes a variable's name"),
+        Some('?') => name.extend(chars.next()),
+        Some('{') => {
+            chars.next();
+            while let Some(c) = chars.next_if(part) {
+                name.push(c);
+            }
+            if !named(&name) || chars.next() != Some('}') {
+                return Err("${ needs a name and a }");
+            }
+        }
+        Some(c) if part(c) && !c.is_ascii_digit() => {
+            while let Some(c) = chars.next_if(part) {
+                name.push(c);
+            }
+        }
+        _ => {}
+    }
+    Ok((!name.is_empty()).then_some(name))
 }
 
 /// Word-wraps `text` to `cols` columns into `out`, line by line.
@@ -371,6 +502,14 @@ pub struct Shell {
     ran: bool,
     /// The start of a key the last bytes ended inside, which goes before the next.
     tail: Vec<u8>,
+    /// The variables set (`name=value`), in the order they first were.
+    vars: Vec<(String, String)>,
+    /// The lines entered of a loop or an `if` not yet ended, which the next goes after.
+    pending: String,
+    /// The turns the loops of the line being run have taken, and whether a job of it was ended
+    /// by Ctrl+C: either ends the line.
+    turns: u32,
+    cut: bool,
 }
 
 impl Default for Shell {
@@ -380,8 +519,9 @@ impl Default for Shell {
         let (out, line, history, draft, mark, tail) = Default::default();
         let (cols, rows, cwd) = (80, 24, Vfs::HOME.into());
         let (quit, status, pos, browse, caret, ran) = (false, 0, 0, None, (0, 0), false);
+        let (vars, pending, turns, cut) = (Vec::new(), String::new(), 0, false);
         Shell { out, cols, rows, quit, status, exited: None, cwd, line, pos, history, browse,
-            draft, caret, mark, ran, tail }
+            draft, caret, mark, ran, tail, vars, pending, turns, cut }
     }
 }
 
@@ -548,6 +688,7 @@ impl Shell {
                     self.redraw();
                     self.out.push_str("^C\n");
                     (self.line, self.pos, self.browse) = (Vec::new(), 0, None);
+                    self.pending.clear();
                     self.render();
                     edited = false;
                     continue;
@@ -594,6 +735,12 @@ impl Shell {
         (self.pos, self.browse) = (0, None);
         if !line.trim().is_empty() && self.history.last() != Some(&line) {
             self.history.push(line.clone());
+        }
+        // A loop or an `if` not ended yet waits for its other lines, at a prompt of its own.
+        let line = mem::take(&mut self.pending) + &line;
+        if unfinished(&line) {
+            self.pending = line + "\n";
+            return self.render();
         }
         self.mark.clear();
         let start = self.out.len();
@@ -661,9 +808,14 @@ impl Shell {
             Some(rest) if rest.is_empty() || rest.starts_with('/') => ("~", rest),
             _ => ("", &cwd[..]),
         };
-        let prompt = [&self.mark[..], USER, tilde, dir, "$ "];
+        let more = !self.pending.is_empty();
+        let prompt =
+            if more { ["", "", "", "", "> "] } else { [&self.mark[..], USER, tilde, dir, "$ "] };
         let out = &mut self.out;
-        push_all(out, &["\x1b[31m", &self.mark, GREEN, tilde, dir, "\x1b[m$ "]);
+        match more {
+            true => out.push_str("> "),
+            false => push_all(out, &["\x1b[31m", &self.mark, GREEN, tilde, dir, "\x1b[m$ "]),
+        }
         out.extend(self.line.iter());
         let caret = prompt.iter().map(|s| s.chars().count()).sum::<usize>() + self.pos;
         let (mut i, mut end, mut at) = (0, (0, 0), None);
@@ -694,25 +846,268 @@ impl Shell {
         self.caret = at;
     }
 
-    /// Runs one command line: its commands in turn (one after `&&` only if the one before
-    /// succeeded, after `||` only if it failed, else it keeps that status), till one ends the
-    /// shell; nothing for a line that
-    /// does not parse. Each word that is a pattern is first the paths it matches, as each runs.
+    /// Runs one command line (or several, a line break as a `;`): its commands in turn (one
+    /// after `&&` only if the one before succeeded, after `||` only if it failed, else it keeps
+    /// that status), its loops and tests around theirs, till one ends the shell; nothing for a
+    /// line that does not parse. As each command runs, its variables are their values and each
+    /// word that is a pattern is the paths it matches.
     pub fn run(&mut self, line: &str, sys: &mut dyn Sys) {
-        let lines = match parse(line) {
-            Ok(parsed) => parsed,
+        let steps = match parse(line).and_then(nest) {
+            Ok(steps) => steps,
             Err(e) => return self.fail(2, &["sh: ", e]),
         };
-        for mut one in lines {
-            if self.quit {
-                break;
+        (self.turns, self.cut) = (0, false);
+        self.walk(&steps, sys);
+    }
+
+    /// Runs `steps` in turn: how they ended.
+    fn walk(&mut self, steps: &[Step], sys: &mut dyn Sys) -> Flow {
+        for step in steps {
+            if self.quit || self.cut {
+                return Flow::Stop;
             }
-            if one.when.is_none_or(|ok| ok == (self.status == 0)) {
-                self.mark.clear();
-                self.glob(&mut one, sys);
-                self.command(one, sys);
+            if step.when.is_some_and(|ok| ok != (self.status == 0)) {
+                continue;
+            }
+            let flow = match &step.what {
+                What::Run(line) => self.one(line, sys),
+                What::For(name, words, body) => {
+                    let mut words = self.fill(words);
+                    self.glob(&mut words, sys);
+                    let (mut flow, mut last) = (Flow::On, 0);
+                    for word in words.stages.pop().unwrap_or_default() {
+                        if !self.turn() || !self.set(name, word) {
+                            flow = Flow::Stop;
+                            break;
+                        }
+                        self.status = 0;
+                        let turn = self.walk(body, sys);
+                        last = self.status;
+                        match turn {
+                            Flow::Break => break,
+                            Flow::Stop => {
+                                flow = Flow::Stop;
+                                break;
+                            }
+                            Flow::On | Flow::Continue => {}
+                        }
+                    }
+                    if flow == Flow::On {
+                        self.status = last;
+                    }
+                    flow
+                }
+                What::While(until, tests, body) => {
+                    let (mut flow, mut last) = (Flow::On, 0);
+                    loop {
+                        if !self.turn() || self.walk(tests, sys) == Flow::Stop {
+                            flow = Flow::Stop;
+                            break;
+                        }
+                        if (self.status == 0) == *until {
+                            break;
+                        }
+                        self.status = 0;
+                        let turn = self.walk(body, sys);
+                        last = self.status;
+                        match turn {
+                            Flow::Break => break,
+                            Flow::Stop => {
+                                flow = Flow::Stop;
+                                break;
+                            }
+                            Flow::On | Flow::Continue => {}
+                        }
+                    }
+                    if flow == Flow::On {
+                        self.status = last;
+                    }
+                    flow
+                }
+                What::If(arms, other) => {
+                    let (mut flow, mut body) = (Flow::On, other);
+                    for (tests, then) in arms {
+                        flow = self.walk(tests, sys);
+                        if flow != Flow::On || self.status == 0 {
+                            body = then;
+                            break;
+                        }
+                    }
+                    if flow == Flow::On {
+                        // (An `if` that runs nothing succeeds.)
+                        self.status = 0;
+                        flow = self.walk(body, sys);
+                    }
+                    flow
+                }
+            };
+            if flow != Flow::On {
+                return flow;
             }
         }
+        Flow::On
+    }
+
+    /// One more turn of a loop of the line being run: none past [`TURNS`], which says so and
+    /// ends the line. A loop of the shell's own commands is run by no job that Ctrl+C could
+    /// end, and a tab has one shell.
+    fn turn(&mut self) -> bool {
+        self.turns += 1;
+        if self.turns > TURNS {
+            self.fail(1, &["sh: a loop was stopped: its line ran 100000 turns"]);
+            self.cut = true;
+        }
+        !self.cut
+    }
+
+    /// Runs one command of a line. `break` and `continue` alone end a loop's turn; words of
+    /// `name=value` alone set variables, each value with its own variables filled in and cut
+    /// nowhere; anything else is a command, its variables filled in and its patterns matched.
+    fn one(&mut self, line: &Line, sys: &mut dyn Sys) -> Flow {
+        self.mark.clear();
+        let alone = line.stages.len() == 1 && line.input.is_none() && line.output.is_none();
+        let words = line.stages.first().map_or(&[][..], |w| &w[..]);
+        match words {
+            [w] if alone && line.bare & 1 == 1 && w == "break" => return Flow::Break,
+            [w] if alone && line.bare & 1 == 1 && w == "continue" => return Flow::Continue,
+            _ => {}
+        }
+        if alone && !words.is_empty() && line.sets.trailing_ones() as usize >= words.len() {
+            for word in words {
+                let (name, value) = word.split_once('=').unwrap_or((word, ""));
+                let value = self.filled(value, false);
+                if !self.set(name, value) {
+                    return Flow::On;
+                }
+            }
+            self.status = 0;
+            return Flow::On;
+        }
+        let mut line = self.fill(line);
+        if line.stages.len() > 1 && line.stages.iter().any(Vec::is_empty) {
+            self.fail(2, &["sh: a | needs a program on each side"]);
+            return Flow::On;
+        }
+        line.stages.retain(|s| !s.is_empty());
+        self.glob(&mut line, sys);
+        self.command(line, sys);
+        Flow::On
+    }
+
+    /// What the variable `name` holds: the last status for `?`, the shell's own (`HOME`, `PWD`,
+    /// `USER`), what was set; nothing for one never set.
+    fn value(&self, name: &str) -> String {
+        match name {
+            "?" => {
+                let mut status = String::new();
+                push_int(&mut status, u64::from(self.status as u8), 0);
+                status
+            }
+            "HOME" => Vfs::HOME.into(),
+            "PWD" => self.cwd.clone(),
+            "USER" => "guest".into(),
+            _ => self.vars.iter().find(|v| v.0 == name).map(|v| v.1.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// Sets the variable `name` (said and refused: one of the shell's own, a value or a count
+    /// past what a shell may hold).
+    fn set(&mut self, name: &str, value: String) -> bool {
+        let at = self.vars.iter().position(|v| v.0 == name);
+        let why = match name {
+            "HOME" | "PWD" | "USER" => "is the shell's own",
+            _ if value.len() > VALUE => "too long a value (64 KB at most)",
+            _ if at.is_none() && self.vars.len() >= VARS => "too many variables (256 at most)",
+            _ => {
+                match at {
+                    Some(i) => self.vars[i].1 = value,
+                    None => self.vars.push((name.into(), value)),
+                }
+                return true;
+            }
+        };
+        self.fail(1, &["sh: ", name, ": ", why]);
+        false
+    }
+
+    /// `text` (a parsed word) with each variable's value in its place, cut nowhere; in a
+    /// `pattern`, a value's `*`, `?` and `\` as themselves.
+    fn filled(&self, text: &str, pattern: bool) -> String {
+        let mut out = String::new();
+        for (var, part) in parts(text) {
+            if var.is_none() {
+                out.push_str(part);
+                continue;
+            }
+            for c in self.value(part).chars() {
+                if pattern && matches!(c, '*' | '?' | '\\') {
+                    out.push('\\');
+                }
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    /// The words `word` (a parsed word) is once its variables are filled in: a bare one's
+    /// value is cut at its blanks, so a word may become several, or none where all it held
+    /// was a bare variable that is empty; a quoted one's is taken whole.
+    fn fields(&self, word: &str) -> Vec<String> {
+        let (mut out, mut cur) = (Vec::new(), String::new());
+        // Whether `cur` is a word yet (an empty one is, once anything but a bare variable made
+        // it), and whether the word held a bare variable at all.
+        let (mut some, mut cuts) = (false, false);
+        for (var, part) in parts(word) {
+            match var {
+                None => {
+                    some |= !part.is_empty();
+                    cur.push_str(part);
+                }
+                Some(false) => {
+                    some = true;
+                    cur.push_str(&self.value(part));
+                }
+                Some(true) => {
+                    cuts = true;
+                    for (i, piece) in self.value(part).split([' ', '\t', '\n']).enumerate() {
+                        if i > 0 && mem::take(&mut some) {
+                            out.push(mem::take(&mut cur));
+                        }
+                        some |= !piece.is_empty();
+                        cur.push_str(piece);
+                    }
+                }
+            }
+        }
+        if some || !cuts {
+            out.push(cur);
+        }
+        out
+    }
+
+    /// `line` with its variables filled in ([`Shell::fields`]; a redirect's path whole). A word
+    /// that became several, or none, is no pattern.
+    fn fill(&self, line: &Line) -> Line {
+        let whole = |path: &String| self.filled(path, false);
+        let mut out = Line {
+            input: line.input.as_ref().map(whole),
+            output: line.output.as_ref().map(|(path, append)| (whole(path), *append)),
+            when: line.when,
+            ..Line::default()
+        };
+        for (s, words) in line.stages.iter().enumerate() {
+            let mut stage = Vec::new();
+            for (i, word) in words.iter().enumerate() {
+                let fields = self.fields(word);
+                let pattern = line.globs.iter().find(|g| (g.0, g.1) == (s, i));
+                if let (Some(g), 1) = (pattern, fields.len()) {
+                    out.globs.push((s, stage.len(), self.filled(&g.2, true)));
+                }
+                stage.extend(fields);
+            }
+            out.stages.push(stage);
+        }
+        out
     }
 
     /// Replaces each pattern of `line` with the paths it matches, sorted (dot files only for a
@@ -762,9 +1157,12 @@ impl Shell {
             let (name, ok, min, max, synopsis, _, run) = COMMANDS[i];
             let args: Vec<&str> = stages[0].iter().skip(1).map(String::as_str).collect();
             io.cmd = name;
-            // echo takes its words as they come, `--` too (POSIX); the rest, flags first.
-            let parsed =
-                if name == "echo" { Some((0, &args[..])) } else { flags(&args, ok, &mut io) };
+            // echo takes its words as they come, `--` too (POSIX), and so does a test, whose
+            // words start with `-`; the rest, flags first.
+            let parsed = match name {
+                "echo" | "test" | "[" => Some((0, &args[..])),
+                _ => flags(&args, ok, &mut io),
+            };
             if let Some((f, operands)) = parsed {
                 if (min..=max).contains(&operands.len()) {
                     run(self, operands, f, &mut io, sys);
@@ -837,7 +1235,8 @@ impl Shell {
         };
         match sys.run(&std::mem::take(&mut self.out), &bytes) {
             Ok(status) => {
-                (self.ran, self.status) = (true, status);
+                // (A job Ctrl+C ended ends the loops it ran in too.)
+                (self.ran, self.status, self.cut) = (true, status, status == 130);
                 if status != 0 {
                     push_int(&mut self.mark, u64::from(status as u32), 0);
                     self.mark.push(' ');
@@ -1123,6 +1522,11 @@ struct Line {
     output: Out,
     when: Option<bool>,
     globs: Vec<(usize, usize, String)>,
+    /// Bit `i`: word `i` of the first stage was typed bare (no quote, escape or variable in
+    /// it), so it may be a word of the shell's own (`for`, `do`, `break`...).
+    bare: u64,
+    /// Bit `i`: word `i` of the first stage is `name=value`, the name and the `=` typed bare.
+    sets: u64,
 }
 
 impl Line {
@@ -1131,33 +1535,43 @@ impl Line {
     }
 }
 
-/// Splits a command line into commands, at `;`, `&&` and `||` (the next only if this one
-/// succeeds, fails), each into stages of words, at `|`, and its redirects: `< path`, `> path` and `>> path`, one
-/// of each. `'…'` is literal, `"…"` takes `\"` and `\\`, a bare `\` escapes. A bare `~` alone or
-/// before a `/` starting a word is the home (for programs as for commands); a bare `#` starting
-/// a word starts a comment, to the end of the line; a bare `*` or `?` makes the word a pattern.
+/// Splits a command line into commands, at `;`, a line break, `&&` and `||` (the next only if
+/// this one succeeds, fails), each into stages of words, at `|`, and its redirects: `< path`,
+/// `> path` and `>> path`, one of each. `'…'` is literal, `"…"` takes `\"`, `\\` and `\$`, a
+/// bare `\` escapes. A bare `~` alone or before a `/` starting a word is the home (for programs
+/// as for commands); a bare `#` starting a word starts a comment, to the end of its line; a
+/// bare `*` or `?` makes the word a pattern; a `$` and a name, bare or in `"…"`, is a variable,
+/// kept in the word as a marker ([`VAR`]) till the command runs.
 fn parse(line: &str) -> Result<Vec<Line>, &'static str> {
     let (mut lines, mut parsed) = (Vec::new(), Line::default());
     let (mut words, mut word, mut to): (Vec<String>, Option<String>, Option<u8>) =
         (Vec::new(), None, None);
     let (mut pat, mut wild) = (String::new(), false);
+    // Whether the word so far is as typed bare, and whether it began `name=`.
+    let (mut bare, mut sets) = (true, false);
     // Trailing spaces end the last word (two, so a final `\` escapes one).
-    let mut chars = line.chars().chain([' ', ' ']).peekable();
+    let typed = line.chars().filter(|c| !(VAR..=VEND).contains(c));
+    let mut chars = typed.chain([' ', ' ']).peekable();
     while let Some(c) = chars.next() {
         let when = match c {
             '&' => chars.next_if_eq(&'&').map(|_| true),
             '|' => chars.next_if_eq(&'|').map(|_| false),
             _ => None,
         };
-        if when.is_some() || matches!(c, ' ' | '\t' | '>' | '<' | '|' | ';') {
+        if when.is_some() || matches!(c, ' ' | '\t' | '\n' | '>' | '<' | '|' | ';') {
             let glob = mem::take(&mut wild).then(|| pat.clone());
             pat.clear();
+            let (bare, sets) = (mem::replace(&mut bare, true), mem::take(&mut sets));
             match (word.take(), to.take()) {
                 (Some(w), Some(b'<')) => parsed.input = Some(w),
                 (Some(w), Some(r)) => parsed.output = Some((w, r == b'+')),
                 (Some(w), None) => {
                     let at = (parsed.stages.len(), words.len());
                     parsed.globs.extend(glob.map(|p| (at.0, at.1, p)));
+                    if at.0 == 0 && at.1 < 64 {
+                        parsed.bare |= u64::from(bare) << at.1;
+                        parsed.sets |= u64::from(sets) << at.1;
+                    }
                     words.push(w);
                 }
                 (None, pending) => to = pending,
@@ -1174,10 +1588,12 @@ fn parse(line: &str) -> Result<Vec<Line>, &'static str> {
                 '<' if parsed.input.is_some() => return Err("only one < per command"),
                 '>' => to = Some(if chars.next_if_eq(&'>').is_some() { b'+' } else { b'>' }),
                 '<' => to = Some(b'<'),
+                // (A line with nothing on it yet, or only what `&&` waits for.)
+                '\n' if words.is_empty() && parsed.blank() => {}
                 _ if (c == ';' || when.is_some()) && words.is_empty() && parsed.blank() => {
                     return Err("each ; && or || needs a command before it");
                 }
-                _ if c == ';' || when.is_some() => {
+                _ if c == ';' || c == '\n' || when.is_some() => {
                     finish(&mut lines, mem::take(&mut parsed), mem::take(&mut words))?;
                     parsed.when = when;
                 }
@@ -1188,17 +1604,21 @@ fn parse(line: &str) -> Result<Vec<Line>, &'static str> {
             continue;
         }
         if word.is_none() && c == '#' {
-            break;
+            while chars.next_if(|x| *x != '\n').is_some() {}
+            continue;
         }
-        let ends = |c: Option<&char>| matches!(c, Some(' ' | '\t' | '/' | '|' | '<' | '>' | ';'));
+        let ends =
+            |c: Option<&char>| matches!(c, Some(' ' | '\t' | '\n' | '/' | '|' | '<' | '>' | ';'));
         if word.is_none() && c == '~' && ends(chars.peek()) {
-            (word, pat) = (Some(Vfs::HOME.into()), Vfs::HOME.into());
+            (word, pat, bare) = (Some(Vfs::HOME.into()), Vfs::HOME.into(), false);
             continue;
         }
         let w = word.get_or_insert_with(String::new);
-        // Each character as it is (`literal`: quoted or escaped) or as typed, to the word and
-        // its pattern.
+        // Each character as it is (`literal`: quoted or escaped, or a variable's marker) or as
+        // typed, to the word and its pattern.
         let mut put = |x: char, literal: bool| {
+            sets |= bare && !literal && x == '=' && named(w);
+            bare &= !literal;
             w.push(x);
             wild |= !literal && matches!(x, '*' | '?');
             if literal && matches!(x, '*' | '?' | '\\') {
@@ -1212,11 +1632,27 @@ fn parse(line: &str) -> Result<Vec<Line>, &'static str> {
                 match chars.next() {
                     None => return Err("unterminated quote"),
                     Some(q) if q == c => break,
-                    Some('\\') if c == '"' && matches!(chars.peek(), Some('"' | '\\')) => {
+                    Some('\\') if c == '"' && matches!(chars.peek(), Some('"' | '\\' | '$')) => {
                         chars.next().into_iter().for_each(|x| put(x, true));
                     }
+                    Some('$') if c == '"' => match variable(&mut chars)? {
+                        Some(name) => {
+                            [QVAR]
+                                .into_iter()
+                                .chain(name.chars())
+                                .chain([VEND])
+                                .for_each(|x| put(x, true));
+                        }
+                        None => put('$', true),
+                    },
                     Some(x) => put(x, true),
                 }
+            },
+            '$' => match variable(&mut chars)? {
+                Some(name) => {
+                    [VAR].into_iter().chain(name.chars()).chain([VEND]).for_each(|x| put(x, true));
+                }
+                None => put('$', false),
             },
             _ => put(c, false),
         }
@@ -1246,12 +1682,162 @@ fn finish(lines: &mut Vec<Line>, mut parsed: Line, words: Vec<String>) -> Result
     Ok(())
 }
 
+/// A step of a command line: a command, or a loop or a test and the steps it holds; run only
+/// if the step before succeeded (`Some(true)`, after `&&`) or failed.
+#[derive(Debug, PartialEq, Eq)]
+struct Step {
+    when: Option<bool>,
+    what: What,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum What {
+    Run(Line),
+    /// `for name in words; do steps; done`: the words as a line's one stage.
+    For(String, Line, Vec<Step>),
+    /// `while steps; do steps; done`, and `until` (`true`), which goes on while they fail.
+    While(bool, Vec<Step>, Vec<Step>),
+    /// `if steps; then steps; elif steps; then steps; else steps; fi`: each test with what it
+    /// runs, and what runs when none holds.
+    If(Vec<(Vec<Step>, Vec<Step>)>, Vec<Step>),
+}
+
+/// How steps ended: at their end, at a `break` or a `continue` (which the loop around them
+/// takes), or for good (the shell's end, a loop stopped, Ctrl+C).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Flow {
+    On,
+    Break,
+    Continue,
+    Stop,
+}
+
+/// What a line that needs more lines says: a script, and the console, then read on.
+const UNFINISHED: &str = "a for, while or until needs its do and done, an if its then and fi";
+const STRAY: &str = "a do, done, then, elif, else or fi with nothing before it to end";
+const FOR: &str = "a for reads: for name in words; do commands; done";
+const NO_TEST: &str = "a while, until, if or elif needs a command to test";
+const NO_PIPE: &str = "a loop or an if takes no pipe and no redirect of its own";
+
+/// The word of the shell's own that `line` starts with, typed bare.
+fn keyword(line: &Line) -> Option<&'static str> {
+    const WORDS: [&str; 10] =
+        ["for", "while", "until", "if", "do", "done", "then", "elif", "else", "fi"];
+    let first = line.stages.first()?.first()?;
+    WORDS.into_iter().find(|w| line.bare & 1 == 1 && *w == first.as_str())
+}
+
+/// `line` with the first `n` words of its first stage taken off (words of the shell's own):
+/// what is left is a command, or nothing; never a pipe's later stages or a redirect alone.
+fn behead(mut line: Line, n: usize) -> Result<Option<Line>, &'static str> {
+    let Some(first) = line.stages.first_mut().filter(|w| w.len() >= n) else { return Ok(None) };
+    first.drain(..n);
+    (line.bare, line.sets, line.when) = (line.bare >> n, line.sets >> n, None);
+    line.globs.iter_mut().filter(|g| g.0 == 0).for_each(|g| g.1 = g.1.saturating_sub(n));
+    if !line.stages[0].is_empty() {
+        return Ok(Some(line));
+    }
+    line.stages.remove(0);
+    if line.blank() { Ok(None) } else { Err(NO_PIPE) }
+}
+
+/// The steps `lines` are, in their order.
+fn nest(mut lines: Vec<Line>) -> Result<Vec<Step>, &'static str> {
+    lines.reverse();
+    Ok(steps(&mut lines, &[])?.0)
+}
+
+/// Groups `lines` (the next one last) into steps, up to a line that starts with one of `ends`,
+/// which is taken off it and the rest of that line put back: the steps, and which end it was.
+/// With no `ends`, to the last line.
+fn steps(
+    lines: &mut Vec<Line>,
+    ends: &[&'static str],
+) -> Result<(Vec<Step>, &'static str), &'static str> {
+    // The steps up to `end`, which test something: one at least.
+    fn tests(lines: &mut Vec<Line>, end: &'static str) -> Result<Vec<Step>, &'static str> {
+        let (tests, _) = steps(lines, &[end])?;
+        if tests.is_empty() { Err(NO_TEST) } else { Ok(tests) }
+    }
+    let mut out = Vec::new();
+    loop {
+        let Some(line) = lines.pop() else {
+            return if ends.is_empty() { Ok((out, "")) } else { Err(UNFINISHED) };
+        };
+        let (when, word) = (line.when, keyword(&line));
+        if let Some(end) = word.filter(|w| ends.contains(w)) {
+            if when.is_some() {
+                return Err(STRAY);
+            }
+            lines.extend(behead(line, 1)?);
+            return Ok((out, end));
+        }
+        let what = match word {
+            None => What::Run(line),
+            Some("for") => {
+                let name = match &line.stages[0][..] {
+                    [_, name, word, ..] if word == "in" && named(name) => name.clone(),
+                    _ => return Err(FOR),
+                };
+                if line.stages.len() > 1 || line.bare & 6 != 6 || line.input.is_some() {
+                    return Err(FOR);
+                }
+                if line.output.is_some() {
+                    return Err(NO_PIPE);
+                }
+                let words = behead(line, 3)?.unwrap_or_default();
+                match lines.pop() {
+                    None => return Err(UNFINISHED),
+                    Some(next) if keyword(&next) == Some("do") && next.when.is_none() => {
+                        lines.extend(behead(next, 1)?);
+                    }
+                    Some(_) => return Err(FOR),
+                }
+                What::For(name, words, steps(lines, &["done"])?.0)
+            }
+            Some(word @ ("while" | "until")) => {
+                lines.extend(behead(line, 1)?);
+                let tests = tests(lines, "do")?;
+                What::While(word == "until", tests, steps(lines, &["done"])?.0)
+            }
+            Some("if") => {
+                lines.extend(behead(line, 1)?);
+                let (mut arms, mut other) = (Vec::new(), Vec::new());
+                loop {
+                    let tests = tests(lines, "then")?;
+                    let (then, end) = steps(lines, &["elif", "else", "fi"])?;
+                    arms.push((tests, then));
+                    match end {
+                        "elif" => {}
+                        "else" => {
+                            other = steps(lines, &["fi"])?.0;
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
+                What::If(arms, other)
+            }
+            Some(_) => return Err(STRAY),
+        };
+        out.push(Step { when, what });
+    }
+}
+
+/// Whether `text` is a loop or an `if` that has not ended: more lines are to come before it
+/// runs (a script's next line, the console's next entry).
+pub fn unfinished(text: &str) -> bool {
+    parse(text).and_then(nest) == Err(UNFINISHED)
+}
+
 /// A command of a line: its stages, a stage its words, and its `>` file and whether that appends.
 pub type Command = (Vec<Vec<String>>, Option<(String, bool)>);
 
-/// The commands `line` runs, as [`Shell::run`] reads it (patterns not matched yet, quotes and
-/// escapes taken off); `None` if it does not parse (then nothing runs). What a caller may judge
-/// a line by, as the coding agent does before it runs one unasked.
+/// The commands of `line`, as [`Shell::run`] reads them before it runs any (quotes and escapes
+/// taken off; patterns not matched yet, variables not filled in, and the words of a loop or an
+/// `if` still the first of their commands, so a command that is more than it shows is under no
+/// command's name); `None` if it does not parse (then nothing runs). What a caller may judge a
+/// line by, as the coding agent does before it runs one unasked.
 pub fn commands(line: &str) -> Option<Vec<Command>> {
     Some(parse(line).ok()?.into_iter().map(|l| (l.stages, l.output)).collect())
 }

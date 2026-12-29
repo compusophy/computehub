@@ -850,3 +850,125 @@ fn jobs_encode_as_the_kernel_reads_them() {
     let long = [("/bin/a".to_string(), vec!["x".repeat(70_000)])];
     assert_eq!(job("/", (0, ""), (0, ""), &long, b""), None);
 }
+
+#[test]
+fn variables_loops_and_tests() {
+    let (sh, _) = transcript(
+        r#"$ for i in 1 2 3; do echo $i; done
+1
+2
+3
+$ echo $HOME $PWD $USER $nope.
+~ ~ guest .
+$ x=hello; echo $x "$x there" '$x' \$x ${x}s "\$x" $
+hello hello there $x $x hellos $x $
+$ y="a  b"; for w in $y; do echo [$w]; done; for w in "$y" ""; do echo [$w]; done
+[a]
+[b]
+[a b]
+[]
+$ touch one.txt two.txt; d=.
+$ for f in $d/*.txt "$nope"*.app; do echo file $f; done
+file ./notes.txt
+file ./one.txt
+file ./two.txt
+file counter.app
+$ if test -f one.txt; then echo yes; else echo no; fi
+yes
+$ if [ -d one.txt ]; then echo dir; elif [ -f nope ]; then echo nope; else echo neither; fi
+neither
+$ if false; then echo no; fi; echo $?
+0
+$ n=; while [ "$n" != 111 ]; do n=${n}1; echo $n; done
+1
+11
+111
+$ until [ -f made ]; do touch made; echo made it; done
+made it
+$ for i in 1 2 3 4; do if [ $i = 2 ]; then continue; fi; if [ $i = 4 ]; then break; fi; echo $i; done
+1
+3
+$ false; echo $?; true; echo $?; nope; echo $?
+1
+0
+nope: command not found
+127
+$ test 3 -lt 10 && echo less; [ 3 -gt 10 ] || echo not more; [ ! -e nope ] && echo none
+less
+not more
+none
+$ [ 3 -gt ten ]; echo $?; [ a = a; echo $?
+usage: test <words>
+2
+usage: [ <words> ]
+2
+$ for f in a b; do hi $f > out; done
+[job ~ console|/bin/hi hi a|file ~/out]
+[job ~ console|/bin/hi hi b|file ~/out]
+$ true && for i in a; do echo $i; done && echo after
+a
+after
+$ for i in a; do echo $i
+sh: a for, while or until needs its do and done, an if its then and fi
+$ done
+sh: a do, done, then, elif, else or fi with nothing before it to end
+$ for i; do echo; done
+sh: a for reads: for name in words; do commands; done
+$ while; do echo; done
+sh: a while, until, if or elif needs a command to test
+$ for i in a; do echo; done > out
+sh: a loop or an if takes no pipe and no redirect of its own
+$ echo $(ls)
+sh: $( ) is not read: a $ takes a variable's name
+$ echo ${x
+sh: ${ needs a name and a }
+$ HOME=/tmp
+sh: HOME: is the shell's own
+$ 'x'=1
+x=1: command not found
+$ "for" i in a
+for: command not found
+$ $nope
+$ $nope | hi
+sh: a | needs a program on each side
+$ while true; do true; done; echo never
+sh: a loop was stopped: its line ran 100000 turns
+"#,
+    );
+    assert_eq!(sh.status, 1);
+}
+
+#[test]
+fn a_script_of_lines_a_loop_on_the_console_and_a_job_ctrl_c_ended() {
+    // Lines break commands as `;` does, a comment ends with its line, `&&` waits for the next.
+    let (mut sh, mut w) = (Shell::default(), world());
+    sh.run("for i in a b # the two\ndo\n\n  echo $i &&\n  echo .\ndone\necho end", &mut w);
+    assert_eq!(std::mem::take(&mut sh.out), "a\n.\nb\n.\nend\n");
+    assert!(unfinished("for i in a; do") && unfinished("if true\nthen echo") && !unfinished("x"));
+    assert!(!unfinished("done") && !unfinished("for i") && !unfinished("echo 'for"));
+    // The console holds a loop's lines till it ends, at a prompt of its own; Ctrl+C drops them.
+    sh.feed(b"for i in 1 2\r", false, &mut w);
+    assert!(plain(&sh.out).ends_with("\n> \r"), "{:?}", plain(&sh.out));
+    sh.feed(b"do echo $i\r\x03done\r", false, &mut w);
+    assert!(plain(&sh.out).contains("with nothing before it to end"), "{:?}", plain(&sh.out));
+    sh.out.clear();
+    sh.feed(b"for i in 1 2\rdo echo $i; done\r", false, &mut w);
+    assert!(plain(&sh.out).contains("\n1\n2\n") && sh.status == 0, "{:?}", plain(&sh.out));
+    // A job Ctrl+C ended ends its loop: one job ran, of three.
+    w.status = Ok(130);
+    sh.run("for f in a b c; do hi $f; done; echo not reached", &mut w);
+    assert_eq!((w.jobs.len(), sh.status), (1, 130));
+    // What a caller judges a line by: a loop's words and its variables are no command's name.
+    let first = |line: &str| -> Vec<String> {
+        commands(line).unwrap().iter().map(|c| c.0.first().map_or("", |w| &w[0]).into()).collect()
+    };
+    assert_eq!(first("for f in *; do rm $f; done"), ["for", "do", "done"]);
+    assert_eq!(first("ls\nrm -r x"), ["ls", "rm"]);
+    assert_eq!(first("x=rm; $x -r y")[0], "x=rm");
+    assert!(first("x=rm; $x -r y")[1].starts_with(VAR));
+    // A marker typed is no variable: the characters are dropped as the line is read.
+    sh.out.clear();
+    w.status = Ok(0);
+    sh.run("x=1; echo \u{e000}x\u{e002} \u{e001}x\u{e002}", &mut w);
+    assert_eq!(sh.out, "x x\n");
+}
