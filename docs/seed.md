@@ -74,7 +74,7 @@ The colony is meant to be a cooperative: devices give compute, and earn the use 
 what they gave. That needs two things no market supplies by itself. Work must have a measure that
 does not depend on the hardware that did it, and a device's claim to have done it must be cheap for
 any other to check. The seed gives both. Its builds are the same bytes on every device, and the
-machine counts every instruction a program runs, the same count everywhere. The models it is for are
+machine counts every instruction a program runs and the bytes it moves, the same count everywhere. The models it is for are
 the loom's: any device at any size adds what only it knows, and they share predictions, never
 weights.
 
@@ -123,6 +123,10 @@ weights.
   the colony (a build, a run) has a measure no machine's speed changes, and a stranger's claim to
   have done it is checked by doing it again and getting the same bytes for the same fuel: what a
   cooperative where devices earn by the compute they give would count, and how it would trust it.
+  On 2026-12-29 the figure became 66,416,619, the module as it was: fuel now counts the bytes a
+  run moves and clears beside its instructions, a unit for every 8 (a copy, a fill, memory as it
+  is made, the locals a call clears, what is read and written), for a unit once moved a copy of
+  any length as readily as it added two numbers.
 - **2026-12-28: the node in the seed begins** (`programs/seed/node.seed`, 787 lines): its counts
   (what followed each context of up to six tokens, Witten-Bell down the orders, in 32-bit floats
   as the Rust's are) and its weave (each row's logarithm over its floor, woven by weights learned

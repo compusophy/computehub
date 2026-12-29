@@ -3,9 +3,33 @@
 //! Enough of wasm's first version for what the seed writes and somewhat more: one memory, mutable
 //! globals, blocks of no or one result, calls, the integer and float instructions, and bulk
 //! memory's copy and fill. Of WASI it gives `fd_write` (standard output and error, kept),
-//! `fd_read` (standard input, given) and `proc_exit`. Each instruction costs a unit of fuel; a
-//! program that spends what it was given stops ([`Trap::Fuel`]), as does one that does what wasm
-//! forbids, each with its own reason.
+//! `fd_read` (standard input, given) and `proc_exit`.
+//!
+//! Fuel measures the work of a run, the same on every device. Each instruction costs a unit, and
+//! what moves or clears bytes costs a unit more for every 8 of them, begun: `memory.copy` and
+//! `memory.fill` by their length; memory by its size as it is made, 8,192 units a page (the pages
+//! a module begins with, and each it grows by); a call by the locals it clears, 8 bytes each;
+//! `fd_write` and `fd_read` by the bytes written and read, and a unit for each vector they are
+//! given. Eight bytes, because that is what one instruction moves for its unit (a store of 64
+//! bits): an instruction that moves many costs what the plain ones doing its work would at their
+//! cheapest, so no unit buys much more work than another, however a program is written. Work is
+//! paid for before it is done: a program that cannot pay stops ([`Trap::Fuel`]) and nothing it
+//! did is given back, as does one that does what wasm forbids, each with its own reason. What is
+//! done before a run costs none: the module read, and its data laid in its memory.
+//!
+//! A module may be a stranger's, so it is made sure of as it is read: its sections in their
+//! order, every type, function, local, global and label it names one it has, every instruction
+//! one the machine runs, every block ended, and no branch out of its function. As it runs, a
+//! function takes from the stack only what it put there itself. A module that breaks one of
+//! these is refused ([`Trap::Module`]). Every address is worked out in 64 bits, so none wraps on
+//! a device whose own are 32, and one past memory's end stops the run ([`Trap::Memory`]). Nothing
+//! panics. What wasm's own validation would refuse besides is not looked for: a value of one
+//! type read as another, a block that leaves the stack other than its type says. Every value is
+//! kept in 64 bits and an instruction reads what it is given as its own type, so such a module
+//! runs, the same on every device, and wrongs only itself.
+
+#[cfg(test)]
+mod tests;
 
 /// Why a run stopped short of its end.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,10 +62,28 @@ pub struct Run {
 /// The most pages memory may grow to (64 KiB each: 256 MiB), and calls deep.
 const PAGES: u32 = 4096;
 const DEPTH: usize = 20_000;
+/// The bytes of a page, and the fuel one costs as it is made: a unit for every 8 bytes.
+const PAGE: usize = 65536;
+const PAGE_FUEL: u64 = 8192;
+/// The most locals a function may have, past its parameters.
+const LOCALS: u64 = 50_000;
+
+/// The fuel that moving or clearing `n` bytes costs: a unit for every 8 of them, begun.
+fn bytes_fuel(n: u64) -> u64 {
+    n.div_ceil(8)
+}
+
+/// Where `n` bytes at `at` lie in a memory of `len` bytes, if all of them do. Worked out in 64
+/// bits, which an address and a length of 32 bits each cannot fill: nothing wraps, on any device.
+fn span(len: usize, at: u64, n: u64) -> Result<std::ops::Range<usize>, Trap> {
+    let end = at.checked_add(n).filter(|end| *end <= len as u64).ok_or(Trap::Memory)?;
+    Ok(at as usize..end as usize)
+}
 
 struct Body {
     ty: u32,
-    locals: Vec<u8>,
+    /// How many locals it has past its parameters, each cleared when it is called.
+    locals: usize,
     code: Vec<u8>,
     /// For each block, loop, if and else, where its `end` is; for each if, where its `else` is.
     ends: Vec<u32>,
@@ -50,9 +92,11 @@ struct Body {
 
 struct Module {
     types: Vec<(Vec<u8>, Vec<u8>)>,
-    imports: Vec<(String, u32)>,
+    imports: Vec<String>,
     bodies: Vec<Body>,
+    /// The pages memory begins with, and the most it may grow to.
     pages: u32,
+    most: u32,
     globals: Vec<u64>,
     start: usize,
     data: Vec<(u32, Vec<u8>)>,
@@ -149,75 +193,115 @@ impl R<'_> {
     }
 }
 
-/// How many bytes of immediates follow opcode `op` at `at` of `code`, past the opcode.
-fn skip(code: &[u8], at: usize) -> Result<usize, Trap> {
-    let mut r = R { b: code, i: at + 1 };
-    match code[at] {
-        0x02..=0x04 => {
-            r.u8()?;
-        }
-        0x0c | 0x0d | 0x10 | 0x20..=0x24 => {
-            r.u32()?;
-        }
-        0x28..=0x3e => {
-            r.u32()?;
-            r.u32()?;
-        }
-        0x3f | 0x40 => {
-            r.u8()?;
-        }
-        0x41 | 0x42 => {
-            r.sleb()?;
-        }
-        0x44 => {
-            r.take(8)?;
-        }
-        0xfc => match r.u32()? {
-            10 => {
-                r.u8()?;
-                r.u8()?;
-            }
-            11 => {
-                r.u8()?;
-            }
-            0..=7 => {}
-            _ => return Err(bad("a 0xfc instruction this machine does not run")),
-        },
-        _ => {}
-    }
-    Ok(r.i - at - 1)
+/// What a function's code may name: how many functions the module has, and how many locals (its
+/// parameters among them) and globals are in its reach.
+struct Reach {
+    funcs: usize,
+    locals: usize,
+    globals: usize,
 }
 
-/// Where each block's `end` and each if's `else` is.
-fn jumps(code: &[u8]) -> Result<(Vec<u32>, Vec<u32>), Trap> {
+/// Index `i`, which must be one of `n`.
+fn within(i: u32, n: usize, what: &str) -> Result<(), Trap> {
+    if (i as usize) < n { Ok(()) } else { Err(bad(what)) }
+}
+
+/// The next `n` bytes, each of which names the one memory: 0.
+fn memory(r: &mut R, n: usize) -> Result<(), Trap> {
+    for _ in 0..n {
+        if r.u8()? != 0 {
+            return Err(bad("no such memory"));
+        }
+    }
+    Ok(())
+}
+
+/// A function's code made sure of before any of it runs, and where each block's `end` and each
+/// if's `else` is. Every instruction is one the machine runs, and what follows it is read whole
+/// (so no number is taken for an instruction, in code that runs or in code that never would);
+/// every function, local, global and label it names is there; every `else` is an if's, every
+/// block is ended, and the code ends where its function does.
+fn jumps(code: &[u8], reach: &Reach) -> Result<(Vec<u32>, Vec<u32>), Trap> {
     let (mut ends, mut elses) = (vec![0u32; code.len()], vec![0u32; code.len()]);
     let mut open: Vec<usize> = Vec::new();
+    let mut ended = false;
     let mut at = 0;
     while at < code.len() {
+        if ended {
+            return Err(bad("code after its function's end"));
+        }
+        let mut r = R { b: code, i: at + 1 };
         match code[at] {
-            0x02..=0x04 => open.push(at),
-            0x05 => {
-                let &i = open.last().ok_or_else(|| bad("an else outside an if"))?;
-                elses[i] = at as u32;
+            0x02..=0x04 => {
+                if ![0x40, 0x7f, 0x7e, 0x7d, 0x7c].contains(&r.u8()?) {
+                    return Err(bad("a block of a type this machine does not run"));
+                }
                 open.push(at);
             }
-            0x0b => {
-                if let Some(i) = open.pop() {
+            0x05 => {
+                let i = open.last().copied().filter(|i| code[*i] == 0x04 && elses[*i] == 0);
+                let i = i.ok_or_else(|| bad("an else outside an if"))?;
+                elses[i] = at as u32;
+            }
+            0x0b => match open.pop() {
+                Some(i) => {
                     ends[i] = at as u32;
-                    if code[i] == 0x05 {
-                        let j = open.pop().ok_or_else(|| bad("an else outside an if"))?;
-                        ends[j] = at as u32;
+                    if elses[i] != 0 {
+                        ends[elses[i] as usize] = at as u32;
                     }
                 }
+                None => ended = true,
+            },
+            // (A branch as deep as its blocks are goes to its function's own label: it returns.)
+            0x0c | 0x0d => {
+                if r.u32()? as usize > open.len() {
+                    return Err(bad("a branch to no label"));
+                }
             }
-            _ => {}
+            0x10 => within(r.u32()?, reach.funcs, "a call to no function")?,
+            0x20..=0x22 => within(r.u32()?, reach.locals, "no such local")?,
+            0x23 | 0x24 => within(r.u32()?, reach.globals, "no such global")?,
+            0x28..=0x3e => {
+                // (No access is aligned past 8 bytes; later wasm marks another memory's so.)
+                if r.u32()? > 3 {
+                    return Err(bad("an alignment this machine does not run"));
+                }
+                r.u32()?;
+            }
+            0x3f | 0x40 => memory(&mut r, 1)?,
+            0x41 | 0x42 => {
+                r.sleb()?;
+            }
+            0x44 => {
+                r.take(8)?;
+            }
+            0xfc => match r.u32()? {
+                10 => memory(&mut r, 2)?,
+                11 => memory(&mut r, 1)?,
+                _ => return Err(bad("a 0xfc instruction this machine does not run")),
+            },
+            0x00 | 0x01 | 0x0f | 0x1a | 0x1b => {}
+            0x45..=0x5a | 0x61..=0x8a | 0x99..=0xa7 | 0xac | 0xad | 0xb0 => {}
+            0xb6..=0xbb | 0xbd | 0xbf => {}
+            op => {
+                return Err(bad(&format!("an instruction this machine does not run: {op:#04x}")));
+            }
         }
-        at += 1 + skip(code, at)?;
+        at = r.i;
     }
-    if !open.is_empty() {
-        return Err(bad("a block never ended"));
+    if !ended {
+        return Err(bad("a block or a function never ended"));
     }
     Ok((ends, elses))
+}
+
+/// The parameters and the results WASI gives its function `name`, if the machine gives it.
+fn wasi(name: &str) -> Option<(&'static [u8], &'static [u8])> {
+    match name {
+        "fd_write" | "fd_read" => Some((&[0x7f; 4], &[0x7f])),
+        "proc_exit" => Some((&[0x7f], &[])),
+        _ => None,
+    }
 }
 
 fn parse(wasm: &[u8]) -> Result<Module, Trap> {
@@ -229,19 +313,38 @@ fn parse(wasm: &[u8]) -> Result<Module, Trap> {
         imports: Vec::new(),
         bodies: Vec::new(),
         pages: 0,
+        most: 0,
         globals: Vec::new(),
         start: usize::MAX,
         data: Vec::new(),
     };
     let mut funcs = Vec::new();
     let mut r = R { b: wasm, i: 8 };
+    // Where the last section stood in wasm's order.
+    let mut last = 0;
     while r.i < wasm.len() {
         let id = r.u8()?;
         let len = r.u32()? as usize;
         let body = r.take(len)?;
         let mut s = R { b: body, i: 0 };
+        // Sections stand in one order, each once, so what a section names was read before it (a
+        // function's type before the function). A custom one (0) may stand anywhere, and the
+        // count of data segments (12) stands before the code (10).
+        let place = match id {
+            0 => 0,
+            1..=9 => id,
+            12 => 10,
+            10 => 11,
+            11 => 12,
+            _ => return Err(bad("a section this machine does not know")),
+        };
+        if place != 0 {
+            if place <= last {
+                return Err(bad("sections out of their order"));
+            }
+            last = place;
+        }
         match id {
-            0 => {}
             1 => {
                 for _ in 0..s.u32()? {
                     if s.u8()? != 0x60 {
@@ -259,18 +362,27 @@ fn parse(wasm: &[u8]) -> Result<Module, Trap> {
                     if s.u8()? != 0x00 {
                         return Err(Trap::Import(format!("{module}.{name}: not a function")));
                     }
-                    let t = s.u32()?;
-                    if module != "wasi_snapshot_preview1"
-                        || !["fd_write", "fd_read", "proc_exit"].contains(&name.as_str())
-                    {
+                    let t = s.u32()? as usize;
+                    // WASI's three, each taking and giving what WASI says: the machine takes
+                    // their arguments from the stack by that.
+                    let Some(want) = wasi(&name).filter(|_| module == "wasi_snapshot_preview1")
+                    else {
                         return Err(Trap::Import(format!("{module}.{name}")));
+                    };
+                    let ty = m.types.get(t).ok_or_else(|| bad("an import of no type"))?;
+                    if (ty.0.as_slice(), ty.1.as_slice()) != want {
+                        return Err(Trap::Import(format!("{module}.{name}: not as WASI has it")));
                     }
-                    m.imports.push((name, t));
+                    m.imports.push(name);
                 }
             }
             3 => {
                 for _ in 0..s.u32()? {
-                    funcs.push(s.u32()?);
+                    let t = s.u32()?;
+                    if t as usize >= m.types.len() {
+                        return Err(bad("a function of no type"));
+                    }
+                    funcs.push(t);
                 }
             }
             5 => {
@@ -279,9 +391,19 @@ fn parse(wasm: &[u8]) -> Result<Module, Trap> {
                 }
                 let flag = s.u8()?;
                 m.pages = s.u32()?;
-                if flag == 1 {
-                    s.u32()?;
-                }
+                // It may grow to the most the machine gives, or to the most the module says
+                // it may, if that is less. (A module with no memory has none to grow.)
+                m.most = match flag {
+                    0 => PAGES,
+                    1 => {
+                        let most = s.u32()?;
+                        if most < m.pages {
+                            return Err(bad("a memory that begins past its most"));
+                        }
+                        most.min(PAGES)
+                    }
+                    _ => return Err(bad("a memory this machine does not give")),
+                };
             }
             6 => {
                 for _ in 0..s.u32()? {
@@ -300,25 +422,33 @@ fn parse(wasm: &[u8]) -> Result<Module, Trap> {
                     }
                 }
             }
+            // (A function to run before `_start`: the machine would not, so it does not go on.)
+            8 => return Err(bad("a start function, which this machine does not run")),
             10 => {
                 let n = s.u32()? as usize;
                 if n != funcs.len() {
                     return Err(bad("as many bodies as functions"));
                 }
+                let all = m.imports.len() + funcs.len();
                 for ty in funcs.iter().copied() {
                     let size = s.u32()? as usize;
                     let mut f = R { b: s.take(size)?, i: 0 };
-                    let mut locals = Vec::new();
+                    // Only how many locals there are is kept: the machine checks no types, and
+                    // a module of a few bytes may say it has many.
+                    let mut locals = 0u64;
                     for _ in 0..f.u32()? {
-                        let count = f.u32()?;
-                        let t = f.u8()?;
-                        if locals.len() + count as usize > 50_000 {
+                        locals += u64::from(f.u32()?);
+                        f.u8()?;
+                        if locals > LOCALS {
                             return Err(bad("too many locals"));
                         }
-                        locals.extend(std::iter::repeat_n(t, count as usize));
                     }
+                    let locals = locals as usize;
                     let code = f.b[f.i..].to_vec();
-                    let (ends, elses) = jumps(&code)?;
+                    let params = m.types.get(ty as usize).map_or(0, |t| t.0.len());
+                    let reach =
+                        Reach { funcs: all, locals: params + locals, globals: m.globals.len() };
+                    let (ends, elses) = jumps(&code, &reach)?;
                     m.bodies.push(Body { ty, locals, code, ends, elses });
                 }
             }
@@ -326,6 +456,9 @@ fn parse(wasm: &[u8]) -> Result<Module, Trap> {
                 for _ in 0..s.u32()? {
                     if s.u32()? != 0 {
                         return Err(bad("a data segment this machine does not read"));
+                    }
+                    if s.b.get(s.i) != Some(&0x41) {
+                        return Err(bad("a data segment placed by no `i32.const`"));
                     }
                     let at = s.constant()? as u32;
                     let bytes = s.vec_bytes()?;
@@ -335,8 +468,15 @@ fn parse(wasm: &[u8]) -> Result<Module, Trap> {
             _ => {}
         }
     }
-    if m.start == usize::MAX {
-        return Err(bad("no `_start`"));
+    if m.bodies.len() != funcs.len() {
+        return Err(bad("as many bodies as functions"));
+    }
+    // `_start` is a function of the module's own, which takes nothing and gives nothing.
+    let own = m.start.checked_sub(m.imports.len()).and_then(|i| m.bodies.get(i));
+    let start = own.ok_or_else(|| bad("no `_start` among the module's own functions"))?;
+    match m.types.get(start.ty as usize) {
+        Some((p, res)) if p.is_empty() && res.is_empty() => {}
+        _ => return Err(bad("a `_start` that takes or gives a value")),
     }
     Ok(m)
 }
@@ -351,6 +491,8 @@ struct Label {
     again: bool,
 }
 
+/// A call under way: its function, where it is in it, where its locals and its labels begin
+/// among all of them, the stack's height where it began, and how many values it gives back.
 struct Frame {
     body: usize,
     pc: usize,
@@ -365,6 +507,9 @@ struct Vm<'a> {
     mem: Vec<u8>,
     globals: Vec<u64>,
     stack: Vec<u64>,
+    /// The stack's height where the innermost call began: below it are its callers' values,
+    /// which it may not take.
+    floor: usize,
     locals: Vec<u64>,
     labels: Vec<Label>,
     frames: Vec<Frame>,
@@ -381,23 +526,26 @@ enum Host {
     Exit(i32),
 }
 
-/// `wasm` run as a WASI program, `input` its standard input, with `fuel` instructions at most.
+/// `wasm` run as a WASI program, `input` its standard input, with `fuel` units of fuel at most:
+/// one for each instruction, and one for every 8 bytes it moves or clears (see the top).
 pub fn run(wasm: &[u8], input: &[u8], fuel: u64) -> Result<Run, Trap> {
     let m = parse(wasm)?;
     if m.pages > PAGES {
         return Err(Trap::Memory);
     }
-    let mut mem = vec![0u8; m.pages as usize * 65536];
+    // The memory it begins with is paid for as what it grows by is.
+    let left = fuel.checked_sub(u64::from(m.pages) * PAGE_FUEL).ok_or(Trap::Fuel)?;
+    let mut mem = vec![0u8; m.pages as usize * PAGE];
     for (at, bytes) in &m.data {
-        let at = *at as usize;
-        let dst = mem.get_mut(at..at + bytes.len()).ok_or(Trap::Memory)?;
-        dst.copy_from_slice(bytes);
+        let to = span(mem.len(), u64::from(*at), bytes.len() as u64)?;
+        mem[to].copy_from_slice(bytes);
     }
     let mut vm = Vm {
         m: &m,
         mem,
         globals: m.globals.clone(),
         stack: Vec::new(),
+        floor: 0,
         locals: Vec::new(),
         labels: Vec::new(),
         frames: Vec::new(),
@@ -405,13 +553,20 @@ pub fn run(wasm: &[u8], input: &[u8], fuel: u64) -> Result<Run, Trap> {
         read: 0,
         out: Vec::new(),
         err: Vec::new(),
-        fuel,
+        fuel: left,
     };
     let code = match vm.call(m.start)? {
         Host::Go => vm.go()?,
         Host::Exit(code) => code,
     };
     Ok(Run { code, out: vm.out, err: vm.err, fuel: fuel - vm.fuel })
+}
+
+/// What a module is refused with when a function of it takes a value from the stack that it
+/// never put there (its caller's, or none at all).
+#[cold]
+fn short() -> Trap {
+    bad("a value taken from the stack that its function never put there")
 }
 
 fn f(x: u64) -> f64 {
@@ -439,33 +594,52 @@ fn fminmax(x: f64, y: f64, max: bool) -> f64 {
 }
 
 impl Vm<'_> {
-    fn pop(&mut self) -> u64 {
-        self.stack.pop().unwrap_or(0)
+    /// The top of the stack taken, if the function running put it there.
+    fn pop(&mut self) -> Result<u64, Trap> {
+        match self.stack.pop() {
+            Some(x) if self.stack.len() >= self.floor => Ok(x),
+            _ => Err(short()),
+        }
+    }
+
+    /// The top of the stack read and left, if the function running put it there.
+    fn top(&self) -> Result<u64, Trap> {
+        match self.stack.last() {
+            Some(x) if self.stack.len() > self.floor => Ok(*x),
+            _ => Err(short()),
+        }
     }
 
     fn push(&mut self, x: u64) {
         self.stack.push(x);
     }
 
-    /// Function `i` called with its arguments on the stack.
+    /// `units` of fuel paid for work about to be done; a run that cannot pay stops, the work
+    /// not done.
+    fn spend(&mut self, units: u64) -> Result<(), Trap> {
+        self.fuel = self.fuel.checked_sub(units).ok_or(Trap::Fuel)?;
+        Ok(())
+    }
+
+    /// Function `i` called with its arguments on the stack: its caller's own, not those of a
+    /// call further out. It costs a unit for each local it clears.
     fn call(&mut self, i: usize) -> Result<Host, Trap> {
         let imports = self.m.imports.len();
         if i < imports {
             return self.host(i);
         }
         let body = &self.m.bodies.get(i - imports).ok_or_else(|| bad("a call to no function"))?;
-        let (params, results) = &self.m.types[body.ty as usize];
+        let (params, results) =
+            self.m.types.get(body.ty as usize).ok_or_else(|| bad("a function of no type"))?;
         if self.frames.len() >= DEPTH {
             return Err(Trap::Stack);
         }
+        let at = self.stack.len().checked_sub(params.len()).filter(|at| *at >= self.floor);
+        let at = at.ok_or_else(|| bad("a call short of arguments"))?;
+        self.spend(body.locals as u64)?;
         let base = self.locals.len();
-        let at = self
-            .stack
-            .len()
-            .checked_sub(params.len())
-            .ok_or_else(|| bad("a call short of arguments"))?;
         self.locals.extend(self.stack.drain(at..));
-        self.locals.extend(std::iter::repeat_n(0, body.locals.len()));
+        self.locals.resize(self.locals.len() + body.locals, 0);
         self.frames.push(Frame {
             body: i - imports,
             pc: 0,
@@ -474,92 +648,103 @@ impl Vm<'_> {
             height: self.stack.len(),
             results: results.len(),
         });
+        self.floor = self.stack.len();
         Ok(Host::Go)
     }
 
+    /// One of WASI's functions. Reading and writing cost a unit for each vector they are given
+    /// (so a thousand empty ones are not had for nothing) and a unit for every 8 bytes, begun,
+    /// that a vector reads or writes; each is paid before its bytes move.
     fn host(&mut self, i: usize) -> Result<Host, Trap> {
-        let name = self.m.imports[i].0.as_str();
+        let name = self.m.imports[i].as_str();
         if name == "proc_exit" {
-            let code = self.pop() as u32 as i32;
+            let code = self.pop()? as u32 as i32;
             return Ok(Host::Exit(code));
         }
-        let done = self.pop() as u32 as usize;
-        let n = self.pop() as u32 as usize;
-        let iovs = self.pop() as u32 as usize;
-        let fd = self.pop() as u32;
-        let mut total = 0usize;
-        let errno = match (name, fd) {
-            ("fd_write", 1 | 2) => {
-                for k in 0..n {
-                    let ptr = self.load32(iovs + 8 * k)? as usize;
-                    let len = self.load32(iovs + 8 * k + 4)? as usize;
-                    let bytes = self.mem.get(ptr..ptr + len).ok_or(Trap::Memory)?.to_vec();
-                    if fd == 1 {
-                        self.out.extend(bytes)
-                    } else {
-                        self.err.extend(bytes)
-                    }
-                    total += len;
+        let done = self.pop()? as u32;
+        let n = self.pop()? as u32;
+        let iovs = self.pop()? as u32;
+        let fd = self.pop()? as u32;
+        let write = name == "fd_write";
+        // The bytes written or read, which WASI says back in 32 bits.
+        let mut total = 0u64;
+        let errno = if (write && (fd == 1 || fd == 2)) || (!write && fd == 0) {
+            for k in 0..u64::from(n) {
+                self.spend(1)?;
+                let vector = u64::from(iovs) + 8 * k;
+                let ptr = u64::from(self.load32(vector)?);
+                let mut len = u64::from(self.load32(vector + 4)?);
+                if !write {
+                    len = len.min((self.input.len() - self.read) as u64);
                 }
-                0
-            }
-            ("fd_read", 0) => {
-                for k in 0..n {
-                    let ptr = self.load32(iovs + 8 * k)? as usize;
-                    let len = self.load32(iovs + 8 * k + 4)? as usize;
-                    let take = len.min(self.input.len() - self.read);
-                    let dst = self.mem.get_mut(ptr..ptr + take).ok_or(Trap::Memory)?;
-                    dst.copy_from_slice(&self.input[self.read..self.read + take]);
-                    self.read += take;
-                    total += take;
+                let at = span(self.mem.len(), ptr, len)?;
+                // (A count past 32 bits cannot be said back: it stops short, as WASI may.)
+                if total + len > u64::from(u32::MAX) {
+                    break;
                 }
-                0
+                self.spend(bytes_fuel(len))?;
+                if !write {
+                    let from = self.read..self.read + at.len();
+                    self.mem[at].copy_from_slice(&self.input[from]);
+                    self.read += len as usize;
+                } else if fd == 1 {
+                    self.out.extend_from_slice(&self.mem[at]);
+                } else {
+                    self.err.extend_from_slice(&self.mem[at]);
+                }
+                total += len;
             }
-            _ => 8,
+            0
+        } else {
+            8
         };
-        self.store32(done, total as u32)?;
+        self.store32(u64::from(done), total as u32)?;
         self.push(errno);
         Ok(Host::Go)
     }
 
-    fn load32(&self, at: usize) -> Result<u32, Trap> {
-        let s = self.mem.get(at..at + 4).ok_or(Trap::Memory)?;
+    fn load32(&self, at: u64) -> Result<u32, Trap> {
+        let s = &self.mem[span(self.mem.len(), at, 4)?];
         Ok(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
     }
 
-    fn store32(&mut self, at: usize, x: u32) -> Result<(), Trap> {
-        let s = self.mem.get_mut(at..at + 4).ok_or(Trap::Memory)?;
-        s.copy_from_slice(&x.to_le_bytes());
+    fn store32(&mut self, at: u64, x: u32) -> Result<(), Trap> {
+        let to = span(self.mem.len(), at, 4)?;
+        self.mem[to].copy_from_slice(&x.to_le_bytes());
         Ok(())
     }
 
-    /// The address an access of `n` bytes at `base + offset` touches, if it is in memory.
-    fn addr(&self, base: u64, offset: u32, n: usize) -> Result<usize, Trap> {
-        let at = (base as u32 as u64) + u64::from(offset);
-        let at = usize::try_from(at).map_err(|_| Trap::Memory)?;
-        if at + n > self.mem.len() {
-            return Err(Trap::Memory);
-        }
-        Ok(at)
+    /// The bytes an access of `n` at `base + offset` touches, if they are all in memory.
+    fn addr(&self, base: u64, offset: u32, n: usize) -> Result<std::ops::Range<usize>, Trap> {
+        span(self.mem.len(), u64::from(base as u32) + u64::from(offset), n as u64)
     }
 
-    /// A branch to label `depth` (0: the innermost).
-    fn branch(&mut self, depth: usize) -> Result<usize, Trap> {
-        let at =
-            self.labels.len().checked_sub(depth + 1).ok_or_else(|| bad("a branch to no label"))?;
+    /// A branch to label `depth` (0: the innermost) of the function running: where it goes on,
+    /// or nothing if the label is the function's own, which is to return. A label further out
+    /// is some caller's, and no branch goes there.
+    fn branch(&mut self, depth: usize) -> Result<Option<usize>, Trap> {
+        let own = self.labels.len() - self.frames.last().map_or(0, |f| f.labels);
+        if depth == own {
+            self.ret()?;
+            return Ok(None);
+        }
+        if depth > own {
+            return Err(bad("a branch to no label"));
+        }
+        let at = self.labels.len() - 1 - depth;
         let Label { to, height, carry, again } = self.labels[at];
-        let keep = self.stack.split_off(self.stack.len() - carry.min(self.stack.len()));
-        self.stack.truncate(height);
-        self.stack.extend(keep);
+        // The values it carries move down to where the label began; they are the function's own.
+        let from = self.stack.len().checked_sub(carry).filter(|from| *from >= height);
+        self.stack.drain(height..from.ok_or_else(short)?);
         // A loop's label stays (the loop begins again); a block's is left with it.
         self.labels.truncate(if again { at + 1 } else { at });
-        Ok(to)
+        Ok(Some(to))
     }
 
     /// Runs until the outermost call returns; the exit code (0 if `_start` just returns).
     fn go(&mut self) -> Result<i32, Trap> {
         while let Some(fr) = self.frames.last() {
-            let (bi, pc, lbase) = (fr.body, fr.pc, fr.locals);
+            let (bi, pc, lbase, own) = (fr.body, fr.pc, fr.locals, fr.labels);
             let body = &self.m.bodies[bi];
             let code = &body.code;
             if pc >= code.len() {
@@ -596,7 +781,7 @@ impl Vm<'_> {
                 }
                 0x04 => {
                     let t = r.u8()?;
-                    let cond = self.pop() as u32;
+                    let cond = self.pop()? as u32;
                     let to = body.ends[pc] as usize + 1;
                     self.labels.push(Label {
                         to,
@@ -611,26 +796,25 @@ impl Vm<'_> {
                 }
                 0x05 => r.i = body.ends[pc] as usize,
                 0x0b => {
-                    let frame_labels = self.frames.last().map_or(0, |f| f.labels);
-                    if self.labels.len() > frame_labels {
+                    // The end of a block of the function's own, or of the function.
+                    if self.labels.len() > own {
                         self.labels.pop();
                     } else {
-                        self.ret();
+                        self.ret()?;
                         continue;
                     }
                 }
-                0x0c => {
+                0x0c | 0x0d => {
                     let d = r.u32()? as usize;
-                    r.i = self.branch(d)?;
-                }
-                0x0d => {
-                    let d = r.u32()? as usize;
-                    if self.pop() as u32 != 0 {
-                        r.i = self.branch(d)?;
+                    if op == 0x0c || self.pop()? as u32 != 0 {
+                        match self.branch(d)? {
+                            Some(to) => r.i = to,
+                            None => continue,
+                        }
                     }
                 }
                 0x0f => {
-                    self.ret();
+                    self.ret()?;
                     continue;
                 }
                 0x10 => {
@@ -644,12 +828,12 @@ impl Vm<'_> {
                     }
                 }
                 0x1a => {
-                    self.pop();
+                    self.pop()?;
                 }
                 0x1b => {
-                    let c = self.pop() as u32;
-                    let y = self.pop();
-                    let x = self.pop();
+                    let c = self.pop()? as u32;
+                    let y = self.pop()?;
+                    let x = self.pop()?;
                     self.push(if c != 0 { x } else { y });
                 }
                 0x20 => {
@@ -659,7 +843,7 @@ impl Vm<'_> {
                 }
                 0x21 | 0x22 => {
                     let i = r.u32()? as usize;
-                    let v = if op == 0x21 { self.pop() } else { *self.stack.last().unwrap_or(&0) };
+                    let v = if op == 0x21 { self.pop()? } else { self.top()? };
                     *self.locals.get_mut(lbase + i).ok_or_else(|| bad("no such local"))? = v;
                 }
                 0x23 => {
@@ -669,13 +853,13 @@ impl Vm<'_> {
                 }
                 0x24 => {
                     let i = r.u32()? as usize;
-                    let v = self.pop();
+                    let v = self.pop()?;
                     *self.globals.get_mut(i).ok_or_else(|| bad("no such global"))? = v;
                 }
                 0x28..=0x35 => {
                     r.u32()?;
                     let offset = r.u32()?;
-                    let base = self.pop();
+                    let base = self.pop()?;
                     let n = match op {
                         0x28 | 0x2a | 0x34 | 0x35 => 4,
                         0x29 | 0x2b => 8,
@@ -684,7 +868,7 @@ impl Vm<'_> {
                     };
                     let at = self.addr(base, offset, n)?;
                     let mut raw = [0u8; 8];
-                    raw[..n].copy_from_slice(&self.mem[at..at + n]);
+                    raw[..n].copy_from_slice(&self.mem[at]);
                     let u = u64::from_le_bytes(raw);
                     let v = match op {
                         0x2c => u as u8 as i8 as i32 as u32 as u64,
@@ -699,8 +883,8 @@ impl Vm<'_> {
                 0x36..=0x3e => {
                     r.u32()?;
                     let offset = r.u32()?;
-                    let v = self.pop();
-                    let base = self.pop();
+                    let v = self.pop()?;
+                    let base = self.pop()?;
                     let n = match op {
                         0x36 | 0x38 | 0x3e => 4,
                         0x37 | 0x39 => 8,
@@ -708,19 +892,21 @@ impl Vm<'_> {
                         _ => 2,
                     };
                     let at = self.addr(base, offset, n)?;
-                    self.mem[at..at + n].copy_from_slice(&v.to_le_bytes()[..n]);
+                    self.mem[at].copy_from_slice(&v.to_le_bytes()[..n]);
                 }
                 0x3f => {
                     r.u8()?;
-                    self.push((self.mem.len() / 65536) as u64);
+                    self.push((self.mem.len() / PAGE) as u64);
                 }
                 0x40 => {
                     r.u8()?;
-                    let add = self.pop() as u32;
-                    let had = (self.mem.len() / 65536) as u32;
-                    match had.checked_add(add).filter(|p| *p <= PAGES) {
+                    let add = self.pop()? as u32;
+                    let had = (self.mem.len() / PAGE) as u32;
+                    match had.checked_add(add).filter(|p| *p <= self.m.most) {
+                        // Memory that grows is paid for by the page, as it is cleared.
                         Some(p) => {
-                            self.mem.resize(p as usize * 65536, 0);
+                            self.spend(u64::from(add) * PAGE_FUEL)?;
+                            self.mem.resize(p as usize * PAGE, 0);
                             self.push(u64::from(had));
                         }
                         None => self.push(u64::from(u32::MAX)),
@@ -742,12 +928,12 @@ impl Vm<'_> {
                     self.push(v);
                 }
                 0x45 => {
-                    let x = self.pop() as u32;
+                    let x = self.pop()? as u32;
                     self.push(bool(x == 0));
                 }
                 0x46..=0x4f => {
-                    let y = self.pop() as u32;
-                    let x = self.pop() as u32;
+                    let y = self.pop()? as u32;
+                    let x = self.pop()? as u32;
                     let (xs, ys) = (x as i32, y as i32);
                     self.push(bool(match op {
                         0x46 => x == y,
@@ -763,12 +949,12 @@ impl Vm<'_> {
                     }));
                 }
                 0x50 => {
-                    let x = self.pop();
+                    let x = self.pop()?;
                     self.push(bool(x == 0));
                 }
                 0x51..=0x5a => {
-                    let y = self.pop();
-                    let x = self.pop();
+                    let y = self.pop()?;
+                    let x = self.pop()?;
                     let (xs, ys) = (x as i64, y as i64);
                     self.push(bool(match op {
                         0x51 => x == y,
@@ -784,8 +970,8 @@ impl Vm<'_> {
                     }));
                 }
                 0x61..=0x66 => {
-                    let y = f(self.pop());
-                    let x = f(self.pop());
+                    let y = f(self.pop()?);
+                    let x = f(self.pop()?);
                     self.push(bool(match op {
                         0x61 => x == y,
                         0x62 => x != y,
@@ -796,7 +982,7 @@ impl Vm<'_> {
                     }));
                 }
                 0x67..=0x69 => {
-                    let x = self.pop() as u32;
+                    let x = self.pop()? as u32;
                     self.push(u64::from(match op {
                         0x67 => x.leading_zeros(),
                         0x68 => x.trailing_zeros(),
@@ -804,8 +990,8 @@ impl Vm<'_> {
                     }));
                 }
                 0x6a..=0x78 => {
-                    let y = self.pop() as u32;
-                    let x = self.pop() as u32;
+                    let y = self.pop()? as u32;
+                    let x = self.pop()? as u32;
                     let (xs, ys) = (x as i32, y as i32);
                     let v: u32 = match op {
                         0x6a => x.wrapping_add(y),
@@ -830,7 +1016,7 @@ impl Vm<'_> {
                     self.push(u64::from(v));
                 }
                 0x79..=0x7b => {
-                    let x = self.pop();
+                    let x = self.pop()?;
                     self.push(u64::from(match op {
                         0x79 => x.leading_zeros(),
                         0x7a => x.trailing_zeros(),
@@ -838,8 +1024,8 @@ impl Vm<'_> {
                     }));
                 }
                 0x7c..=0x8a => {
-                    let y = self.pop();
-                    let x = self.pop();
+                    let y = self.pop()?;
+                    let x = self.pop()?;
                     let (xs, ys) = (x as i64, y as i64);
                     let v: u64 = match op {
                         0x7c => x.wrapping_add(y),
@@ -864,7 +1050,7 @@ impl Vm<'_> {
                     self.push(v);
                 }
                 0x99..=0x9f => {
-                    let x = f(self.pop());
+                    let x = f(self.pop()?);
                     self.push(b(match op {
                         0x99 => x.abs(),
                         0x9a => -x,
@@ -876,8 +1062,8 @@ impl Vm<'_> {
                     }));
                 }
                 0xa0..=0xa6 => {
-                    let y = f(self.pop());
-                    let x = f(self.pop());
+                    let y = f(self.pop()?);
+                    let x = f(self.pop()?);
                     self.push(b(match op {
                         0xa0 => x + y,
                         0xa1 => x - y,
@@ -889,19 +1075,19 @@ impl Vm<'_> {
                     }));
                 }
                 0xa7 => {
-                    let x = self.pop() as u32;
+                    let x = self.pop()? as u32;
                     self.push(u64::from(x));
                 }
                 0xac => {
-                    let x = self.pop() as u32 as i32;
+                    let x = self.pop()? as u32 as i32;
                     self.push(i64::from(x) as u64);
                 }
                 0xad => {
-                    let x = self.pop() as u32;
+                    let x = self.pop()? as u32;
                     self.push(u64::from(x));
                 }
                 0xb0 => {
-                    let x = f(self.pop());
+                    let x = f(self.pop()?);
                     if x.is_nan() {
                         return Err(Trap::Conversion);
                     }
@@ -911,50 +1097,53 @@ impl Vm<'_> {
                     self.push(x as i64 as u64);
                 }
                 0xb7 => {
-                    let x = self.pop() as u32 as i32;
+                    let x = self.pop()? as u32 as i32;
                     self.push(b(f64::from(x)));
                 }
                 0xb8 => {
-                    let x = self.pop() as u32;
+                    let x = self.pop()? as u32;
                     self.push(b(f64::from(x)));
                 }
                 0xb9 => {
-                    let x = self.pop() as i64;
+                    let x = self.pop()? as i64;
                     self.push(b(x as f64));
                 }
                 0xba => {
-                    let x = self.pop();
+                    let x = self.pop()?;
                     self.push(b(x as f64));
                 }
                 0xb6 => {
-                    let x = f(self.pop()) as f32;
+                    let x = f(self.pop()?) as f32;
                     self.push(u64::from(x.to_bits()));
                 }
                 0xbb => {
-                    let x = f32::from_bits(self.pop() as u32);
+                    let x = f32::from_bits(self.pop()? as u32);
                     self.push(b(f64::from(x)));
                 }
                 0xbd | 0xbf => {}
                 0xfc => {
                     let sub = r.u32()?;
                     match sub {
+                        // A copy and a fill are paid for by their length, before a byte moves.
                         10 => {
                             r.u8()?;
                             r.u8()?;
-                            let n = self.pop() as u32 as usize;
-                            let src = self.pop();
-                            let dst = self.pop();
-                            let s = self.addr(src, 0, n)?;
-                            let d = self.addr(dst, 0, n)?;
-                            self.mem.copy_within(s..s + n, d);
+                            let n = self.pop()? as u32;
+                            let src = self.pop()?;
+                            let dst = self.pop()?;
+                            let s = self.addr(src, 0, n as usize)?;
+                            let d = self.addr(dst, 0, n as usize)?;
+                            self.spend(bytes_fuel(u64::from(n)))?;
+                            self.mem.copy_within(s, d.start);
                         }
                         11 => {
                             r.u8()?;
-                            let n = self.pop() as u32 as usize;
-                            let v = self.pop() as u8;
-                            let dst = self.pop();
-                            let d = self.addr(dst, 0, n)?;
-                            self.mem[d..d + n].fill(v);
+                            let n = self.pop()? as u32;
+                            let v = self.pop()? as u8;
+                            let dst = self.pop()?;
+                            let d = self.addr(dst, 0, n as usize)?;
+                            self.spend(bytes_fuel(u64::from(n)))?;
+                            self.mem[d].fill(v);
                         }
                         _ => return Err(bad("a 0xfc instruction this machine does not run")),
                     }
@@ -972,13 +1161,15 @@ impl Vm<'_> {
         Ok(0)
     }
 
-    /// The function in the innermost frame returns: its results go on its caller's stack.
-    fn ret(&mut self) {
-        let Some(fr) = self.frames.pop() else { return };
-        let keep = self.stack.split_off(self.stack.len() - fr.results.min(self.stack.len()));
-        self.stack.truncate(fr.height);
-        self.stack.extend(keep);
+    /// The function in the innermost frame returns: its results, which it put on the stack
+    /// itself, go on its caller's stack, and what else it left there is dropped.
+    fn ret(&mut self) -> Result<(), Trap> {
+        let Some(fr) = self.frames.pop() else { return Ok(()) };
+        let from = self.stack.len().checked_sub(fr.results).filter(|from| *from >= fr.height);
+        self.stack.drain(fr.height..from.ok_or_else(short)?);
         self.labels.truncate(fr.labels);
         self.locals.truncate(fr.locals);
+        self.floor = self.frames.last().map_or(0, |f| f.height);
+        Ok(())
     }
 }
