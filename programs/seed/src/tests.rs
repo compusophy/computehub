@@ -391,8 +391,9 @@ fn a_build_costs_the_same_fuel_everywhere() {
     assert_eq!(run(&s1, S1.as_bytes(), a.fuel).map(|r| r.fuel), Ok(a.fuel));
 }
 
-/// The node in the seed (`node.seed`), so far its counts and its weave.
-const NODE: &str = include_str!("../node.seed");
+/// The node in the seed: `node.seed` (its counts, its weave, its main) and `recall.seed` after
+/// it, one program.
+const NODE: &str = concat!(include_str!("../node.seed"), include_str!("../recall.seed"));
 
 /// The texts as `node.seed` reads them: a count, then each one's length and bytes.
 fn texts(all: &[&[u8]], out: &mut Vec<u8>) {
@@ -403,25 +404,61 @@ fn texts(all: &[&[u8]], out: &mut Vec<u8>) {
     }
 }
 
-/// What the loom's node in Rust makes of the same texts with its counts' row alone: the bits
+/// What the loom's node in Rust makes of the same texts, reading by `rows` rows (1: its counts';
+/// 2: its counts' and its recall's, as `loom::Node` keeping no card reads its windows): the bits
 /// its weave spends on the judged ones, and its digest.
-fn by_rust(learn: &[&[u8]], judge: &[&[u8]]) -> (u64, u64) {
+fn by_rust(rows: usize, learn: &[&[u8]], judge: &[&[u8]]) -> (u64, u64) {
     let tokens = |t: &[u8]| -> Vec<u32> {
         std::iter::once(256).chain(t.iter().map(|&b| u32::from(b))).collect()
     };
+    let least = 1e-9f32;
     let mut counts = tiny::Ngram::new(7, 257);
     learn.iter().for_each(|t| counts.count(&tokens(t)));
-    let (mut wv, mut bits, mut row) = (weave::Weave::new(1), 0.0, vec![0f32; 257]);
+    let held = std::rc::Rc::new(recall::Held::new(learn));
+    let mut recall = (rows == 2).then(|| recall::Recall::new(held));
+    let (mut wv, mut bits, mut row) = (weave::Weave::new(rows), 0.0, vec![0f32; rows * 257]);
     for t in judge {
         let w = tokens(t);
         for j in 1..w.len() {
-            counts.spread(&w[..j], &mut row);
+            counts.spread(&w[..j], &mut row[..257]);
+            row[..257].iter_mut().for_each(|p| *p = p.max(least));
+            if let Some(r) = recall.as_mut() {
+                let p = r.chances();
+                row[257..513].iter_mut().zip(p).for_each(|(o, p)| *o = (*p as f32).max(least));
+                row[513] = least;
+            }
             wv.chances(weave::Rows::dense(&row));
             bits += wv.came(w[j] as u8);
+            if let Some(r) = recall.as_mut() {
+                r.came(w[j] as u8);
+            }
         }
         wv.end();
+        if let Some(r) = recall.as_mut() {
+            r.end();
+        }
     }
     (bits.to_bits(), wv.digest())
+}
+
+/// The node in the seed, run on the machine, against the node in Rust: the same bits and digest.
+fn node_reads_as_rust(rows: usize, learn: &[&[u8]], judge: &[&[u8]]) {
+    let mut input = (rows as u32).to_le_bytes().to_vec();
+    texts(learn, &mut input);
+    texts(judge, &mut input);
+    let node = compile(NODE).unwrap_or_else(|e| panic!("{e} at {:?}", e.place(NODE)));
+    let got = run(&node, &input, 40_000_000_000).expect("the node runs");
+    let (bits, digest) = by_rust(rows, learn, judge);
+    let want = format!("bits {} digest {}\n", bits as i64, digest as i64);
+    assert_eq!(String::from_utf8_lossy(&got.out), want);
+    assert_eq!(got.code, 0);
+    let bytes: usize = judge.iter().map(|t| t.len()).sum();
+    println!(
+        "{} rows: {} fuel; {:.2} bits a byte",
+        rows,
+        got.fuel,
+        f64::from_bits(bits) / bytes as f64
+    );
 }
 
 #[test]
@@ -429,16 +466,13 @@ fn the_node_in_the_seed_reads_as_the_node_in_rust() {
     let tape = include_bytes!("../../../web/tape/seed.txt");
     let chunks: Vec<&[u8]> = tape.chunks(700).collect();
     // Past 2,000 bytes judged, so the weights' going home is held to Rust's too.
-    let (learn, judge) = (&chunks[..40], &chunks[40..43]);
-    let mut input = Vec::new();
-    texts(learn, &mut input);
-    texts(judge, &mut input);
-    let node = compile(NODE).expect("s0 compiles the node");
-    let got = run(&node, &input, 20_000_000_000).expect("the node runs");
-    let (bits, digest) = by_rust(learn, judge);
-    let want = format!("bits {} digest {}\n", bits as i64, digest as i64);
-    assert_eq!(String::from_utf8_lossy(&got.out), want);
-    assert_eq!(got.code, 0);
-    let bytes: usize = judge.iter().map(|t| t.len()).sum();
-    println!("{} fuel; {:.2} bits a byte", got.fuel, f64::from_bits(bits) / bytes as f64);
+    node_reads_as_rust(1, &chunks[..40], &chunks[40..43]);
+}
+
+#[test]
+fn the_node_with_its_recall_reads_as_the_node_in_rust() {
+    let tape = include_bytes!("../../../web/tape/seed.txt");
+    let chunks: Vec<&[u8]> = tape.chunks(700).collect();
+    // Held small, for the machine: the recall reads all it holds again before it reads.
+    node_reads_as_rust(2, &chunks[..3], &chunks[3..4]);
 }

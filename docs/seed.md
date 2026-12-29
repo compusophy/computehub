@@ -92,7 +92,8 @@ weights.
    module for every test program.
 4. **The node in seed**, beginning with what its figure is made of (counts, the weave's
    arithmetic, `fx`), held to the Rust node's figure to the last bit.
-5. **Speed, measured where it runs**: the node from seed against the node from rustc, in a tab.
+5. **Speed, measured where it runs**: the node from seed against the node from rustc, in a tab
+   (begun: 1.85 times, below).
 6. **A build a stranger can check**: the seed's own build of the node, run on two devices, the same
    bytes; then the colony may take builds from devices it does not know.
 
@@ -135,5 +136,27 @@ weights.
   sure of in place, as an element was, not by a call: the runtime lost the function for it, s0 and
   s1 alike, and `unbits` (the float of 64 bits) and `single` (rounded to 32 bits and back, what
   arithmetic in 32-bit floats keeps) came into the language.
-- Next: the recall in the seed, the node's second row; then the node's whole figure, held to the
-  Rust node's.
+- **2026-12-28: the whole node in the seed.** `programs/seed/recall.seed` (2,167 lines), joined
+  after `node.seed` (833 lines), one program and a module of 72 KB. The recall came over whole:
+  the index of all held text, each place sorted by what stands before it; the stretch after every
+  run found by binary search; the tables of what a run cannot see; the 34 sights; the reading of
+  what is held again before it reads; and the product of rows whose weights are learned by
+  AdaGrad and kept in 32-bit floats. The node reads by its counts' row and its recall's through
+  its weave, as the loom's node keeping no card reads its windows, and spends the same bits and
+  ends with the same digest as the node in Rust, to the last bit: on the machine (the test: 2,100
+  bytes held, 700 judged) and in V8 (140 KB held, 8,400 bytes judged), in Node and in a Chrome
+  tab. In the tab: the Rust, optimized, 2,334 ms; **the seed 4,327 ms (1.85 times)**; counts and
+  weave alone 786 ms against 529. The rest of the gap is the compiler: every element and field
+  is checked where it is read, and nothing is inlined, so each `ln` and `exp` (a thousand of each
+  a byte in the weave alone) is a call; the program was already rid of what it could lose (calls
+  in its inner loops, conversions whose check is a call, arrays made for each byte). Where the
+  Rust keeps something in another shape (places packed in three bytes, a cache of long
+  stretches, a table's arena), the seed keeps what those shapes answer, and its blocks of counts
+  are every 256 places, not 2,048, since every place it reads costs it more.
+- Node 20's V8 on Windows sometimes corrupts its own heap after the long run: its timers break,
+  or it aborts, after the module has written the right answer and ended. Every call the module
+  made to its host was logged and lay in bounds, a wasm module cannot reach its engine's heap,
+  and Chrome's V8 ran it clean: the fault is Node's.
+- Next: the node's own rules in the seed (its tape, its chunks' names and roles, the cards it
+  keeps), and the compiler's checks and calls, for speed; then step 6, a build a stranger can
+  check.

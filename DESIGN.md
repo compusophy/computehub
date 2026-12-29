@@ -1916,6 +1916,9 @@ plan"). One question at a time, each step shown before the next is begun, no dep
    in V8, in 62,780,734 units of fuel every time, a receipt any device can check by building again.
    Then the node in the seed began: its counts and its weave spend the same bits as the Rust's and
    end with the same digest, to the last bit, and in V8 read as fast (1,295 ms; the Rust 1,272).
+   Then its recall (`recall.seed`): the whole node, counts and recall through the weave, gives the
+   Rust node's bits to the last one, on the machine, in Node and in a Chrome tab, in 1.85 times
+   the Rust's time; the rest is the compiler's checks and calls.
 5. **The computer that is only a node** (below), which the seed is for.
 
 What was here before the plan, some of it built since:

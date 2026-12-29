@@ -647,7 +647,7 @@ fn above(s: Scan, t: [byte], c: int) -> int {
 
 // The text held, sorted (programs/recall/src/index.rs): the text (a mark before each chunk),
 // which zeros are marks, where each chunk's mark is; its places sorted, the byte at each, every
-// byte's count at each 2,048 places, and where the places after each sign, and each two signs,
+// byte's count at each 256 places, and where the places after each sign, and each two signs,
 // begin. A sign is a byte, or 256 for a mark.
 struct Index { buf: [byte], mark: [bool], starts: [int], sa: [int], col: [byte], cum: [int], first: [int], sk: [int], sr: [int] }
 
@@ -762,9 +762,9 @@ fn index_new(chunks: [[byte]]) -> Index {
         x = x + 1;
     }
     let from = 0;
-    while from + 2048 <= n {
+    while from + 256 <= n {
         r = from;
-        while r < from + 2048 {
+        while r < from + 256 {
             let b = int(ix.col[r]);
             run[b] = run[b] + 1;
             r = r + 1;
@@ -774,7 +774,7 @@ fn index_new(chunks: [[byte]]) -> Index {
             push(ix.cum, run[x]);
             x = x + 1;
         }
-        from = from + 2048;
+        from = from + 256;
     }
     let last = -1;
     r = 0;
@@ -875,7 +875,11 @@ fn here_again(h: Here, ix: Index, i: int) {
 fn hsign(h: Here, ix: Index, i: int) -> int {
     let n = ix.buf.len;
     if i < n {
-        return sym(ix, i);
+        let b = int(ix.buf[i]);
+        if b != 0 || !ix.mark[i] {
+            return b;
+        }
+        return 256;
     }
     if i == n {
         return 256;
@@ -905,11 +909,25 @@ fn narrow(h: Here, ix: Index, arr: [int], lo: int, hi: int, d: int, c: int) {
         }
         return;
     }
+    // (A held place's sign read here, not by a call: the searches below are what `locate` costs.)
+    let buf = ix.buf;
+    let mark = ix.mark;
+    let n = buf.len;
     let a = lo;
     let b = hi;
     while a < b {
         let m = (a + b) >> 1;
-        if hsign(h, ix, arr[m] - d) < c {
+        let p = arr[m] - d;
+        let s = 0;
+        if p < n {
+            s = int(buf[p]);
+            if s == 0 && mark[p] {
+                s = 256;
+            }
+        } else {
+            s = hsign(h, ix, p);
+        }
+        if s < c {
             a = m + 1;
         } else {
             b = m;
@@ -919,7 +937,17 @@ fn narrow(h: Here, ix: Index, arr: [int], lo: int, hi: int, d: int, c: int) {
     b = hi;
     while a < b {
         let m = (a + b) >> 1;
-        if hsign(h, ix, arr[m] - d) <= c {
+        let p = arr[m] - d;
+        let s = 0;
+        if p < n {
+            s = int(buf[p]);
+            if s == 0 && mark[p] {
+                s = 256;
+            }
+        } else {
+            s = hsign(h, ix, p);
+        }
+        if s <= c {
             a = m + 1;
         } else {
             b = m;
@@ -1080,40 +1108,41 @@ fn has(h: Here, i: int, src: int) -> bool {
     return h.ah1.a[i] - h.ah0.a[i] + past > h.af1.a[i] - h.af0.a[i];
 }
 
-fn touch(h: Here, b: int, n: int) {
-    if h.acc[b] == 0 {
-        iput(h.touched, b);
-    }
-    h.acc[b] = h.acc[b] + n;
-}
-
 // Adds the bytes at the held places `lo` to `hi` to `acc`: a long stretch from the blocks' counts
-// and the bytes at its two ends.
+// and the bytes at its two ends. (The Rust keeps a block's counts every 2,048 places and counts
+// a stretch under 4,096 place by place; every place read costs the seed more, so it keeps them
+// every 256: the counts are the same.)
 fn add_held(h: Here, ix: Index, lo: int, hi: int) {
     let col = ix.col;
-    if hi - lo < 4096 {
+    let acc = h.acc;
+    if hi - lo < 512 {
         let r = lo;
         while r < hi {
-            touch(h, int(col[r]), 1);
+            let b = int(col[r]);
+            if acc[b] == 0 {
+                iput(h.touched, b);
+            }
+            acc[b] = acc[b] + 1;
             r = r + 1;
         }
         return;
     }
-    let bl = (lo + 2047) >> 11;
-    let bh = hi >> 11;
+    let bl = (lo + 255) >> 8;
+    let bh = hi >> 8;
     let all = h.all;
+    let cum = ix.cum;
     let x = 0;
     while x < 256 {
-        all[x] = ix.cum[bh * 256 + x] - ix.cum[bl * 256 + x];
+        all[x] = cum[(bh << 8) + x] - cum[(bl << 8) + x];
         x = x + 1;
     }
     let r = lo;
-    while r < bl * 2048 {
+    while r < bl << 8 {
         let b = int(col[r]);
         all[b] = all[b] + 1;
         r = r + 1;
     }
-    r = bh * 2048;
+    r = bh << 8;
     while r < hi {
         let b = int(col[r]);
         all[b] = all[b] + 1;
@@ -1121,8 +1150,12 @@ fn add_held(h: Here, ix: Index, lo: int, hi: int) {
     }
     x = 0;
     while x < 256 {
-        if all[x] > 0 {
-            touch(h, x, all[x]);
+        let n = all[x];
+        if n > 0 {
+            if acc[x] == 0 {
+                iput(h.touched, x);
+            }
+            acc[x] = acc[x] + n;
         }
         x = x + 1;
     }
@@ -1146,9 +1179,16 @@ fn hist(h: Here, ix: Index, d: int, src: int, out: Pairs) -> int {
         add_held(h, ix, h.ah0.a[i], h.ah1.a[i]);
     }
     if src == 1 || !h.again {
+        let acc = h.acc;
+        let past = h.past.a;
         let k = h.ap0.a[i];
-        while k < h.ap1.a[i] {
-            touch(h, hbyte(h, ix, h.past.a[k]), 1);
+        let end = h.ap1.a[i];
+        while k < end {
+            let b = hbyte(h, ix, past[k]);
+            if acc[b] == 0 {
+                iput(h.touched, b);
+            }
+            acc[b] = acc[b] + 1;
             k = k + 1;
         }
     }
@@ -1521,21 +1561,21 @@ fn refresh(h: Held) {
     }
 }
 
-fn ln_of(h: Held, c: float) -> float {
-    let i = int(c);
-    if float(i) == c && i < 4096 {
-        return h.lnint[i];
+// The logarithm of a count `c` (that of 0 is 1's), from the table below 4,096.
+fn ln_int(h: Held, c: int) -> float {
+    if c < 4096 {
+        return h.lnint[c];
     }
-    return ln(c);
+    return ln(float(c));
 }
 
 // ------------------------------------------------------------------------------------ reading
 
 // One reading: its weights, where the text stands, and room for the byte about to come.
-struct Reader { w: Weights, here: Here, near: Store, more: Store, scan: Scan, text: [byte], tl: int, begun: bool, again: bool, given: bool, lists: Pairs, spare: Pairs, ours: Pairs, md: Ints, ms: Ints, mf: Ints, mt: Ints, mn: Ints, hn: [int], hf: [int], ht: [int], hrel: [int], hrow: [int], hdep: [int], kk: Ints, ka: Ints, ord: Ints, arow: Ints, awb: Ints, aeb: Ints, afrom: Ints, ato: Ints, db: Ints, dd: [float], sel: [int], pr0: [float], lr0: [float], ex: [float], touched: Ints, p: [float], s: [float], rn: int, rfrom: int, rto: int, parts: [float], invs: [float], froms: [int], tos: [int] }
+struct Reader { w: Weights, here: Here, near: Store, more: Store, scan: Scan, text: [byte], tl: int, begun: bool, again: bool, given: bool, lists: Pairs, spare: Pairs, ours: Pairs, md: Ints, ms: Ints, mf: Ints, mt: Ints, mn: Ints, hn: [int], hf: [int], ht: [int], hrel: [int], hrow: [int], hdep: [int], kk: Ints, ka: Ints, ord: Ints, arow: Ints, awb: Ints, aeb: Ints, afrom: Ints, ato: Ints, db: Ints, dd: [float], sel: [int], pr0: [float], lr0: [float], ex: [float], touched: Ints, p: [float], s: [float], rn: int, rfrom: int, rto: int, parts: [float], invs: [float], froms: [int], tos: [int], sat: [int] }
 
 fn reader_new(h: Held) -> Reader {
-    return Reader { w: weights_copy(h.start), here: here_new(), near: store_new(), more: store_new(), scan: scan_new(), text: new [byte](0), lists: pairs_new(), spare: pairs_new(), ours: pairs_new(), md: ints_new(), ms: ints_new(), mf: ints_new(), mt: ints_new(), mn: ints_new(), hn: new [int](34), hf: new [int](34), ht: new [int](34), hrel: new [int](34), hrow: new [int](34), hdep: new [int](34), kk: ints_new(), ka: ints_new(), ord: ints_new(), arow: ints_new(), awb: ints_new(), aeb: ints_new(), afrom: ints_new(), ato: ints_new(), db: ints_new(), dd: new [float](0), sel: new [int](6), pr0: new [float](256), lr0: new [float](256), ex: new [float](256), touched: ints_new(), p: new [float](256), s: new [float](256), parts: new [float](2), invs: new [float](2), froms: new [int](2), tos: new [int](2) };
+    return Reader { w: weights_copy(h.start), here: here_new(), near: store_new(), more: store_new(), scan: scan_new(), text: new [byte](0), lists: pairs_new(), spare: pairs_new(), ours: pairs_new(), md: ints_new(), ms: ints_new(), mf: ints_new(), mt: ints_new(), mn: ints_new(), hn: new [int](34), hf: new [int](34), ht: new [int](34), hrel: new [int](34), hrow: new [int](34), hdep: new [int](34), kk: ints_new(), ka: ints_new(), ord: ints_new(), arow: ints_new(), awb: ints_new(), aeb: ints_new(), afrom: ints_new(), ato: ints_new(), db: ints_new(), dd: new [float](0), sel: new [int](6), pr0: new [float](256), lr0: new [float](256), ex: new [float](256), touched: ints_new(), p: new [float](256), s: new [float](256), parts: new [float](2), invs: new [float](2), froms: new [int](2), tos: new [int](2), sat: new [int](6) };
 }
 
 fn reader_again(r: Reader, h: Held, i: int) {
@@ -1810,6 +1850,11 @@ fn gather(r: Reader, h: Held) {
         }
     }
     r.sel[5] = last;
+    let j = 0;
+    while j < 6 {
+        r.sat[j] = (sel_at(j) + r.sel[j]) * 180;
+        j = j + 1;
+    }
 }
 
 // The blend: the chance of each byte by the shortest runs blended as the counts' spread blends
@@ -1891,29 +1936,40 @@ fn sel_at(j: int) -> int {
 }
 
 // Row `row`'s weight in bucket `wb`, where the text stands.
+// (`sat` holds where each chooser's state's weights begin, worked out once a byte.)
 fn weight(r: Reader, row: int, wb: int) -> float {
     let w = r.w.wa[row * 84 + wb];
     let ws = r.w.ws;
+    let sat = r.sat;
     let j = 0;
     while j < 6 {
-        w = w + ws[(sel_at(j) + r.sel[j]) * 180 + row];
+        w = w + ws[sat[j] + row];
         j = j + 1;
     }
     return w;
 }
 
-// The weight at `at` of `w` moves down the slope `g`, by its own step (AdaGrad).
-fn step(w: [float], sum: [float], at: int, g: float) {
-    let all = sum[at] + g * g;
-    sum[at] = single(all);
-    w[at] = single(clamp(w[at] - 0.02 * g / sqrt(all + 1.0e-12), -2.0, 6.0));
-}
-
+// Every weight of `row` in bucket `wb` moves down the slope `g`, each by its own step (AdaGrad).
 fn bump(r: Reader, row: int, wb: int, g: float) {
-    step(r.w.wa, r.w.ga, row * 84 + wb, g);
-    let j = 0;
+    let w = r.w.wa;
+    let sum = r.w.ga;
+    let at = row * 84 + wb;
+    let j = -1;
     while j < 6 {
-        step(r.w.ws, r.w.gs, (sel_at(j) + r.sel[j]) * 180 + row, g);
+        if j >= 0 {
+            w = r.w.ws;
+            sum = r.w.gs;
+            at = r.sat[j] + row;
+        }
+        let all = sum[at] + g * g;
+        sum[at] = single(all);
+        let x = w[at] - 0.02 * g / sqrt(all + 1.0e-12);
+        if x < -2.0 {
+            x = -2.0;
+        } else if x > 6.0 {
+            x = 6.0;
+        }
+        w[at] = single(x);
         j = j + 1;
     }
 }
@@ -1924,15 +1980,6 @@ fn act(r: Reader, row: int, wb: int, eb: int, from: int, to: int) {
     iput(r.aeb, eb);
     iput(r.afrom, from);
     iput(r.ato, to);
-}
-
-fn delta(r: Reader, b: int, d: float) {
-    if r.db.n < r.dd.len {
-        r.dd[r.db.n] = d;
-    } else {
-        push(r.dd, d);
-    }
-    iput(r.db, b);
 }
 
 // The chance of each next byte, where the text stands, into `p`: 256 that sum to one.
@@ -1971,7 +2018,7 @@ fn reader_chances(r: Reader, h: Held) {
             let nf = float(n);
             let mf = float(m);
             let e = clamp((r.w.e0[eb] + 2.0 * mf / (nf + mf)) / (r.w.e1[eb] + 2.0), 1.0e-6, 1.0 - 1.0e-6);
-            let base = ln(1.0 - e) - ln(e) + ln_of(h, float(imax(256 - m, 1))) - ln_of(h, nf);
+            let base = ln(1.0 - e) - ln(e) + ln_int(h, imax(256 - m, 1)) - ln_int(h, n);
             // The sight's own row.
             let row = r.hrow[i];
             let w = weight(r, row, wb);
@@ -1979,9 +2026,17 @@ fn reader_chances(r: Reader, h: Held) {
             let j = r.hf[i];
             while j < r.ht[i] {
                 let b = l.b[j];
-                let d = base + ln_of(h, float(l.c[j]));
+                let d = base + ln_int(h, l.c[j]);
                 s[b] = s[b] + w * d;
-                delta(r, b, d);
+                let k = r.db.n;
+                if k < r.dd.len {
+                    r.dd[k] = d;
+                    r.db.a[k] = b;
+                } else {
+                    push(r.dd, d);
+                    push(r.db.a, b);
+                }
+                r.db.n = k + 1;
                 j = j + 1;
             }
             act(r, row, wb, eb, from, r.db.n);
@@ -1995,7 +2050,15 @@ fn reader_chances(r: Reader, h: Held) {
                 let b = l.b[j];
                 let d = ln(1.0 + float(l.c[j]) / (mf * r.pr0[b]));
                 s[b] = s[b] + w * d;
-                delta(r, b, d);
+                let k = r.db.n;
+                if k < r.dd.len {
+                    r.dd[k] = d;
+                    r.db.a[k] = b;
+                } else {
+                    push(r.dd, d);
+                    push(r.db.a, b);
+                }
+                r.db.n = k + 1;
                 j = j + 1;
             }
             act(r, row, wb, -1, from, r.db.n);

@@ -101,15 +101,6 @@ fn two(k: int) -> float {
     return unbits((k + 1023) << 52);
 }
 
-// The largest whole number not over `x` (|x| well under 2^63).
-fn floor(x: float) -> float {
-    let t = float(int(x));
-    if t > x {
-        return t - 1.0;
-    }
-    return t;
-}
-
 fn exp(x: float) -> float {
     if x != x {
         return x;
@@ -120,7 +111,17 @@ fn exp(x: float) -> float {
     if x < -745.1332191019412 {
         return 0.0;
     }
-    let k = floor(x * unbits(0x3ff7_1547_652b_82fe) + 0.5);
+    // k, the largest whole number not over y, with no conversion (whose check costs a call):
+    // y plus 1.5 * 2^52 rounds y to the nearest whole number, which its low bits hold; one less
+    // where that was over y.
+    let y = x * unbits(0x3ff7_1547_652b_82fe) + 0.5;
+    let big = y + unbits(0x4338_0000_0000_0000);
+    let k = big - unbits(0x4338_0000_0000_0000);
+    let ki = bits(big) - 0x4338_0000_0000_0000;
+    if k > y {
+        k = k - 1.0;
+        ki = ki - 1;
+    }
     let r = (x - k * unbits(0x3fe6_2e42_fee0_0000)) - k * unbits(0x3dea_39ef_3579_3c76);
     let p = unbits(0x3de6_1246_13a8_6d09);
     p = unbits(0x3e21_eed8_eff8_d898) + r * p;
@@ -135,15 +136,14 @@ fn exp(x: float) -> float {
     p = unbits(0x3fc5_5555_5555_5555) + r * p;
     p = 0.5 + r * p;
     p = 1.0 + r * p;
-    let y = 1.0 + r * p;
-    let ki = int(k);
+    let e = 1.0 + r * p;
     if ki > 1023 {
-        return y * 2.0 * two(1023);
+        return e * 2.0 * two(1023);
     }
     if ki < -1022 {
-        return y * two(ki + 64) * two(-64);
+        return e * two(ki + 64) * two(-64);
     }
-    return y * two(ki);
+    return e * two(ki);
 }
 
 fn log2(x: float) -> float {
