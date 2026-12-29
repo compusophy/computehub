@@ -574,6 +574,12 @@ impl View {
                 per(l.open_counts)
             ),
         };
+        let mut reads = reads;
+        if l.open_tested > 0 {
+            // (Beside the figure its cards were kept by, one they never met.)
+            let tested = l.open_test as f64 / f64::from(l.open_tested);
+            _ = write!(reads, " Text it chooses nothing by, it reads at {tested:.3}.");
+        }
         let title = text(Style::Body, "The open loom".into());
         vec![title, text(Style::Small, reads), text(Style::Small, OPENLY.into())]
     }

@@ -1557,7 +1557,8 @@ fn the_open_node_hears_strangers_and_its_own_dice_and_nothing_of_this_devices() 
     // Its open node reads the text every device holds out, by its counts alone so far; no
     // figure was asked for.
     let b: Vec<u64> = shown(&first)[0][1..].split(',').filter_map(|n| n.parse().ok()).collect();
-    assert!(b.len() == 6 && b[0] == b[2] && b[1] > 1000 && b[3] == 0, "{first:.200}");
+    assert!(b.len() == 8 && b[0] == b[2] && b[1] > 1000 && b[3] == 0, "{first:.200}");
+    assert_eq!(b[6..], [0, 0], "nor one on text it only tests on");
     // A way of looking a stranger's tab sent: both nodes judge it, each by what it holds.
     let way = sent("see word, last & 255 @here");
     let out = answer(&format!("0 6 o{}", hex(&way.bytes())), &mut m);
@@ -1762,6 +1763,17 @@ fn the_window_shows_what_the_open_loom_reads_at() {
     let alone = "it reads the text every device holds out at 2.200 bits a byte (counting alone: \
                  2.500). It tries its own once this tab joins";
     assert!(has(&seen, alone), "{seen:?}");
+    // And, once it has read it, text it only tests on: a figure no card was kept by.
+    assert!(!has(&seen, "chooses nothing by"), "{seen:?}");
+    let seen = shown(Loom { open_test: 12_000, open_tested: 5000, ..read.clone() });
+    assert!(
+        has(
+            &seen,
+            "2.500). It tries its own once this tab joins the public loom. Text it \
+                        chooses nothing by, it reads at 2.400."
+        ),
+        "{seen:?}"
+    );
     let seen =
         shown(Loom { public: true, open_bits: 7500, open_cards: 1, open_read: 7000, ..read });
     assert!(has(
@@ -1816,4 +1828,86 @@ fn a_gift_never_moves_what_a_card_is_judged_by() {
         assert!(given.forget(name));
     }
     assert!((given.bits().0 - plain.bits().0).abs() < 1e-6 * after.0);
+}
+
+/// The open node's figure on text nothing is chosen by ([`Node::tested`]): of the seed's tested
+/// chunks, as much of them as it judges by; the same read twice; another text than the one it
+/// judges by; and said past its figure where the pool asks for figures.
+#[test]
+fn the_open_node_reads_text_it_chooses_nothing_by() {
+    use crate::member::{answer, hex};
+    let seed = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/tape/seed.txt");
+    let seed = std::fs::read_to_string(seed).expect("the page's seed");
+    let texts: Vec<&str> = seed.split("\n\u{c}\n").filter(|t| !t.is_empty()).collect();
+    let mut node = Node::new("id1 A", crate::member::OPEN, 7, 1);
+    texts.iter().for_each(|t| node.learn_public(t.as_bytes()));
+    let (bits, bytes, digest) = node.tested();
+    let judge = crate::member::OPEN.judge;
+    assert!((judge..judge + crate::tape::CHUNK).contains(&bytes), "{bytes}");
+    let per = bits / bytes as f64;
+    assert!(per > 0.8 && per < 2.5, "{per} bits a byte");
+    assert_eq!(node.tested(), (bits, bytes, digest));
+    assert_ne!(digest, node.reading().digest);
+    // A member says it: the last two numbers of its open node's word.
+    let (mut member, mut said) = (None, String::new());
+    for (k, some) in texts.chunks(30).enumerate() {
+        let words: String = some.iter().map(|t| format!(" p{}", hex(t.as_bytes()))).collect();
+        let who = if k == 0 { format!(" w{}", hex(b"id1 A")) } else { String::new() };
+        said = answer(&format!("1 {k}{who}{words}"), &mut member);
+    }
+    let open = |said: &str| -> Vec<u64> {
+        let word = said.split(' ').find_map(|w| w.strip_prefix('b')).expect("its open node's");
+        word.split(',').map(|n| n.parse().expect("a number")).collect()
+    };
+    assert_eq!(open(&said)[6..], [0, 0], "none before the pool asks for figures");
+    let said = answer("1 99 v", &mut member);
+    let figures = open(&said);
+    assert_eq!(figures[7], bytes as u64);
+    assert!(figures[6] > 0 && figures[6] != figures[3], "{figures:?}");
+}
+
+/// The tape teaches no other telling of a text it holds out. Of each chunk a node judges or
+/// tests by, the bytes in whole lines (of 12 bytes or more) that one chunk it learns from, of
+/// another text, also has: under a quarter. A copy told anew among the learned texts gives a
+/// node's recall the held-out text's own lines, and its figure on that text is then no figure
+/// for text it has not seen: on 2026-12-29 seven such were found and taken out (the worst
+/// shared 79%), and what is left shares 21% at most, two games of dominoes.
+#[test]
+fn the_tape_teaches_no_other_telling_of_a_text_it_holds_out() {
+    use crate::tape::{CHUNK, Use, name, role};
+    let seed = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/tape/seed.txt");
+    let seed = std::fs::read_to_string(seed).expect("the page's seed");
+    let texts: Vec<&str> = seed.split("\n\u{c}\n").filter(|t| !t.is_empty()).collect();
+    fn lines(chunk: &[u8]) -> impl Iterator<Item = &[u8]> {
+        chunk.split(|b| *b == b'\n').filter(|l| l.trim_ascii().len() >= 12)
+    }
+    // Each chunk, with its text's place and what its name says it is for.
+    let chunks: Vec<(usize, Use, &[u8])> = texts
+        .iter()
+        .enumerate()
+        .flat_map(|(i, t)| t.as_bytes().chunks(CHUNK).map(move |c| (i, role(name(c)), c)))
+        .collect();
+    let learned: Vec<(usize, std::collections::BTreeSet<&[u8]>)> =
+        chunks.iter().filter(|c| c.1 == Use::Learn).map(|c| (c.0, lines(c.2).collect())).collect();
+    let held: Vec<_> = chunks.iter().filter(|c| c.1 != Use::Learn).collect();
+    assert!(held.len() >= 60 && learned.len() >= 120, "{} held out", held.len());
+    let mut worst = (0.0, 0, 0);
+    for (i, _, chunk) in held {
+        for (j, theirs) in learned.iter().filter(|l| l.0 != *i) {
+            let shared: usize =
+                lines(chunk).filter(|l| theirs.contains(l)).map(|l| l.len() + 1).sum();
+            let part = shared as f64 / chunk.len() as f64;
+            if part > worst.0 {
+                worst = (part, *i, *j);
+            }
+        }
+    }
+    let title = |i: usize| texts[i].lines().next().unwrap_or_default();
+    assert!(
+        worst.0 < 0.25,
+        "{:.0}% of a held-out chunk of {:?} is whole lines of the learned {:?}",
+        100.0 * worst.0,
+        title(worst.1),
+        title(worst.2)
+    );
 }

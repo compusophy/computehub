@@ -32,13 +32,14 @@ runs alike. It is early: measured so far between one person's devices, and with 
   is one search away.
 - **The weak adds to the strong, where it knows what the strong has not seen.** Beside an open
   7B model's chances, a node with its recall read five held-out programs, in a language the
-  model was never trained on, in 21.5% fewer bits than the model alone; 18.4% on the four of
-  them that have no near-copy in what the node learned (one does). That is the best case and a
-  small one (6.5 KB, read once). Shown 64 KB of that language first, the model leaves the node
-  4.0% to add (2.0% on the four); on this project's notes, the model shown others of them,
-  0.3%. And it is one node beside one model: other devices' cards add nothing to that figure
-  yet. The model's recorded chances are in [`evals/pair/`](evals/pair/), with the command that
-  reads them; every row is in `docs/loom.md`.
+  model was never trained on, in 19.1% fewer bits than the model alone. That is the best case
+  and a small one (6.5 KB, read once). Shown 64 KB of that language first, the model leaves the
+  node 2.5% to add; on this project's notes, the model shown others of them, 0.3%. And it is one
+  node beside one model: other devices' cards add nothing to that figure yet. (It read 21.5%
+  until an outside review found that one of the five programs had a near-copy in what the node
+  learned; the copies are out of the tape now, and a test keeps them out.) The model's recorded
+  chances are in [`evals/pair/`](evals/pair/), with the command that reads them; every row is
+  in `docs/loom.md`.
 - **The public loom and the tape.** Switch on "Join the public loom" in the Loom window and your
   tab meets other people's over WebRTC; only cards cross. Tabs find each other through one small
   function (`api/signal.mjs`) and a public STUN server, with no relay, so some networks cannot
@@ -112,7 +113,7 @@ The code and notes use their own words. What each is, in the field's:
   randomness, so the same commands give the same state and the same hash. The tests replay
   them to check it; nothing in the running OS replays yet.
 - **Small by aim.** The boot download aims at 224 KB gzipped and is past it today, at
-  259 KB; everything else is a program fetched when it first runs. A module aims at 2,000 lines. `scripts/caps.sh` and
+  260 KB; everything else is a program fetched when it first runs. A module aims at 2,000 lines. `scripts/caps.sh` and
   `scripts/budget.sh` measure both on every build, as gauges: a size never blocks work.
 - **Server code only where a tab cannot go.** `api/` holds three functions: the proxy that
   makes the AI free (no key in the browser), the feedback inbox, and the meeting place where
@@ -124,7 +125,7 @@ The code and notes use their own words. What each is, in the field's:
 | `programs/` | What runs in it: Studio, the Assistant, the system apps, Activity, `sh`, `agent`, applang; the colony's `pool`, `loom`, `weave` and `recall`; the `seed`. Dev only, never shipped: the evals' suite and harness, and the labs |
 | `docs/` | Notes: the loom and what was measured, the seed, the colony's results, the research on swarms |
 | `evals/` | The evals' records and replays, and how to run them and read a gain |
-| `tools/` | Dev only: the static server for `dist/`, and the eval runner |
+| `tools/` | Dev only: the static server for `dist/`, the eval runner, and a driver of a headless browser |
 | `api/` | The server functions (Vercel, Node) |
 | `web/` | The page: a canvas and a one-line bootstrap; the tape |
 | `train/` | Dev only: fine-tuning on a local GPU (Python) |

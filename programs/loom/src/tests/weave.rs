@@ -437,7 +437,7 @@ fn a_figure_is_made_only_when_asked() {
     let first = answer(&format!("0 5 w{}{public}{own}", hex(b"id1 A")), &mut m);
     for k in 0..8 {
         let out = answer(&format!("20 {} j", 6 + k), &mut m);
-        assert_eq!((word(&out, 'r').as_str(), open(&out).as_str()), ("r0,0", "0,0,0"));
+        assert_eq!((word(&out, 'r').as_str(), open(&out).as_str()), ("r0,0", "0,0,0,0,0"));
     }
     assert!(word(&first, 'r') == "r0,0" && passes(&m) == (0, 0));
     // Asked: both nodes read. Asked again with nothing new to the open node: the node reads
@@ -513,4 +513,6 @@ fn how_long_a_reading_takes() {
         reading.bits.to_bits(),
         reading.digest
     );
+    let (bits, bytes, _) = node.tested();
+    println!("on the text it only tests on: {:.4} bits a byte, {bytes} bytes", bits / bytes as f64);
 }

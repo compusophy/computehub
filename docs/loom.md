@@ -2051,9 +2051,9 @@ and two 4 KB chunks of this project's notes the node holds out, so the figures a
 first two rows' middle column can be made again in seconds: the records are kept in
 `evals/pair/`, read by `served beside` through the reader a tab runs. On 2026-12-29 it gave
 21.51% and 3.97%, and 0.30% for the fifth row, the same as the program these were first
-measured with. One of the five programs, "Fast clock", has a near-copy among the texts the
-node learns from, which an outside review found that day: without it the four others give
-18.41% and 1.97%, and those are the figures for text the node has not seen.)
+measured with. One of the five programs, "Fast clock", had a near-copy among the texts the
+node learns from, which an outside review found that day; with the copies out of the tape
+the first two rows are 19.07% and 2.53%: "What an outside reader found", at the end.)
 
 | fewer bits than the 7B alone | today's node | with recall | the recall alone |
 |---|---|---|---|
@@ -2093,3 +2093,60 @@ their word: what the recall holds is capped (a person's own files could have mad
 half a minute), a chunk past the cap no longer drops all after it, writing goes on from the
 reading's recall as it does from its weave, the figure kept is keyed by how much text is judged
 too, and two places are told apart by at most 512 bytes before them (no run longer told anything).
+
+## What an outside reader found (2026-12-29)
+
+A reader with no part in the work reviewed the repository at `61b4159`: the tests, the gates,
+the live site, the server functions, the notes. Each of its claims was checked against the
+source before anything was changed; nearly all held. What touches the loom:
+
+**The tape taught other tellings of texts it holds out.** The seed held programs told twice
+under one title, and for seven of them one telling fell among the chunks a node learns from
+and the other among those it judges or tests by. Of the held-out "Clock face", 79% of the bytes
+were whole lines of a learned "Fast clock"; of "Fuel log" 75%; of "Neutron for two" 55%; of the
+held-out "Fast clock" 30%; "Coup" 25%, "Bath filler" 23%, "Milk teeth" 18%; and one "Assembler"
+was there twice, byte for byte. A recall finds such lines at once, so a node's figure on those
+texts was no figure for text it had not seen, and "Fast clock" is one of the five programs the
+7B was read on. The seven learned tellings are out of `web/tape/seed.txt` (212 texts, 386,091
+bytes, 263,095 of them learned from; it was 219, 399,503 and 274,232). The 72 held-out chunks
+are byte for byte as they were, so every reading kept of them still fits. A test holds the tape
+to it (`the_tape_teaches_no_other_telling_of_a_text_it_holds_out`): of a held-out chunk, under
+a quarter may be whole lines of one learned chunk of another text. What is left shares 21% at
+most (two games of dominoes, which are two programs).
+
+**The pair's figures, read again** (`evals/pair/`, `served beside`: the 7B's records as they
+cross a link, kept in the repository, read by the reader a tab runs, in seconds):
+
+| fewer bits than the 7B alone, five programs (6.5 KB) | as published | the tape cleaned |
+|---|---|---|
+| the model shown nothing | 21.51% | **19.07%** |
+| the model shown 64 KB of the tape | 3.97% | **2.53%** |
+| the fifth program alone, shown nothing | 33.0% | 22.1% |
+
+The node alone reads the five at 1.238 bits a byte where it read 1.176, the fifth at 1.451 where
+it read 1.070. The rows on our own notes are as they were (their node learns other text). The
+recall crate's notes said 21.6% and 0.8% where these notes said 21.5% and 0.66%: the crate's
+were the stale ones.
+
+**A figure on text nothing is chosen by** (`Node::tested`). Every figure a node showed was read
+on the text it keeps cards by, and `docs/literature.md` had it among what must not be claimed:
+"a figure on text that selection has seen overstates". The tape has always held a third kind of
+chunk, tested on and never judged by; the open node now reads as much of it as it judges by
+(5.8 KB of the seed's, the same on every device), the same way, when its figure is asked for,
+says it beside its figure, and the window shows it: "Text it chooses nothing by, it reads at".
+No rule reads it. A node of the cleaned tape, on compusophy's PC:
+
+| bits a byte | the text it judges by (5.5 KB) | the text it only tests on (5.8 KB) |
+|---|---|---|
+| no card kept | 1.2068 | **1.1034** |
+| the 12 cards 40 tries keep | 1.1998 | 1.1100 |
+| the 12 cards 240 tries keep | 1.1988 | 1.1079 |
+
+So the cards save 0.7% of the bits on the text they were kept by, and cost 0.4% to 0.6% on
+text they never met: beside the recall they are fitted to the 5 KB they were chosen on, and
+add nothing past it. It is what the pair found beside a strong model ("cards add nothing
+beside a strong model once the node recalls"), now seen with no model at all. Two texts of
+about 5 KB each, read once, so the size of it is rough and its sign is what to take. The keep
+rule is as it was; what to judge a card by, now that the node recalls, is the question this
+leaves (more judged text; a second held-out part a card must also hold on; or no card kept
+that the recall's row makes idle).

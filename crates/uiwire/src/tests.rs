@@ -819,6 +819,8 @@ fn the_meshs_snapshots_and_frames_come_back_whole() {
         read_judged: 5470,
         open_read: 7016,
         open_read_judged: 5471,
+        open_test: 7420,
+        open_tested: 5063,
         pair: crate::pool::Pair {
             by: "a model on b".into(),
             why: "Its server is gone".into(),

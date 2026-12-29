@@ -547,6 +547,27 @@ impl Node {
         reading
     }
 
+    /// What this node's weave spends on text it only tests on: the chunks of the text all
+    /// start from whose names say so ([`Use::Test`]), by which no card was ever kept or refused
+    /// and nothing here was ever chosen, read as [`Node::reading`] reads the judged text and as
+    /// much of them. The bits, the bytes and the digest: a figure for text no choice has seen,
+    /// the same on every device that keeps the same cards. Made of what the node holds now;
+    /// nothing of it is kept, and no rule reads it.
+    pub fn tested(&mut self) -> (f64, usize, u64) {
+        self.settle();
+        let (mut windows, mut bytes) = (Vec::new(), 0);
+        for (_, chunk) in self.tape.of(Use::Test).filter(|c| self.public.contains(c.0)) {
+            if bytes >= self.limits.judge {
+                break;
+            }
+            bytes += chunk.len();
+            windows.push(tokens(chunk));
+        }
+        let held = self.held();
+        let (bits, weave, _) = self.follow(&windows, &held, |_, _| ());
+        (bits, bytes, weave.digest())
+    }
+
     /// The recall as this node's reading of what it holds now left it, if that is `reading`.
     pub(crate) fn recall_after(&self, reading: &Reading) -> Option<Recall> {
         let last = self.last.as_ref().filter(|r| r.0 == *reading && reading.key == self.key());

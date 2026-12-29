@@ -91,6 +91,8 @@ pub struct Member {
     /// The cards the node kept when it last read, by name in order: the figure is of them.
     read_cards: Vec<u64>,
     open_read: (u64, usize, u64),
+    /// What the open node last read the text it only tests on in ([`Node::tested`]): bits, bytes.
+    open_test: (u64, usize),
     open_key: Option<u64>,
     /// The node beside a strong model of this person's: nothing of it reaches the open node.
     beside: Beside,
@@ -145,7 +147,7 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
         (node.looks, open.looks) = (true, true);
         #[rustfmt::skip]
         let member = Member { node, open, since: 0, told: 0, shown: 0, later: Vec::new(),
-            read: (0, 0), read_cards: Vec::new(), open_read: (0, 0, 0), open_key: None,
+            read: (0, 0), read_cards: Vec::new(), open_read: (0, 0, 0), open_test: (0, 0), open_key: None,
             beside: Beside::default(),
             #[cfg(test)] passes: (0, 0) };
         member
@@ -264,6 +266,8 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
     if let Some(key) = key {
         let r = m.open.reading();
         (m.open_read, m.open_key) = ((r.bits.round() as u64, r.bytes, r.digest), Some(key));
+        let (bits, bytes, _) = m.open.tested();
+        m.open_test = (bits.round() as u64, bytes);
         m.passed(true);
     }
     if figures {
@@ -307,7 +311,8 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
     let counts = m.open.counts_bits();
     let (read, bytes, digest) = m.open_read;
     let (bits, counts) = (bits.round() as u64, counts.round() as u64);
-    let _ = write!(out, " b{bits},{judged},{counts},{read},{bytes},{digest}");
+    let (test, tested) = m.open_test;
+    let _ = write!(out, " b{bits},{judged},{counts},{read},{bytes},{digest},{test},{tested}");
     for k in &m.open.kept {
         let _ = write!(out, " o{:016x}", k.name);
     }

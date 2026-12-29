@@ -506,7 +506,7 @@ nothing. The codes are a fresh range; E1xxx is unused in the repository, checked
 
 ### 4.5 Text
 
-- **The seed** is built in: `include_bytes!` of `web/tape/seed.txt` (399,503 bytes, 219 texts) at
+- **The seed** is built in: `include_bytes!` of `web/tape/seed.txt` (386,091 bytes, 212 texts) at
   the commit the site serves. Its SHA-256 shows on screen and in the build log.
 - **The tape** (v6) is 256 KB and at most 192 gifts, in RAM; on the stick from v5.
 
@@ -1323,7 +1323,7 @@ never runs a soak.
 - `crates/uiwire/src/`: lib.rs (`Out`, `Reader`), pool.rs (`Loom`)
 - crates/kernel, crates/wasi, programs/circles
 - scripts/caps.sh, scripts/build-web.sh, scripts/vercel-build.sh, Cargo.toml
-- web/tape/seed.txt: 399,503 bytes, 219 texts
+- web/tape/seed.txt: 386,091 bytes, 212 texts
 - dist/bin/loom.wasm: a byte search for the log2 tables
 - target/tmp/labx/SHIP.md: the weave plan, since shipped (`programs/weave`, docs/loom.md "Reading by a weave")
 

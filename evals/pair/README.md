@@ -28,12 +28,11 @@ cargo run --release -p compusophy-lab --bin served -- beside web/tape/seed.txt 2
 
 A node as a tab has it (the tape, 240 tries of its dice, the twelve cards it then keeps) reads
 each text beside the records by the reader a tab runs (`loom::beside::Reader`: its weave with
-its recall's row). The last line of each, on 2026-12-29 (on Windows; the program they were
-first measured with, on Linux, gave the same to the last digit shown):
+its recall's row). The last line of each, on 2026-12-29, on Windows:
 
 ```
-all | 6485 | 1.1761 0.6764 0.5310 | 21.51% fewer, 5 of 5 texts better
-all | 6485 | 1.1761 0.3488 0.3350 | 3.97% fewer, 4 of 5 texts better
+all | 6485 | 1.2383 0.6764 0.5475 | 19.07% fewer, 5 of 5 texts better
+all | 6485 | 1.2383 0.3488 0.3400 | 2.53% fewer, 4 of 5 texts better
 ```
 
 Bits a byte: the node alone, the model's whole tokens, the two multiplied.
@@ -49,21 +48,18 @@ Bits a byte: the node alone, the model's whole tokens, the two multiplied.
 - **Judged text.** These five are among the texts the node chooses its cards by. The cards are
   worth little here (the recall alone reads them 22.1% fewer), but it is not text no choice has
   seen.
-- **One of the five has a near-copy in what the node learned.** The tape holds two programs
-  titled "Fast clock": one is the fifth text here (`judge-3ca3d0fa2d5db800`), the other is
-  learned, and 30% of the judged one's bytes are whole lines of the learned one (a run of 226
-  bytes; the other four share 2% to 9%, the ordinary lines of the language). An outside review
-  found it on 2026-12-29. That text gains the most (33%). Read without it, the other four give
-  **18.41%** fewer shown nothing and **1.97%** shown the tape:
-
-  ```
-  all | 5470 | 1.1957 0.6322 0.5158 | 18.41% fewer, 4 of 4 texts better
-  all | 5470 | 1.1957 0.3206 0.3142 | 1.97% fewer, 3 of 4 texts better
-  ```
-
-  (Move the fifth text's two files aside and run the same commands.) A recall is meant to
-  find such a copy, and a device's own text is full of them; but a figure for text the node
-  has not seen should not rest on one, so both are given wherever the first is.
+- **Until 2026-12-29 these read 21.51% and 3.97%**, the figures first published (and to the
+  digit what the program they were first measured with gave on the laptop). An outside review
+  that day found why they were too good: the tape held two programs titled "Fast clock", one
+  the fifth text here (`judge-3ca3d0fa2d5db800`), the other among the texts the node learns
+  from, and 30% of the judged one's bytes were whole lines of the learned one (a run of 226
+  bytes; the other four share 2% to 9%, the ordinary lines of the language). That text gained
+  the most, 33%; without it the four others gave 18.41% and 1.97%. Seven such retellings were
+  taken out of what the tape teaches (the held-out texts are as they were, so these records
+  still fit them), and a test of the loom keeps them out. On the fifth text the node alone
+  went from 1.070 bits a byte to 1.451, and the two from 33.0% fewer to 22.1%. A recall is
+  meant to find such a copy, and a device's own text is full of them; but a figure for text
+  the node has not seen must not rest on one.
 - **The best case.** The tape is in a language the model was never trained on. Rows on this
   project's own notes (3.7% shown nothing; 0.3% once the model is shown others of them) are in
   `docs/loom.md`; their records are not kept here, as the node for them learns from 520 KB of

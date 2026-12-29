@@ -910,6 +910,7 @@ impl Pool {
         // made; and the node's word on each gift. And the figures: the node's reading, and the
         // open node's (its reading's digest is for tests).
         let (mut open, mut opened, mut found) = ((0, 0, 0, 0, 0), Vec::new(), Vec::new());
+        let mut open_test = (0, 0);
         let mut read = (0, 0);
         let mut gifts = Vec::new();
         for w in words {
@@ -933,6 +934,9 @@ impl Pool {
                 "b" => {
                     let mut n = || num(part()).0.unwrap_or(0);
                     open = (n(), n(), n(), n(), n());
+                    // (Past the reading's digest, which is for tests.)
+                    n();
+                    open_test = (n(), n());
                 }
                 "r" => {
                     let mut n = || num(part()).0.unwrap_or(0);
@@ -999,10 +1003,12 @@ impl Pool {
         let bytes = |n: u64| n.min(u32::MAX.into()) as u32;
         let (read, read_judged) = (read.0, bytes(read.1));
         let (open_read, open_read_judged) = (open.3, bytes(open.4));
+        let (open_test, open_tested) = (open_test.0, bytes(open_test.1));
         #[rustfmt::skip]
         let said = pool::Loom { bits, counts, judged, learned, steps, sent, got, cards, ledger,
             wrote: l.wrote.clone(), open_bits, open_judged, open_counts, open_cards, read,
-            read_judged, open_read, open_read_judged, ..pool::Loom::default() };
+            read_judged, open_read, open_read_judged, open_test, open_tested,
+            ..pool::Loom::default() };
         l.said = said;
         // The cards a profile keeps are other ones: its lines are to be kept anew.
         if lines(l) != before {

@@ -24,7 +24,7 @@
 //!         | u32 steps | u32 params | str method) | u16 k, k (str maker | u64 bits) | str wrote
 //!         | u16 g, g u64 gave | u32 taped | u32 tape | u16 givers | u64 open_bits
 //!         | u64 open_counts | u32 open_judged | u16 open_cards | u64 read | u32 read_judged
-//!         | u64 open_read | u32 open_read_judged | pair | two
+//!         | u64 open_read | u32 open_read_judged | u64 open_test | u32 open_tested | pair | two
 //! pair:   str by | str why | u8 near | u8 own | u32 done | u32 all | u32 passes | u32 ms
 //!         | 3 (u32 bytes | u64 node | u64 model | u64 pair): judged, tested, held
 //! two:    str by | u16 n, n str more | str why | u8 busy | u16 n, n str page | 2 (str text | u32 tokens | u32 ms
@@ -127,6 +127,10 @@ pub struct Loom {
     pub read_judged: u32,
     pub open_read: u64,
     pub open_read_judged: u32,
+    /// And the open node's on text it only tests on, which no device chooses anything by: the
+    /// bits and the bytes (0 before).
+    pub open_test: u64,
+    pub open_tested: u32,
     pub pair: Pair,
     pub two: Two,
 }
@@ -387,6 +391,7 @@ impl Snap {
             o.u32(l.taped).u32(l.tape).u16(l.givers);
             o.u64(l.open_bits).u64(l.open_counts).u32(l.open_judged).u16(l.open_cards);
             o.u64(l.read).u32(l.read_judged).u64(l.open_read).u32(l.open_read_judged);
+            o.u64(l.open_test).u32(l.open_tested);
             let p = &l.pair;
             o.str(&p.by).str(&p.why).u8(p.near.into()).u8(p.own.into());
             o.u32(p.done).u32(p.all).u32(p.passes).u32(p.ms);
@@ -529,6 +534,7 @@ impl Loom {
         let (open_judged, open_cards) = (r.u32()?, r.u16()?);
         let (read, read_judged, open_read, open_read_judged) =
             (r.u64()?, r.u32()?, r.u64()?, r.u32()?);
+        let (open_test, open_tested) = (r.u64()?, r.u32()?);
         let (by, why, near, own) = (r.str()?, r.str()?, r.bool()?, r.bool()?);
         let (done, all, passes, ms) = (r.u32()?, r.u32()?, r.u32()?, r.u32()?);
         let mut kind =
@@ -550,7 +556,7 @@ impl Loom {
         let loom = Loom { on, free, public, share, strangers, cores, bits, counts, judged, learned,
             steps, sent, got, cards, ledger, wrote, gave, taped, tape, givers, open_bits,
             open_counts, open_judged, open_cards, read, read_judged, open_read, open_read_judged,
-            pair, two };
+            open_test, open_tested, pair, two };
         Some(loom)
     }
 }

@@ -1483,7 +1483,7 @@ fn the_figures_ride_the_windows_clock() {
                 true => keeps(5000, &[card.as_bytes()]),
                 false => "20 5000 4000 6400 30000 20".to_string(),
             };
-            let b = if k >= 10 { "b5200,5000,6100,4300,5000,77" } else { "b0,0,0,0,0,0" };
+            let b = if k >= 10 { "b5200,5000,6100,4300,5000,77,4700,5001" } else { "b0,0,0,0,0,0" };
             w.answer(0, &format!("{head} r3900,4000 {b}"));
             let line = w.devices[0].fed.last().expect("its next line").1.clone();
             let steps: u64 = line.split(' ').next().and_then(|n| n.parse().ok()).unwrap_or(0);
@@ -1517,4 +1517,6 @@ fn the_figures_ride_the_windows_clock() {
     let figures = (said.read, said.read_judged, said.open_read, said.open_read_judged);
     assert_eq!(figures, (3900, 4000, 4300, 5000));
     assert_eq!((said.open_bits, said.open_judged, said.open_counts), (5200, 5000, 6100));
+    // The open node's figure on text it only tests on, said past its reading's digest.
+    assert_eq!((said.open_test, said.open_tested), (4700, 5001));
 }
