@@ -335,3 +335,11 @@ fn a_link_takes_bytes_alone_and_no_more_than_a_message_holds() {
         assert!(!crate::link::takes(Some(n)), "{n}");
     }
 }
+
+#[test]
+fn a_copy_is_queued_for_the_clipboard_as_it_is() {
+    let mut ctl = Ctl::default();
+    ctl.copy("two\nlines ");
+    ctl.copy("");
+    assert_eq!(ctl.effects(), [Effect::Copy("two\nlines ".into()), Effect::Copy(String::new())]);
+}

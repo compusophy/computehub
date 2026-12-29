@@ -50,6 +50,7 @@ pub enum Effect {
     BlobRemove(String),
     BlobErase,
     Lock(bool),
+    Copy(String),
 }
 
 /// A load the browser timed ([`Ctl::timings`]): its URL (empty for the page itself), then its
@@ -208,6 +209,13 @@ impl Ctl {
     /// ([`crate::mount::capture`]), its host locks.
     pub fn lock_pointer(&mut self, on: bool) {
         self.effects.push(Effect::Lock(on));
+    }
+
+    /// Puts `text` on the system clipboard (`navigator.clipboard.writeText`), asked from a key
+    /// or a press, as browsers allow; a page with no clipboard (an insecure one), or a browser
+    /// that refuses, copies nothing and says nothing.
+    pub fn copy(&mut self, text: &str) {
+        self.effects.push(Effect::Copy(text.to_owned()));
     }
 
     /// Asks for one more frame; from a frame, exactly one after it.

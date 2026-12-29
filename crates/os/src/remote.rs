@@ -29,19 +29,22 @@
 //! plain keys while none of its text fields has the keyboard. A press on a Grid's square is an
 //! [`Event::Tap`], and so is each square the mouse then drags across, once the last tap is drawn
 //! ([`uiview::Play::tap`]), where it went meanwhile at the next frame (after its Tick), unless
-//! anything else went first ([`uiview::Play::held`]); the press's Click is none.
+//! anything else went first ([`uiview::Play::held`]); the press's Click is none. Text is selected
+//! and copied out of the window here, and its edits undone, the chords for it ([`Edit`]) never
+//! the program's (`remote/copy.rs`).
 
 use std::mem;
 
 use ui::icon::Glyph;
 use ui::kernel::{Program, Spawn, wire};
 use ui::{App, AppEvent, AppIcon, Cx, Key, Mods, Rgba, Ui, WidgetId};
-use uiview::{Play, Texts, View};
+use uiview::{Edit, Play, Texts, View};
 use uiwire::{Event, Frame, Request};
 use vfs::Vfs;
 
 use crate::ai::Ai;
 
+mod copy;
 mod nest;
 
 /// The Studio and Assistant programs.
@@ -368,12 +371,16 @@ impl Remote {
         }
     }
 
-    /// A key: an edit in the focused Input, Code or Area, else a Key event for
-    /// Escape (which also leaves the editor), Enter and chords.
+    /// A key: a chord that copies, cuts, selects or undoes ([`Edit`]), an edit in the focused
+    /// Input, Code or Area (a move with Shift selects), else a Key event for Escape (which also
+    /// leaves the editor), Enter and chords.
     fn key(&mut self, key: Key, mods: Mods, cx: &mut Cx<'_>) -> bool {
         let (chord, id) = (mods.ctrl || mods.alt || mods.meta, self.texts.focus);
+        if let Some(redraw) = Edit::of(key, mods).and_then(|edit| self.edit(edit, cx)) {
+            return redraw;
+        }
         let input = self.texts.inputs.iter().any(|i| i.0 == id) && !chord;
-        match self.texts.key(key, chord) {
+        match self.texts.key(key, mods.shift, chord) {
             _ if input && key == Key::Enter => return self.send(Event::Submit { id }, cx),
             Some(edited) => return !edited || self.changed(id, cx),
             None => {}
@@ -440,9 +447,10 @@ impl Remote {
         true
     }
 
-    /// Takes `frame` as the window's tree, keeping the text the user edits.
+    /// Takes `frame` as the window's tree, keeping the text the user edits (and what they
+    /// selected of a Screen, while the text under it stays).
     fn take(&mut self, mut frame: Frame, cx: &mut Cx<'_>) {
-        let (held, _) = mem::take(&mut self.held);
+        let (held, picked) = (mem::take(&mut self.held).0, self.picked());
         self.shift_in(&mut frame);
         self.texts.adopt(&frame.nodes, &self.dirty);
         for r in mem::take(&mut frame.requests) {
@@ -486,6 +494,9 @@ impl Remote {
         }
         self.hold_kids(&frame.nodes, cx);
         (self.frame, self.waiting) = (Some(frame), false);
+        if self.picked() != picked {
+            self.texts.picked = None;
+        }
         self.play.answered();
         self.flush(cx);
         // What was typed while it started (held only then) goes as typed, as if to this frame.
@@ -582,12 +593,15 @@ impl App for Remote {
             }
             AppEvent::PointerDown { x, y, id } => {
                 self.tap(Some(id.map_or(0, |w| w.0)), x, y, cx);
+                let picked = self.pick(true, x, y);
                 let (x, y) = (x + self.origin.0, y + self.origin.1);
-                self.texts.press(id.map_or(0, |w| w.0), x, y)
+                self.texts.press(id.map_or(0, |w| w.0), x, y) | picked
             }
+            // A drag selects: in the Code or Area pressed, or a Screen's cells.
             AppEvent::Drag { x, y } => {
                 self.tap(None, x, y, cx);
-                false
+                let picked = self.pick(false, x, y);
+                self.texts.drag(x + self.origin.0, y + self.origin.1) | picked
             }
             AppEvent::Tick { now_ms } => {
                 if let Some(tick) = self.play.tick(now_ms, self.drawn) {
@@ -599,11 +613,18 @@ impl App for Remote {
                 cells.into_iter().for_each(|cell| self.post(Event::Tap { id, cell }, cx));
                 false
             }
-            // The Terminal's own keys, text and wheel are its program's.
+            // The Terminal's own keys, text and wheel are its program's, but a key that copies
+            // what is selected of its screen; a key or text that goes on ends the selection.
             AppEvent::Key { .. } | AppEvent::Text(_) | AppEvent::Wheel { .. }
                 if self.tty.is_some() =>
             {
-                apps::input(&ev).is_some_and(|ev| self.send(ev, cx))
+                if let Some(redraw) = self.copy_screen(&ev, cx) {
+                    return redraw;
+                }
+                let typed = !matches!(ev, AppEvent::Wheel { .. });
+                let ev = apps::input(&ev);
+                let ended = ev.is_some() && typed && self.unpick();
+                ev.is_some_and(|ev| self.send(ev, cx)) | ended
             }
             // Typed while the program starts: for its first frame.
             ev @ (AppEvent::Key { .. } | AppEvent::Text(_)) if self.starting() => self.hold(ev),

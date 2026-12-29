@@ -23,7 +23,7 @@ mod widgets;
 pub use code::{CODE_MAX, Code, Span, push_num};
 pub use gfx::Rgba;
 pub use kernel;
-pub use text::{ATLAS_SIZE, Editor, FontId, MAX_FALLBACKS, TextStyle, TextSystem};
+pub use text::{ATLAS_SIZE, Editor, FontId, History, MAX_FALLBACKS, TextStyle, TextSystem};
 pub use theme::{Glow, IconStyle, THEMES, Theme, theme};
 pub use uiwire;
 pub use widgets::{BUTTON_H, CARD_PAD, FIELD_H, PAD, RADIUS_LG, RADIUS_SM};
@@ -317,6 +317,11 @@ pub enum Request {
     Kernel(kernel::Effect),
     /// Lock the pointer to the app (a game's look), or let it go.
     Lock(bool),
+    /// Put this text on the system clipboard (a copy, or a cut): asked while handling the key
+    /// that copies, as browsers allow.
+    Copy(String),
+    /// Copy all the text the asking app's window shows, a line a drawn line, top to bottom.
+    CopyShown,
 }
 
 /// The preference naming the model the AI answers with ([`AiStatus::model`]).
@@ -426,6 +431,16 @@ impl<'a> Cx<'a> {
     /// allow), or lets it go: [`Raw::Locked`] says when it is, [`Raw::Motion`] how it moves.
     pub fn lock_pointer(&mut self, on: bool) {
         self.requests.push(Request::Lock(on));
+    }
+
+    /// Puts `text` on the system clipboard ([`Request::Copy`]).
+    pub fn copy(&mut self, text: &str) {
+        self.requests.push(Request::Copy(text.to_string()));
+    }
+
+    /// Copies all the text the app's window shows ([`Request::CopyShown`]).
+    pub fn copy_shown(&mut self) {
+        self.requests.push(Request::CopyShown);
     }
 
     /// The requests so far, oldest first, leaving none.

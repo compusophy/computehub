@@ -117,8 +117,8 @@ impl Monitor {
         self.shell = Some(shell);
     }
 
-    /// What the held desktop answered: its kernel's asks of the page go out through the window
-    /// (the rest it may not ask), and whether to redraw.
+    /// What the held desktop answered: its kernel's asks of the page go out through the window,
+    /// as does what was copied in it (the rest it may not ask), and whether to redraw.
     fn answer(&mut self, r: Response, cx: &mut Cx<'_>) -> bool {
         // What its windows asked of the AI hub ends here, before the page could hear of it.
         if let Some(shell) = &mut self.shell {
@@ -129,8 +129,10 @@ impl Monitor {
             cx.kernel_out(k);
         }
         for e in r.effects.into_iter().chain(pending) {
-            if let Effect::Kernel(k) = e {
-                cx.kernel_out(k);
+            match e {
+                Effect::Kernel(k) => cx.kernel_out(k),
+                Effect::Copy(text) => cx.copy(&text),
+                _ => {}
             }
         }
         if let Some(on) = r.text_input {

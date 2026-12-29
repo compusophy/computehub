@@ -1,11 +1,16 @@
 //! The code editor widget: text its owner edits in an [`Editor`], drawn in Mono with a line-number
-//! gutter, a caret and highlight spans in the theme's colors.
+//! gutter, a caret, what is selected and highlight spans in the theme's colors.
 
 use gfx::RectF;
-use text::Editor;
+use text::{Editor, History};
 
 use crate::theme::mix;
 use crate::{Key, RADIUS_SM, Sense, Ui, WidgetId};
+
+/// The runs of edits that are one step to undo ([`History`]): typing, Backspace, Delete.
+const TYPING: u8 = 1;
+const BACK: u8 = 2;
+const DELETE: u8 = 3;
 
 /// The most bytes of text a [`Code`] takes: an edit that grows it past this
 /// is refused, so the whole text fits in one 64 KiB message.
@@ -30,10 +35,13 @@ struct Geo {
     rows: usize,
 }
 
-/// A multi-line code editor. Arrows, Home, End, Page Up and Down move the caret; Enter keeps the
-/// indent, Tab types two spaces; a press places the caret and the wheel scrolls whole rows, taking
-/// the caret along. Each edit adds one to `version`. Spans color the text they were set for: after
-/// an edit, each line keeps its colors while its text is unchanged.
+/// A multi-line code editor. Arrows, Home, End, Page Up and Down move the caret, and with Shift
+/// select from where it was; Enter keeps the indent, Tab types two spaces; a press places the
+/// caret, a drag selects from there, and the wheel scrolls whole rows, taking the caret along.
+/// What is typed or pasted takes the place of what is selected. Each edit adds one to `version`
+/// and can be undone ([`Code::undo`]: an edit too), a run of typing or of erasing at once. Spans
+/// color the text they were set for: after an edit, each line keeps its colors while its text is
+/// unchanged.
 #[derive(Clone, Debug, Default)]
 pub struct Code {
     pub ed: Editor,
@@ -47,6 +55,8 @@ pub struct Code {
     geo: Option<Geo>,
     /// Each line of the text the spans were set for, with its runs.
     marks: Vec<(String, Vec<Run>)>,
+    /// The editor before each of its last edits, and after those undone.
+    past: History<Editor>,
 }
 
 impl Code {
@@ -55,9 +65,13 @@ impl Code {
         Code { ed: Editor::new(text), version, ..Code::default() }
     }
 
-    /// Replaces the text at `version`; the caret stays where it still fits.
+    /// Replaces the text at `version`; the caret stays where it still fits. Another text has
+    /// nothing to undo.
     pub fn set_text(&mut self, text: &str, version: u32) {
         let (line, col) = self.ed.caret();
+        if self.ed.as_str() != text {
+            self.past.clear();
+        }
         (self.ed, self.version) = (Editor::new(text), version);
         self.ed.set_caret(line, col);
     }
@@ -84,47 +98,111 @@ impl Code {
         }
     }
 
-    /// Types `s` at the caret; whether the text changed.
+    /// Types `s` at the caret, in place of what is selected; whether the text changed. A char
+    /// at a time is typing, one step to undo up to a space or a line break.
     pub fn insert(&mut self, s: &str) -> bool {
-        self.edit(|ed| ed.insert(s))
+        let mut chars = s.chars();
+        let typed = chars.next().filter(|_| chars.next().is_none());
+        let edited = self.edit(if typed.is_some() { TYPING } else { 0 }, |ed| ed.insert(s));
+        if matches!(typed, Some(' ' | '\n' | '\t')) {
+            self.past.end_run();
+        }
+        edited
     }
 
-    /// An editing or caret key: `Some(true)` if it changed the text,
-    /// `Some(false)` if it only moved the caret, `None` if it is not one.
-    pub fn key(&mut self, key: Key) -> Option<bool> {
+    /// An editing or caret key: `Some(true)` if it changed the text, `Some(false)` if it only
+    /// moved the caret (selecting from where it was, with `shift`), `None` if it is not one
+    /// (and then nothing changes: a run of typing goes on through its keys).
+    pub fn key(&mut self, key: Key, shift: bool) -> Option<bool> {
         let (line, page) = (self.ed.caret().0, self.geo.map_or(20, |g| g.rows));
         let last = self.ed.line_count() - 1;
-        let mut known = true;
-        let edited = self.edit(|ed| match key {
+        let run = match key {
+            Key::Enter | Key::Tab => TYPING,
+            Key::Backspace => BACK,
+            Key::Delete => DELETE,
+            Key::Left | Key::Right | Key::Up | Key::Down => 0,
+            Key::Home | Key::End | Key::PageUp | Key::PageDown => 0,
+            _ => return None,
+        };
+        let edited = self.edit(run, |ed| match key {
             Key::Enter => ed.newline(),
             Key::Tab => ed.insert("  "),
             Key::Backspace | Key::Delete => ed.delete(key == Key::Backspace),
-            Key::Left | Key::Right => ed.step(key == Key::Left),
-            Key::Up if line > 0 => ed.move_to_line(line - 1),
-            Key::Down if line < last => ed.move_to_line(line + 1),
-            // On the first line Up goes to its start, on the last Down to its end.
-            Key::Home | Key::Up => ed.set_caret(line, 0),
-            Key::End | Key::Down => ed.set_caret(line, usize::MAX),
-            Key::PageUp => ed.move_to_line(line.saturating_sub(page)),
-            Key::PageDown => ed.move_to_line(line + page),
-            _ => known = false,
+            Key::Left | Key::Right => ed.arrow(key == Key::Left, shift),
+            _ => {
+                ed.select(shift);
+                match key {
+                    Key::Up if line > 0 => ed.move_to_line(line - 1),
+                    Key::Down if line < last => ed.move_to_line(line + 1),
+                    // On the first line Up goes to its start, on the last Down to its end.
+                    Key::Home | Key::Up => ed.set_caret(line, 0),
+                    Key::End | Key::Down => ed.set_caret(line, usize::MAX),
+                    Key::PageUp => ed.move_to_line(line.saturating_sub(page)),
+                    _ => ed.move_to_line(line + page),
+                }
+            }
         });
-        known.then_some(edited)
+        // A line break ends a run of typing, as a space does.
+        if run == TYPING {
+            self.past.end_run();
+        }
+        Some(edited)
     }
 
-    /// Does `f` to the text, undone if it grew past [`CODE_MAX`]; whether
-    /// the text changed (then `version` moves on).
-    fn edit(&mut self, f: impl FnOnce(&mut Editor)) -> bool {
+    /// Does `f` to the text, undone if it grew past [`CODE_MAX`]; whether the text changed
+    /// (then `version` moves on, and it is a step to undo, or one more of its `run`). Anything
+    /// else ends a run.
+    fn edit(&mut self, run: u8, f: impl FnOnce(&mut Editor)) -> bool {
         let before = self.ed.clone();
         f(&mut self.ed);
         if self.ed.len() > CODE_MAX.max(before.len()) {
             self.ed = before;
             return false;
         }
-        // Every edit inserts or deletes, so the length tells.
-        let edited = self.ed.len() != before.len();
+        let edited = self.ed.as_str() != before.as_str();
         self.version = self.version.wrapping_add(u32::from(edited));
+        match edited {
+            true => {
+                let bytes = before.len();
+                self.past.edit(run, || (before, bytes));
+            }
+            false => self.past.end_run(),
+        }
         edited
+    }
+
+    /// Selects the whole text.
+    pub fn select_all(&mut self) {
+        self.ed.select_all();
+        self.past.end_run();
+    }
+
+    /// The text selected (none: empty).
+    pub fn selected(&self) -> &str {
+        self.ed.selected()
+    }
+
+    /// Removes what is selected; whether anything was.
+    pub fn cut(&mut self) -> bool {
+        self.edit(0, |ed| _ = ed.cut())
+    }
+
+    /// Undoes the last edit (a run of typing or of erasing at once), the caret and what was
+    /// selected as they were before it; whether there was one. An edit as any other: `version`
+    /// moves on.
+    pub fn undo(&mut self) -> bool {
+        let bytes = self.ed.len();
+        let done = self.past.undo(&mut self.ed, bytes);
+        self.version = self.version.wrapping_add(u32::from(done));
+        done
+    }
+
+    /// Does the last edit undone again; whether there was one.
+    pub fn redo(&mut self) -> bool {
+        let bytes = self.ed.len();
+        let done = self.past.redo(&mut self.ed, bytes);
+        self.version = self.version.wrapping_add(u32::from(done));
+        done
     }
 
     /// Whether the last frame drew the editor over `(x, y)`.
@@ -133,13 +211,28 @@ impl Code {
     }
 
     /// A press at `(x, y)` (in the frame's coordinates) puts the caret at the
-    /// nearest char boundary, clamped into the text.
+    /// nearest char boundary, clamped into the text; nothing is selected.
     pub fn click(&mut self, x: f32, y: f32) {
+        self.point(x, y, false);
+    }
+
+    /// The pointer, held since a press, is at `(x, y)`: the caret goes there, and what lies
+    /// between it and the press is selected. Whether the caret moved.
+    pub fn drag(&mut self, x: f32, y: f32) -> bool {
+        let was = self.ed.caret();
+        self.point(x, y, true);
+        self.ed.caret() != was
+    }
+
+    /// The caret to the char boundary nearest `(x, y)`, selecting from where it was if `select`.
+    fn point(&mut self, x: f32, y: f32, select: bool) {
         if let Some(g) = self.geo {
             // `as` saturates, and NaN (a NaN point) becomes 0.
             let col = ((x - g.text.x + self.left as f32 * g.cell) / g.cell).round().max(0.0);
             let line = ((y - g.text.y + self.top as f32 * g.row) / g.row).max(0.0);
+            self.ed.select(select);
             self.ed.set_caret(line as usize, col as usize);
+            self.past.end_run();
         }
     }
 
@@ -155,7 +248,13 @@ impl Code {
             return false;
         }
         self.top = top;
-        self.ed.move_to_line(self.ed.caret().0.max(top).min(top + g.rows - 1));
+        // A caret the view leaves behind comes along, and then nothing is selected.
+        let line = self.ed.caret().0.max(top).min(top + g.rows - 1);
+        if line != self.ed.caret().0 {
+            self.ed.select(false);
+        }
+        self.ed.move_to_line(line);
+        self.past.end_run();
         true
     }
 
@@ -168,7 +267,8 @@ impl Code {
     }
 
     /// Draws the editor filling `rect`: a well, the gutter (with `numbers`), the colored text, and
-    /// the caret if `focus`; a [`Sense::Text`] hit for `id`. Scrolls to keep the caret in view.
+    /// if `focus` what is selected (under the text, a cell more where it takes in a line's end)
+    /// and the caret; a [`Sense::Text`] hit for `id`. Scrolls to keep the caret in view.
     pub fn draw(&mut self, ui: &mut Ui<'_>, id: WidgetId, rect: RectF, numbers: bool, focus: bool) {
         let (t, line_px, mono) = (ui.theme(), ui.px(1.0), ui.theme().mono());
         let ts = ui.text_system();
@@ -193,12 +293,26 @@ impl Code {
         // keywords stand out even where the accent is white.
         let plain = mix(t.text, t.text_dim, 0.2);
         let inks = [plain, t.accent, t.ansi[2], t.ansi[3], t.text_faint, t.text, t.text_dim];
+        // What is selected, and the byte the next line drawn starts at.
+        let (picked, left) = (self.ed.selection().filter(|_| focus), self.left);
+        let mut from: usize = self.ed.lines().take(self.top).map(|l| l.len() + 1).sum();
         for (i, line) in self.ed.lines().enumerate().skip(self.top).take(rows + 1) {
             let (y, lit) = (text.y + (i - self.top) as f32 * row, i == cl && focus);
             let base = ui.text_system().snap(y + asc);
             if lit {
                 let band = RectF::new(rect.x + line_px, y, rect.w - 2.0 * line_px, row);
                 ui.fill(band, 0.0, t.surface_hi);
+            }
+            let (s, e) = (from, from + line.len());
+            from = e + 1;
+            if let Some((a, b)) = picked.filter(|&(a, b)| a <= e && b > s) {
+                let col = |at: usize| line.get(..at - s).map_or(0, |l| l.chars().count());
+                let (c0, c1) = (col(a.max(s)).max(left), col(b.min(e)) + usize::from(b > e));
+                if c1 > c0 {
+                    let x = text.x + (c0 - left) as f32 * cell;
+                    let band = ui.snapped(RectF::new(x, y, (c1 - c0) as f32 * cell, row));
+                    ui.fill(band, 0.0, t.selection);
+                }
             }
             if numbers {
                 let mut num = String::new();

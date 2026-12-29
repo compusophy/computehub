@@ -136,7 +136,7 @@ fn draw(t: &mut Terminal, ts: &mut TextSystem, r: RectF, theme: &Theme, focused:
     let mut list = DrawList::new();
     let f = t.frame();
     let Node::Screen { cols, rows, cursor, cells, .. } = &f.nodes[0] else { panic!("a screen") };
-    ui::screen::draw(&mut list, ts, theme, r, (*cols, *rows, *cursor, cells), focused);
+    ui::screen::draw(&mut list, ts, theme, r, (*cols, *rows, *cursor, cells), (focused, None));
     list
 }
 

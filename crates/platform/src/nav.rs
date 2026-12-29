@@ -1,5 +1,6 @@
 //! What reports need of the page beyond [`crate::Ctl`]: the device, and a last word as it goes
-//! down. Plain `Reflect` reads rather than web-sys's `Navigator`: less glue in the boot download.
+//! down; and the clipboard a copy goes to. Plain `Reflect` reads rather than web-sys's
+//! `Navigator`: less glue in the boot download.
 
 use js_sys::{Function, Reflect};
 use wasm_bindgen::{JsCast, JsValue};
@@ -47,6 +48,15 @@ pub fn device() -> Device {
     }
     let agent = navigator("userAgent").1.as_string().unwrap_or_default();
     Device { agent, touch: navigator("maxTouchPoints").1.as_f64().is_some_and(|n| n > 0.0) }
+}
+
+/// `navigator.clipboard.writeText(text)` ([`crate::Ctl::copy`]): no clipboard, a throw or a
+/// promise that rejects (no permission, no user activation) copies nothing.
+pub(crate) fn copy(text: &str) {
+    let (_, clipboard) = navigator("clipboard");
+    let write = Reflect::get(&clipboard, &"writeText".into()).ok();
+    let write = write.and_then(|f| f.dyn_into::<Function>().ok());
+    _ = write.map(|f| f.call1(&clipboard, &text.into()));
 }
 
 /// `navigator.sendBeacon(url, body)`: the browser POSTs `body` (as text) to `url` (any: the caller

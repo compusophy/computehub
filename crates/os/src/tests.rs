@@ -822,3 +822,76 @@ fn files_past_what_local_storage_takes_go_to_the_store_of_bytes() {
     let (desk, _) = start(Some(b"not a snapshot".to_vec()));
     assert!(desk.shell.is_some() && desk.home.unkept);
 }
+
+/// A frame of a Terminal's screen, six cells a row, showing `rows`, as its program draws it.
+fn shows(rows: &[&str]) -> Vec<u8> {
+    let cell = |c: char| [&(c as u32 | 1 << 24).to_le_bytes()[..], &[0; 9]].concat();
+    let cells = rows.concat().chars().flat_map(cell).collect();
+    let screen =
+        uiwire::Node::Screen { id: 1, cols: 6, rows: rows.len() as u16, cursor: None, cells };
+    let f = uiwire::Frame { nodes: vec![screen], ..Default::default() }.encode();
+    [&[kernel::wire::DRAW][..], &f].concat()
+}
+
+#[test]
+fn what_is_selected_in_a_window_is_copied_to_the_clipboard_inside_its_key() {
+    let mut desk = desktop(true);
+    send(&mut desk, Event::Proc { pid: 2, msg: shows(&["ls -la", "ok    "]) });
+    frame(&mut desk);
+    let copied = |fx: Vec<Fx>| {
+        let text = |f: Fx| if let Fx::Copy(text) = f { Some(text) } else { None };
+        fx.into_iter().filter_map(text).collect::<Vec<_>>()
+    };
+    // Ctrl+C with nothing selected is the shell's interrupt: nothing is copied.
+    let (handled, fx) = send(&mut desk, key("KeyC/c/c", true));
+    assert!(handled.1 && copied(fx).is_empty());
+    // A mouse pressed on the Terminal's screen and dragged selects its cells: a frame shows
+    // them; then Ctrl+C copies them, the write asked of the page inside that key's event, the
+    // browser's own copy prevented.
+    let p = shell(&desk).wm().layout().into_iter().find(|p| p.focused).expect("the Terminal");
+    let c = host::content_rect(gfx::RectF::from_i32(p.rect.x, p.rect.y, p.rect.w, p.rect.h));
+    let at = |col: f32, row: f32| (c.x + 14.0 + 8.0 * col, c.y + 14.0 + 17.0 * row + 8.0);
+    let ((x, y), (x1, y1)) = (at(3.0, 0.0), at(2.0, 1.0));
+    send(&mut desk, Event::PointerDown { x, y, button: 0, touch: false });
+    assert!(send(&mut desk, Event::PointerMove { x: x1, y: y1 }).0.0, "selected: a frame");
+    send(&mut desk, Event::PointerUp { x: x1, y: y1, button: 0 });
+    let (handled, fx) = send(&mut desk, key("KeyC/c/c", true));
+    assert_eq!((handled, copied(fx)), ((true, true), vec!["-la\nok".to_string()]));
+    assert!(copied(send(&mut desk, key("KeyC/c/c", true)).1).is_empty(), "the interrupt again");
+    // Ctrl+Shift+C and Cmd+C, with nothing selected, copy all the screen shows.
+    for chord in ["KeyC/C/cs", "KeyC/c/m"] {
+        let (handled, fx) = send(&mut desk, key(chord, true));
+        assert_eq!((handled.1, copied(fx)), (true, vec!["ls -la\nok".to_string()]), "{chord}");
+    }
+    // A finger's drag scrolls, and selects nothing.
+    send(&mut desk, Event::PointerDown { x, y, button: 0, touch: true });
+    send(&mut desk, Event::PointerMove { x: x1, y: y1 });
+    send(&mut desk, Event::PointerUp { x: x1, y: y1, button: 0 });
+    assert!(copied(send(&mut desk, key("KeyC/c/c", true)).1).is_empty());
+}
+
+#[test]
+fn what_is_copied_in_a_monitors_desktop_goes_out_through_its_window() {
+    use ui::{AppEvent as E, Request as R};
+    let (mut vfs, mut page) = (Vfs::new(), kernel::Kernel::new());
+    monitor::note(true, None);
+    let mut held = registry(ai::Ai::default(), 0)("monitor").expect("a Monitor");
+    let mut asks = |ev: E| {
+        let mut cx = ui::Cx::new(&mut vfs, &mut page, 0.0);
+        held.event(ev, &mut cx);
+        cx.take_requests()
+    };
+    asks(E::Resized { w: 900.0, h: 600.0 });
+    // Its desktop opens a Terminal, whose screen shows a word; Ctrl+Shift+C there copies it,
+    // and the copy is asked of the page that holds the Monitor.
+    let alt = Mods { alt: true, ..Mods::default() };
+    let spawned = asks(E::Key { key: Key::Enter, mods: alt });
+    let pid = spawned.iter().find_map(|r| match r {
+        R::Kernel(K::Spawn { pid, .. }) => Some(*pid),
+        _ => None,
+    });
+    asks(E::Proc { pid: pid.expect("its Terminal's program"), msg: shows(&["hello "]) });
+    let chord = Mods { ctrl: true, shift: true, ..Mods::default() };
+    let copied = asks(E::Key { key: Key::Char('c'), mods: chord });
+    assert!(copied.contains(&R::Copy("hello".into())), "{copied:?}");
+}

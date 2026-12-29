@@ -611,7 +611,7 @@ fn code_edits_scrolls_and_colors_its_spans() {
     // Edits move the version on; caret keys do not; others are not taken.
     let v = c.version;
     c.ed.set_caret(1, 3);
-    let keys = [Key::Enter, Key::Left, Key::F(2)].map(|k| (c.key(k), c.version - v));
+    let keys = [Key::Enter, Key::Left, Key::F(2)].map(|k| (c.key(k, false), c.version - v));
     assert_eq!(keys, [(Some(true), 1), (Some(false), 1), (None, 1)]);
     assert!(c.insert("\ty") && !c.insert("\r"));
     assert_eq!((c.ed.text(), c.version), ("let a = \"s\";\n  x\n   y ".to_string(), v + 2));
@@ -628,14 +628,17 @@ fn code_edits_scrolls_and_colors_its_spans() {
     c.set_text(&"x".repeat(CODE_MAX + 2), 9);
     assert!(!c.insert("y"));
     c.ed.set_caret(0, 1);
-    assert_eq!((c.key(Key::Backspace), c.ed.len(), c.version), (Some(true), CODE_MAX + 1, 10));
+    assert_eq!(
+        (c.key(Key::Backspace, false), c.ed.len(), c.version),
+        (Some(true), CODE_MAX + 1, 10)
+    );
     // Arrows wrap at line ends; Up and Down keep the column they aim for and
     // stop at the first line's start and the last line's end.
     use Key::*;
     let mut c = Code::new("abcdef\nab\nabcdef", 0);
     c.ed.set_caret(0, 6);
     let keys = [Right, Left, Left, Down, Down, Down, Right, Home, Left, Up, Up, Left, End];
-    let carets = keys.map(|k| c.key(k).map(|_| c.ed.caret()));
+    let carets = keys.map(|k| c.key(k, false).map(|_| c.ed.caret()));
     let lines = [1, 0, 0, 1, 2, 2, 2, 2, 1, 0, 0, 0, 0];
     let cols = [0, 6, 5, 2, 5, 6, 6, 0, 2, 2, 0, 0, 6];
     let want: Vec<_> = lines.into_iter().zip(cols).map(Some).collect();
@@ -657,4 +660,168 @@ fn code_edits_scrolls_and_colors_its_spans() {
     assert!(c.top > 40 && c.ed.caret().0 >= c.top);
     c.click(10.0 + 6.0, 10.0 + 6.0);
     assert_eq!(c.ed.caret(), (c.top, 0));
+}
+
+#[test]
+fn code_selects_by_keys_and_drags_and_undoes_its_edits() {
+    use Key::*;
+    let mut t = ts();
+    let rect = RectF::new(10.0, 10.0, 300.0, 120.0);
+    let mut c = Code::new("state x = 1;\nlabel x;", 3);
+    // A move with Shift selects from where the caret was, across lines and back past it;
+    // without it the selection ends (Right: at its end), and none of it is an edit.
+    c.ed.set_caret(0, 6);
+    let keys = [(Right, true), (End, true), (Down, true), (Home, true), (PageUp, true)];
+    let picked = keys.map(|(k, shift)| (c.key(k, shift), c.selected().to_string()).1);
+    assert_eq!(picked, ["x", "x = 1;", "x = 1;\nlabel x;", "x = 1;\n", "state "]);
+    let ended = (c.key(Right, false), c.selected().to_string(), c.ed.caret(), c.version);
+    assert_eq!(ended, (Some(false), String::new(), (0, 6), 3));
+    c.select_all();
+    assert_eq!((c.selected(), c.ed.caret()), ("state x = 1;\nlabel x;", (1, 8)));
+    c.key(Left, false);
+    assert_eq!(c.ed.caret(), (0, 0));
+    // What is typed takes the selection's place, one edit; a run of typing is one step to undo,
+    // up to a space, and the undo gives back the text, the caret and what was selected.
+    c.ed.set_caret(0, 6);
+    c.key(Right, true);
+    for ch in "yab c".chars() {
+        // (As the page sends it: each character's key, which is none of the editor's, then it.)
+        assert!(c.key(Char(ch), false).is_none() && c.insert(&ch.to_string()));
+    }
+    assert_eq!((c.ed.text().as_str(), c.version), ("state yab c = 1;\nlabel x;", 8));
+    let back = [(); 3].map(|()| (c.undo(), c.ed.text(), c.selected().to_string(), c.version));
+    let was = |text: &str, picked: &str, v| (true, text.to_string(), picked.to_string(), v);
+    let all = "state yab c = 1;\nlabel x;";
+    assert_eq!(
+        back[..2],
+        [was("state yab  = 1;\nlabel x;", "", 9), was("state x = 1;\nlabel x;", "x", 10)]
+    );
+    assert_eq!(back[2], (false, "state x = 1;\nlabel x;".to_string(), "x".to_string(), 10));
+    // Undone edits are done again in turn (an edit each: a version), until the next edit.
+    let again = [(); 3].map(|()| (c.redo(), c.ed.text(), c.version));
+    assert_eq!(again[1..], [(true, all.to_string(), 12), (false, all.to_string(), 12)]);
+    // Backspaces in a row are one step, a move between them makes two; Enter ends a run of
+    // typing as a space does; a paste is a step of its own.
+    [Backspace, Backspace, Left, Backspace].into_iter().for_each(|k| _ = c.key(k, false));
+    assert_eq!(c.ed.text(), "state yb = 1;\nlabel x;");
+    let back = [(); 2].map(|()| (c.undo(), c.ed.text()).1);
+    assert_eq!(back, ["state yab = 1;\nlabel x;", all]);
+    c.ed.set_caret(1, 8);
+    c.insert("q");
+    c.key(Enter, false);
+    c.insert("r");
+    c.insert("pasted text");
+    let back = [(); 3].map(|()| (c.undo(), c.ed.text()).1);
+    assert_eq!(back, [[all, "q\nr"].concat(), [all, "q\n"].concat(), all.to_string()]);
+    // A cut removes what is selected (nothing: no edit) and can be undone; the frame's own
+    // text, set anew, has nothing to undo, but the same text keeps what there was.
+    c.ed.set_caret(1, 0);
+    c.key(End, true);
+    let v = c.version;
+    let cut = (c.selected().to_string(), c.cut(), c.ed.text(), c.cut());
+    assert_eq!(cut, ("label x;".to_string(), true, "state yab c = 1;\n".to_string(), false));
+    assert_eq!((c.version, c.undo(), c.ed.text().as_str()), (v + 1, true, all));
+    c.key(End, false);
+    c.insert("!");
+    c.set_text(&[all, "!"].concat(), 40);
+    assert!(c.undo() && c.ed.text() == all && c.version == 41);
+    c.set_text("other", 50);
+    assert!(!c.undo() && !c.redo() && c.version == 50);
+    // A press puts the caret down with nothing selected; a drag selects from there, and says
+    // whether the caret moved.
+    let mut c = Code::new("state x = 1;\nlabel x;", 0);
+    frame(&mut t, DUSK, rect, REST, |ui| c.draw(ui, WidgetId(4), rect, false, false));
+    let at = |col: f32, line: f32| (16.0 + 8.0 * col, 16.0 + 17.0 * line);
+    c.select_all();
+    c.click(at(6.0, 0.5).0, at(6.0, 0.5).1);
+    assert_eq!((c.selected(), c.ed.caret()), ("", (0, 6)));
+    let moved = [at(3.0, 1.5), at(3.2, 1.4)].map(|(x, y)| c.drag(x, y));
+    assert_eq!((moved, c.selected()), ([true, false], "x = 1;\nlab"));
+    // Drawn where it has the keyboard: under the text and on device pixels, the first line
+    // from the x on and a cell more for its end, the second up to the caret.
+    let draw = |c: &mut Code, t: &mut TextSystem, focus| {
+        frame(t, DUSK, rect, state(None, None, true), |ui| {
+            c.draw(ui, WidgetId(4), rect, false, focus)
+        })
+        .1
+    };
+    let list = draw(&mut c, &mut t, true);
+    let bands: Vec<_> = find(&list, 0.0, Some(DUSK.selection)).iter().map(|i| i.rect).collect();
+    assert_eq!(bands, [[64.0, 16.0, 56.0, 17.0], [16.0, 33.0, 24.0, 17.0]]);
+    let first = |f: &dyn Fn(&Instance) -> bool| list.instances().iter().position(f);
+    assert!(first(&|i| i.color == DUSK.selection) < first(&|i| i.kind == 4.0), "under the glyphs");
+    assert!(find(&draw(&mut c, &mut t, false), 0.0, Some(DUSK.selection)).is_empty());
+    // On any screen the bands are on device pixels, and meet from row to row.
+    let (mut c, odd) = (Code::new("a\n\nbc", 0), RectF::new(10.3, 20.7, 300.0, 120.0));
+    c.select_all();
+    t.set_dpr(1.5);
+    let st = state(None, None, true);
+    let list = frame(&mut t, DUSK, odd, st, |ui| c.draw(ui, WidgetId(4), odd, true, true)).1;
+    t.set_dpr(1.0);
+    let bands: Vec<_> = find(&list, 0.0, Some(DUSK.selection)).iter().map(|i| i.rect).collect();
+    let on_grid = |v: f32| ((v * 1.5).round() - v * 1.5).abs() < 1e-3;
+    let edges = |b: &[f32; 4]| [b[0], b[1], b[0] + b[2], b[1] + b[3]];
+    assert!(bands.len() == 3 && bands.iter().all(|b| edges(b).into_iter().all(on_grid)));
+    assert!(bands.windows(2).all(|w| (w[0][1] + w[0][3] - w[1][1]).abs() < 1e-3), "{bands:?}");
+    // The wheel takes the caret along with the view, and then nothing is selected.
+    let mut c = Code::new(&"line\n".repeat(50), 0);
+    frame(&mut t, DUSK, rect, REST, |ui| c.draw(ui, WidgetId(4), rect, false, false));
+    c.key(Down, true);
+    assert!(c.selected() == "line\n" && c.wheel(1000.0) && c.selected().is_empty());
+    // A copy and a copy of what shows are requests like any other.
+    let (mut fs, mut kernel) = (vfs::Vfs::new(), kernel::Kernel::new());
+    let mut cx = Cx::new(&mut fs, &mut kernel, 0.0);
+    cx.copy("x = 1;");
+    cx.copy_shown();
+    assert_eq!(cx.take_requests(), [Request::Copy("x = 1;".into()), Request::CopyShown]);
+}
+
+#[test]
+fn a_screens_cells_are_selected_drawn_so_and_read_as_text() {
+    use screen::{cell_at, draw, text};
+    // Six cells by three rows: `ls -la`, a wide char (its second cell the rest of it) and an
+    // x, a blank row.
+    let mut cells = Vec::new();
+    let mut put = |ch: char, width: u32| {
+        cells.extend((ch as u32 | width << 24).to_le_bytes());
+        cells.extend([0; 9]);
+    };
+    "ls -la".chars().for_each(|c| put(c, 1));
+    let second = [('\u{597d}', 2), ('\0', 0), (' ', 1), ('x', 1), (' ', 1), (' ', 1)];
+    second.into_iter().for_each(|(c, w)| put(c, w));
+    (0..6).for_each(|_| put(' ', 1));
+    // A point is the edge between cells nearest it, in the row under it; outside, the nearest.
+    let at = |col: f32, row: f32| cell_at((6, 3), 14.0 + 8.0 * col, 14.0 + 17.0 * row);
+    let edges = [at(2.4, 0.5), at(2.6, 0.5), at(9.0, 1.9), at(-3.0, -1.0), at(0.0, 7.0)];
+    assert_eq!(edges, [(0, 2), (0, 3), (1, 6), (0, 0), (2, 0)]);
+    assert_eq!(cell_at((6, 3), f32::NAN, f32::NAN), (0, 0));
+    // The cells between two edges in reading order, either way round: each row's characters,
+    // a wide one once, the blanks at a row's end left out, a line break between rows.
+    assert_eq!(text(6, &cells, [(0, 3), (1, 4)]), "-la\n\u{597d} x");
+    assert_eq!(text(6, &cells, [(1, 4), (0, 3)]), "-la\n\u{597d} x");
+    assert_eq!(text(6, &cells, [(1, 1), (2, 6)]), " x\n");
+    assert_eq!(text(6, &cells, [(0, 0), (2, 6)]), "ls -la\n\u{597d} x\n");
+    assert_eq!(
+        (text(6, &cells, [(1, 2), (1, 2)]), text(6, &cells, [(9, 0), (9, 9)])),
+        ("".into(), "".into())
+    );
+    // Drawn in the theme's selection, under the characters: a band a row.
+    let (mut t, mut list, r) = (ts(), DrawList::new(), RectF::new(0.0, 0.0, 200.0, 100.0));
+    draw(&mut list, &mut t, DUSK, r, (6, 3, None, &cells), (true, Some([(1, 4), (0, 3)])));
+    let bands: Vec<_> = find(&list, 0.0, Some(DUSK.selection)).iter().map(|i| i.rect).collect();
+    assert_eq!(bands, [[38.0, 14.0, 24.0, 17.0], [14.0, 31.0, 32.0, 17.0]]);
+    let glyph = list.instances().iter().position(|i| i.kind == 4.0);
+    assert!(list.instances().iter().position(|i| i.color == DUSK.selection) < glyph);
+    let mut none = DrawList::new();
+    draw(&mut none, &mut t, DUSK, r, (6, 3, None, &cells), (true, Some([(1, 4), (1, 4)])));
+    assert!(find(&none, 0.0, Some(DUSK.selection)).is_empty() && none.len() + 2 == list.len());
+    // On any screen the bands are on device pixels, and meet from row to row.
+    let (mut list, odd) = (DrawList::new(), RectF::new(0.3, 0.7, 200.0, 100.0));
+    t.set_dpr(1.25);
+    draw(&mut list, &mut t, DUSK, odd, (6, 3, None, &cells), (true, Some([(0, 1), (2, 5)])));
+    let bands: Vec<_> = find(&list, 0.0, Some(DUSK.selection)).iter().map(|i| i.rect).collect();
+    let on_grid = |v: f32| ((v * 1.25).round() - v * 1.25).abs() < 1e-3;
+    let edges = |b: &[f32; 4]| [b[0], b[1], b[0] + b[2], b[1] + b[3]];
+    assert!(bands.len() == 3 && bands.iter().all(|b| edges(b).into_iter().all(on_grid)));
+    assert!(bands.windows(2).all(|w| (w[0][1] + w[0][3] - w[1][1]).abs() < 1e-3), "{bands:?}");
 }

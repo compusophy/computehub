@@ -514,3 +514,106 @@ fn editor_edits_across_lines() {
     }
     assert_eq!(e.line_count(), 4);
 }
+
+#[test]
+fn editor_selects_and_an_edit_takes_the_selections_place() {
+    let mut e = Editor::new("one two\nthree");
+    assert_eq!((e.selection(), e.selected(), e.as_str()), (None, "", "one two\nthree"));
+    // Shift+Right twice selects two chars from the caret; back past where it began, the other
+    // way round.
+    (0..2).for_each(|_| e.arrow(false, true));
+    assert_eq!((e.selection(), e.selected(), e.caret()), (Some((0, 2)), "on", (0, 2)));
+    e.select(false);
+    e.set_caret(0, 4);
+    (0..3).for_each(|_| e.arrow(true, true));
+    assert_eq!((e.selected(), e.caret()), ("ne ", (0, 1)));
+    // An arrow without Shift ends it at that end, no further; with none it steps.
+    e.arrow(false, false);
+    assert_eq!((e.selection(), e.caret()), (None, (0, 4)));
+    (0..2).for_each(|_| e.arrow(false, true));
+    e.arrow(true, false);
+    assert_eq!((e.selection(), e.caret()), (None, (0, 4)));
+    e.arrow(true, false);
+    assert_eq!(e.caret(), (0, 3));
+    // A move after `select(true)` takes the selection's end with it, across lines; after
+    // `select(false)` nothing is selected.
+    e.set_caret(0, 4);
+    e.select(true);
+    e.move_to_line(1);
+    assert_eq!((e.selected(), e.caret()), ("two\nthre", (1, 4)));
+    e.select(false);
+    assert_eq!(e.selection(), None);
+    // What is typed takes its place, and so does a line break; Backspace and Delete remove it
+    // alone; a cut says whether there was any.
+    e.set_caret(0, 4);
+    e.select(true);
+    e.set_caret(0, 7);
+    e.insert("2");
+    assert_eq!((e.text().as_str(), e.caret(), e.selection()), ("one 2\nthree", (0, 5), None));
+    e.select(true);
+    e.set_caret(1, 2);
+    e.newline();
+    assert_eq!((e.text().as_str(), e.caret()), ("one 2\nree", (1, 0)));
+    for back in [true, false] {
+        e.set_caret(1, 1);
+        e.select(true);
+        e.set_caret(1, 2);
+        e.delete(back);
+        assert_eq!((e.text().as_str(), e.caret()), ("one 2\nre", (1, 1)));
+        e.insert("e");
+    }
+    e.select_all();
+    assert_eq!((e.selected(), e.caret()), ("one 2\nree", (1, 3)));
+    assert!(e.cut() && e.is_empty() && !e.cut() && e.selection().is_none());
+    // A char goes whole, however many bytes it takes.
+    let mut e = Editor::new("é√");
+    e.arrow(false, true);
+    assert_eq!((e.selection(), e.selected()), (Some((0, 2)), "é"));
+}
+
+#[test]
+fn a_history_undoes_steps_and_runs_and_forgets_the_oldest() {
+    // An editor that appends: an edit of `run` adds `add`.
+    let edit = |h: &mut History<String>, s: &mut String, run: u8, add: &str| {
+        h.edit(run, || (s.clone(), s.len()));
+        s.push_str(add);
+    };
+    let undo = |h: &mut History<String>, s: &mut String| h.undo(s, s.len()).then(|| s.clone());
+    let redo = |h: &mut History<String>, s: &mut String| h.redo(s, s.len()).then(|| s.clone());
+    let (mut h, mut s) = (History::default(), String::new());
+    assert_eq!((undo(&mut h, &mut s), redo(&mut h, &mut s)), (None, None));
+    // A run is one step until it ends; another run, or an edit of its own (0), is the next.
+    "hello".chars().for_each(|c| edit(&mut h, &mut s, 1, &c.to_string()));
+    h.end_run();
+    "wo".chars().for_each(|c| edit(&mut h, &mut s, 1, &c.to_string()));
+    edit(&mut h, &mut s, 2, "<");
+    edit(&mut h, &mut s, 2, "<");
+    edit(&mut h, &mut s, 0, "PASTE");
+    edit(&mut h, &mut s, 0, "!");
+    let back: Vec<_> = (0..6).map(|_| undo(&mut h, &mut s)).collect();
+    let want = ["hellowo<<PASTE", "hellowo<<", "hellowo", "hello", ""].map(|s| Some(s.to_string()));
+    assert_eq!(back, [&want[..], &[None]].concat());
+    // Undone, they are there to do again, in turn, until the next edit.
+    let again: Vec<_> = (0..2).map(|_| redo(&mut h, &mut s)).collect();
+    assert_eq!(again, [Some("hello".to_string()), Some("hellowo".to_string())]);
+    edit(&mut h, &mut s, 1, "?");
+    assert_eq!((redo(&mut h, &mut s), s.as_str()), (None, "hellowo?"));
+    // An undo ends a run (as doing again does, even nothing): what is typed after it is a step
+    // of its own.
+    edit(&mut h, &mut s, 1, "a");
+    edit(&mut h, &mut s, 1, "b");
+    assert_eq!(undo(&mut h, &mut s).as_deref(), Some("hellowo?"));
+    edit(&mut h, &mut s, 1, "c");
+    assert_eq!(undo(&mut h, &mut s).as_deref(), Some("hellowo?"));
+    // The oldest steps go past 100 of them, or a MiB; cleared, none is left.
+    let (mut h, mut s) = (History::default(), String::new());
+    (0..150).for_each(|i| edit(&mut h, &mut s, 0, &i.to_string()));
+    let steps = (0..200).take_while(|_| h.undo(&mut s, 0)).count();
+    assert_eq!((steps, s.starts_with("01234") && s.ends_with("4849")), (100, true));
+    let (mut h, mut s) = (History::default(), "x".repeat(300 << 10));
+    (0..5).for_each(|_| edit(&mut h, &mut s, 0, "y"));
+    assert_eq!((0..9).take_while(|_| h.undo(&mut s, 0)).count(), 3, "three of 300 KiB in a MiB");
+    edit(&mut h, &mut s, 0, "z");
+    h.clear();
+    assert!(!h.undo(&mut s, 0) && !h.redo(&mut s, 0));
+}

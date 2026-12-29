@@ -694,6 +694,7 @@ fn effect(fx: Effect, ctl: &mut Ctl, ai: &ai::Ai) {
         Effect::Feedback { .. } | Effect::SignOut | Effect::Reset => {}
         // The host hands frames to the apps; none reach here.
         Effect::Kernel(K::Draw { .. }) => {}
+        Effect::Copy(text) => ctl.copy(&text),
     }
 }
 

@@ -101,6 +101,7 @@ pub(crate) fn apply(s: &Rc<Shared>, effects: Vec<Effect>) {
             Effect::BlobGet(key) => crate::blob::ask(s, crate::blob::Ask::Get(key)),
             Effect::BlobRemove(key) => crate::blob::ask(s, crate::blob::Ask::Remove(key)),
             Effect::BlobErase => crate::blob::ask(s, crate::blob::Ask::Erase),
+            Effect::Copy(text) => crate::nav::copy(&text),
         }
     }
 }
