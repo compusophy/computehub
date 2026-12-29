@@ -202,7 +202,8 @@ impl Weighed {
 /// The bits spent on each stretch of a text, from the chance each of its bytes was given, with
 /// the stretch's bytes; a last stretch of under half is part of the one before.
 fn stretches(chances: &[f32]) -> Vec<(f64, usize)> {
-    let bits = |c: &[f32]| c.iter().map(|p| -f64::from(*p).max(1e-300).log2()).sum::<f64>();
+    let bit = |p: &f32| -weave::fx::log2(f64::from(*p).max(1e-300));
+    let bits = |c: &[f32]| c.iter().map(bit).sum::<f64>();
     let mut out: Vec<(f64, usize)> = chances.chunks(STRETCH).map(|c| (bits(c), c.len())).collect();
     if out.len() > 1 && out.last().is_some_and(|l| l.1 < STRETCH / 2) {
         let last = out.pop().unwrap_or_default();

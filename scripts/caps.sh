@@ -314,7 +314,9 @@ done
 #    are not scanned. The gate is first tried on a line of each kind it refuses, every one
 #    of which it must refuse, and on lines the weave writes, none of which it may. The recall
 #    (programs/recall) gives the weave a row, so the same holds for it: its floats are the
-#    weave's, and the weave is the one crate it takes.
+#    weave's, and the weave is the one crate it takes. And for the loom's mix
+#    (programs/loom/src/mix.rs), by which a node keeps or refuses a card: what two devices
+#    keep of the same cards must not turn on a library's last bit.
 if [ -d programs/weave/src ]; then
   floats='ln|log|log2|log10|ln_1p|exp|exp2|exp_m1|powf|powi|cbrt|hypot|sin|cos|tan|sin_cos'
   floats="$floats|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|gamma|ln_gamma|erf|erfc"
@@ -339,10 +341,10 @@ if [ -d programs/weave/src ]; then
     printf '%s\n' "$missed" "$wrong" | grep .
     fail=1
   fi
-  hits=$(find programs/weave/src programs/recall/src -name '*.rs' ! -name tests.rs -print0 | sort -z |
+  hits=$(find programs/weave/src programs/recall/src programs/loom/src/mix.rs -name '*.rs' ! -name tests.rs -print0 | sort -z |
     xargs -0 awk "$comment $refused"' { print FILENAME ":" FNR ": " $0 }')
   if [ -n "$hits" ]; then
-    echo "FAIL: the weave's floats are its own (programs/weave, programs/recall):"
+    echo "FAIL: the weave's floats are its own (programs/weave, programs/recall, the loom's mix):"
     echo "$hits"
     fail=1
   fi

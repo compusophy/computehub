@@ -2171,3 +2171,13 @@ strangers at once, and days of it with the maker's devices off.
 **In a real browser, by a machine.** The same workflow's other job loads the live page in the
 runner's Chrome and waits for its first frame: the first test of the platform layer that no
 person runs. Until then every test stopped at the browser's edge.
+
+**The keep rule's logarithm is the weave's own.** The mix, by which a card is kept, credited
+and a gift judged, spent its bits by the platform's log2, as the note on the weave above
+says: in a browser that is the module's own code, the same everywhere, but a node run natively
+(the lab; one day a machine booted into the colony) takes its C library's, and at an exact
+tie could keep another card than a tab would. It is now `weave::fx::log2` in both places
+(`mix.rs`, and the gift verdicts in `node.rs`), and the gate that holds the weave and the
+recall to their own floats holds the mix too. Every test of the loom reads as before. What
+still turns on the platform is a small network's forward pass (exp, tanh), which only a
+device's own node keeps.

@@ -50,7 +50,7 @@ fn read(cards: &[&[f32]], share: f64, mut spent: impl FnMut(f64)) {
             *p = f64::from(c);
         }
         let mix: f64 = w.iter().zip(&p).map(|(w, p)| w * p).sum::<f64>().max(1e-300);
-        spent(-mix.log2());
+        spent(-weave::fx::log2(mix));
         for (w, p) in w.iter_mut().zip(&p) {
             *w = (1.0 - share) * *w * p / mix + share / n as f64;
         }
