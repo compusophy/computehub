@@ -1,13 +1,46 @@
 # compusophy
 
-A computer in one browser tab.
+[![ci](https://github.com/compusophy/computehub/actions/workflows/ci.yml/badge.svg)](https://github.com/compusophy/computehub/actions/workflows/ci.yml)
+
+A computer in one browser tab, and a colony of them.
 
 compusophy is a desktop operating system that runs entirely in a web page: Rust compiled to
-WebAssembly, drawing everything on one canvas. Floating windows, a home screen with folders, a
-terminal with a real shell, files kept in your browser, and AI built in, free. Nothing to
-install, and no server runs your apps: the tab is the machine.
+WebAssembly, drawing everything on one canvas, with no dependencies beyond its own workspace.
+Floating windows, a home screen with folders, a terminal with a real shell, files kept in your
+browser, and AI built in, free. Nothing to install, and no server runs your apps: the tab is the
+machine.
+
+Its heart is the colony: one computer made of whatever devices join, a desktop, an old laptop,
+a phone, a stranger's tab, each with the model it can hold. They pool what they know into one
+model no one owns, the loom, by sharing predictions, never weights, and nothing coordinates
+them: each node keeps what makes its own reading better, by rules every node runs alike.
 
 **Try it:** <https://compusophy.com>
+
+## The colony
+
+- **The loom** (`programs/loom`, [`docs/loom.md`](docs/loom.md)). A card is anything that gives
+  the next byte a chance: counts of what followed, a small network, an open model, a few bytes
+  that say how to look. A node's cards are woven, each to a weight it learns as it reads
+  (`programs/weave`), and a node keeps a card only if its weave then reads text it held out in
+  fewer bits.
+- **Recall** (`programs/recall`). A device remembers all it holds, at every length: every place
+  of its text sorted by what came before it, so what followed any run of bytes, short or long,
+  is one search away.
+- **The weak adds to the strong.** Beside a 7B model's chances, a node with its recall read
+  five held-out programs in 21.5% fewer bits than the model alone: a small device adds what only
+  it knows.
+- **The public loom and the tape.** Switch on "Join the public loom" in the Loom window and your
+  tab meets other people's over WebRTC; only cards cross. The tape (`web/tape/`) is text given
+  on purpose, which every node starts from, so what a node keeps can be checked by anyone.
+- **The seed** (`programs/seed`, [`docs/seed.md`](docs/seed.md)). A language of compusophy's
+  own, small enough to read whole. Its compiler is written in itself and builds itself to the
+  same bytes on every device, and its machine counts every instruction, so a build or a run is
+  a receipt any device can check by doing it again: the measure a cooperative of devices can
+  credit compute by. The node is being written in it.
+
+Next: the node in the seed, then a minimal OS that boots old x86 machines straight into the
+colony ([`DESIGN.md`](DESIGN.md), "What is next").
 
 ## What's in it
 
@@ -31,6 +64,8 @@ install, and no server runs your apps: the tab is the machine.
   writes your files, and with your yes tells compusophy which tool it lacked.
 - **Activity.** The resource monitor: CPU, memory, frames and AI use over the last minute, and
   a table of what runs.
+- **Pool and Loom.** The colony's windows: link your own devices, and watch your node read,
+  keep cards, join the public loom and write.
 - **Files, Editor, Settings, Feedback and About.**
 
 ## How it is built
@@ -51,11 +86,13 @@ install, and no server runs your apps: the tab is the machine.
 | Path | What it holds |
 |---|---|
 | `crates/` | The OS: the desktop, window manager, widgets, text, kernel, program worker |
-| `programs/` | What runs in it: Studio, the Assistant, the system apps, Activity, `sh`, `agent`, applang. Dev only, never shipped: the evals' suite and harness, and `tiny`, a transformer, with its lab |
+| `programs/` | What runs in it: Studio, the Assistant, the system apps, Activity, `sh`, `agent`, applang; the colony's `pool`, `loom`, `weave` and `recall`; the `seed`. Dev only, never shipped: the evals' suite and harness, and the labs |
+| `docs/` | Notes: the loom and what was measured, the seed, the colony's results, the research on swarms |
 | `evals/` | The evals' records and replays, and how to run them and read a gain |
 | `tools/` | Dev only: the static server for `dist/`, and the eval runner |
 | `api/` | The server functions (Vercel, Node) |
-| `web/` | The page: a canvas and a one-line bootstrap |
+| `web/` | The page: a canvas and a one-line bootstrap; the tape |
+| `train/` | Dev only: fine-tuning on a local GPU (Python) |
 | `scripts/` | Build, budget, caps and deploy |
 
 `DESIGN.md` describes the architecture and what comes next.
