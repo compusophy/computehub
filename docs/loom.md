@@ -2150,3 +2150,24 @@ about 5 KB each, read once, so the size of it is rough and its sign is what to t
 rule is as it was; what to judge a card by, now that the node recalls, is the question this
 leaves (more judged text; a second held-out part a card must also hold on; or no card kept
 that the recall's row makes idle).
+
+**A stranger from another network.** `docs/literature.md` had it among what was not yet seen.
+With `?debug` the platform now marks a link's life (the kinds of address it found, never an
+address; its states; whether it opened), and `tools/tab` drives a headless Chrome over its
+debugging port: a guest's tab that joins the public loom by the line a tab keeps once its
+person switches that on. Run on a GitHub runner against the live page
+(`.github/workflows/browser.yml`, started by hand), twice on 2026-12-29: the laptop at home,
+left joined, answered the runner's offer and the link opened after 15 seconds the first time
+and 30 the second, and stayed open while the runner did (ten minutes, then three). The
+laptop's own log of the second: connected 6 seconds after it took the offer, 150 messages in
+before the runner left. Both ends found a host address and one a STUN server gave them, and
+there is no relay. The link the other way round, the runner answering the laptop's offer,
+went to checking and no further, both times: Firefox offering to a Chromium, as on one network
+(above). Each offer the runner then left waiting found no one in 30 to 150 seconds: no other
+device was there. So a stranger on a network not compusophy's has met the loom; what is not
+yet seen is a phone on its carrier's network (where a relay would be missed first), several
+strangers at once, and days of it with the maker's devices off.
+
+**In a real browser, by a machine.** The same workflow's other job loads the live page in the
+runner's Chrome and waits for its first frame: the first test of the platform layer that no
+person runs. Until then every test stopped at the browser's edge.

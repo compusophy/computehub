@@ -14,7 +14,8 @@ Its heart is the colony: one computer made of whatever devices join, a desktop, 
 a phone, a stranger's tab, each with the model it can hold. They pool what they know into one
 model no one owns, the loom, by mixing each other's predictions, never by pooling weights, and
 no one assigns the work: each node keeps what makes its own reading better, by rules every node
-runs alike. It is early: measured so far between one person's devices, and with one stranger.
+runs alike. It is early: measured so far between one person's devices, and with one stranger
+at a time.
 
 **Try it:** <https://compusophy.com>
 
@@ -43,8 +44,10 @@ runs alike. It is early: measured so far between one person's devices, and with 
 - **The public loom and the tape.** Switch on "Join the public loom" in the Loom window and your
   tab meets other people's over WebRTC; only cards cross. Tabs find each other through one small
   function (`api/signal.mjs`) and a public STUN server, with no relay, so some networks cannot
-  link; so far it has been seen with one laptop left running and one stranger's tab on the same
-  network. The tape (`web/tape/`) is text given on purpose, which every node starts from, so
+  link. Seen so far: one laptop left running at home, and a stranger's tab on another network
+  (a GitHub runner's headless Chrome, `.github/workflows/browser.yml`), linked in seconds; not
+  yet over days, nor from a phone's carrier network, where a relay is likeliest to be missed.
+  The tape (`web/tape/`) is text given on purpose, which every node starts from, so
   what a node keeps can be checked by anyone.
 - **The seed** (`programs/seed`, [`docs/seed.md`](docs/seed.md)). A language of compusophy's
   own, small enough to read whole. Its compiler is written in itself and builds itself to the
