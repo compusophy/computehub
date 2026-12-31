@@ -303,8 +303,11 @@ fn mixed(mut files: Vec<(String, String)>) -> Vec<(String, String)> {
 fn code(root: &str, out: &str, texts: usize, bytes: usize, far: &[String]) -> Result<(), String> {
     let mut own = Vec::new();
     sources(Path::new(root), Path::new(root), &mut own)?;
-    // Held out: files long enough, spread evenly over the project by their paths.
-    let fitting: Vec<usize> = (0..own.len()).filter(|i| own[*i].1.len() >= bytes).collect();
+    // Held out: files long enough, spread evenly over the project by their paths. Plain ASCII
+    // where they are read: a sign a model cuts into bytes has no chance of its own from the
+    // server (it says nothing of half a character), and `served lists` stops there.
+    let fits = |f: &(String, String)| f.1.len() >= bytes && upto(&f.1, bytes).is_ascii();
+    let fitting: Vec<usize> = (0..own.len()).filter(|i| fits(&own[*i])).collect();
     let stride = (fitting.len() / texts.max(1)).max(1);
     let picked: Vec<usize> =
         fitting.iter().skip(stride / 2).step_by(stride).take(texts).copied().collect();
