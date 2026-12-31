@@ -2544,7 +2544,8 @@ each learns only from bytes already read.
   for 23.7% (31 gained, 3 lost), all of it in the copies. On the file heads, which hold no
   near copy, the same rule changes nothing (11.3% to 11.5%, 14.3% to 13.9%, 14.8% to
   14.6% beside the three models), as it should.
-- **Showing a small model the nearest text is worth less than counting it.**
+- **Showing the nearest text is worth more a byte than counting it, and ends at the
+  model's window.**
 
   | the 0.5B is shown, before the file's first half | alone | the pair | lines, its tokens | a byte at a time | the node where it copies, lately right |
   | :--- | ---: | ---: | ---: | ---: | ---: |
@@ -2554,9 +2555,11 @@ each learns only from bytes already read.
 
   The nearest pieces (1 KB each, by the rare runs of 6 bytes they share with the first
   half: `loom::pages`) save the model 3.4% of its bits and write no more lines (21 gained,
-  19 lost). The node's counts of the same project save 14.1% with nothing shown, 15.1%
-  with both, and use none of the model's window. Blind pieces cost lines (4 gained, 21
-  lost): what is shown and is not near is in the way.
+  19 lost). The same 4 KB counted by the node and not shown save 1.4%: a model makes more
+  of a page than counts do. But a page costs the model a pass a token and its window ends,
+  and counts have neither limit: the whole project counted saves 14.1% with nothing shown
+  and 15.1% with both (the next section says how little of it need be fetched). Blind
+  pieces cost lines (4 gained, 21 lost): what is shown and is not near is in the way.
 
 **So use obeys the law, more sharply than bits do.** A project's own names and ways lower
 the bits by 12 to 16% and write nothing. A near copy writes lines. What a memory is for,
@@ -2566,10 +2569,10 @@ is: by how long a run it knows, and by having been right.
 **What this changes.** The pair that reads should stay the product. The pair that writes
 should choose: the node's byte where it is copying and has earned it, the model's
 elsewhere. And what crosses a link (DESIGN.md, the ask) is what followed, with how long a
-run was known at each place, which a shelf's part already tells (`recall::tell`). Text to
-show is not worth the link where the model knows the language and has the file before it.
-(Pages that teach a model a language it has never seen are another matter: applang's, in
-"The two write together".)
+run was known at each place, which a shelf's part already tells (`recall::tell`); or the
+near text itself, to be counted at home (the next section). A page shown adds little where
+the model knows the language and has the file before it. (Pages that teach a model a
+language it has never seen are another matter: applang's, in "The two write together".)
 
 **What it does not say.**
 - One project, twenty-four files, 817 lines, and on these so far one model. The 3B and the
@@ -2594,3 +2597,54 @@ good its match is, is kNN-LM made adaptive (Drozdov et al. 2022). Runs drafted f
 already seen and checked by the model are prompt lookup decoding (llama.cpp's `lookup`).
 None of it is new; it is measured here for a node of the loom beside small models, on a
 project no model has seen.
+
+## What to ask for: the nearest megabyte (2026-12-31)
+
+DESIGN.md's third step, the ask, was to be a device asking another what followed, place by
+place. A shelf's part tells 280 bytes for every byte asked ("The shelf"): for a file of 3 KB
+that is 840 KB from each part, and it serves that one reading. But the law says only what is
+near pays. So before building it: what if a device asks for the near text itself, once, and
+counts it at home?
+
+**The measure** (`law wrote ... near`). The texts and the 0.5B of "Use, not bits". For each
+text its whole library is now so many bytes of the project's pieces (1 KB of whole lines)
+nearest the file's first half, by the rare runs of 6 bytes they share
+(`loom::pages::nearest`): a library fetched for the text, not held. Beside it, the same
+bytes taken blindly, from the library's start.
+
+| library | blind: recall alone | fewer beside the 0.5B | lines | the nearest: recall alone | fewer | lines |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 KB | | | | 2.5970 | 1.35% | 24.1% |
+| 16 KB | 2.2352 | 1.05% | 23.7% | 2.0751 | 5.03% | 25.5% |
+| 64 KB | 1.9606 | 1.85% | 23.6% | 1.6756 | 8.28% | 26.3% |
+| 256 KB | 1.7115 | 3.06% | 23.6% | 1.3899 | 11.44% | 26.8% |
+| 1 MB | 1.4331 | 8.47% | 26.4% | 1.2403 | 13.54% | 27.1% |
+| all 5.7 MB | 1.1881 | 14.07% | 27.2% | | | |
+
+(Lines: the node writing where it knows the last 32 bytes and was right lately; the model
+alone, a byte at a time, 23.7%.)
+
+**What it says.** The nearest 64 KB, which is one message of a link, is worth a megabyte
+held blindly (8.3% for 8.5%): sixteen times less text for the same. The nearest megabyte is
+worth the project: 13.5% of its 14.1%, and its lines (27.1% for 27.2%). So a device that holds nothing
+of a project reads and writes a file of it nearly as one that holds it all, for a megabyte
+fetched once.
+
+**So the ask is "what do you hold near this", answered in text, where text may cross.**
+Between one person's devices, and for text given to everyone, it may. Asked once for a
+file and again as the file grows, not once a byte, so a slow link is no matter. What is
+fetched is held, so text spreads to where it is asked for (step 4 without anyone deciding
+it), and the same question put to two holders of the same text gives the same pieces, which
+is a receipt (step 5). Where text may not cross, a stranger's own, what followed is all
+that may, as before: chances, never text, and only from a part that holds something near.
+
+**What it does not say.**
+- One project and one small model; the nearest is chosen by the file's first half alone.
+- The asker here shows what it asks about. Between strangers that is step 7's matter.
+- Nearness by shared runs finds text nearly alike. What is near in meaning and not in
+  bytes (step 6) it does not find, and news had nothing else.
+
+**Known before.** Text found by a search and shown to a model is retrieval as everyone does
+it. A small store built for each input from what a search finds near it, and read as
+kNN-LM reads its store, is known from translation (Dai et al. 2023). Here it is the form a
+link's question takes, with its figures.

@@ -2149,12 +2149,19 @@ plan"). One question at a time, each step shown before the next is begun, no dep
       disk the same to the last digit as read in memory. Still to do: what is told is 280
       bytes a byte asked, too much for a link; a device's shards in memory beside those it
       sweeps; a tab's shelf in the browser's own store.
-   3. **The ask.** A device asks a linked device what followed, and mixes the answer by a
-      weight it learns, as it does its own rows. By the batch when it reads; several steps
-      deep when it writes, so that a slow link is not asked once a byte. With what followed
-      the answer says how long a run the holder knew at each place (a shelf's part tells it
-      already): when the asker writes, a holder's byte stands where the holder is copying
-      and has been right ("Use, not bits"). Two laptops first.
+   3. **The ask.** Measured before it was built (`docs/loom.md`, "What to ask for",
+      2026-12-31): a device that fetches the megabyte of a project nearest its file, once,
+      and counts it at home reads beside a 0.5B in 13.5% fewer bits, where holding all 5.7
+      MB gives 14.1%, and writes the same lines; the nearest 64 KB, one message of a link,
+      is worth a megabyte held blindly. So where text may cross (one person's devices; text
+      given to everyone) the ask is "what do you hold near this", answered in text: once
+      for a file and again as it grows, never once a byte. What is fetched is held, so text
+      spreads to where it is asked for (step 4 with no one deciding it), and the same
+      question to two holders of the same text gives the same pieces (step 5's receipt).
+      Where text may not cross, a stranger's own, what followed is all that may: chances,
+      with how long a run the holder knew at each place (a shelf's part tells both), mixed
+      by a weight the asker learns, and when it writes a holder's byte stands where the
+      holder is copying and has been right ("Use, not bits"). Two laptops first.
    4. **The spread.** Shards cross links rarest first, into the room each owner gives. No
       device is told what to hold; the library outlives any of them.
    5. **The receipt.** An answer is checked by another holder of the same shard, and a
