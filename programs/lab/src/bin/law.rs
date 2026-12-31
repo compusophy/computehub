@@ -14,8 +14,10 @@
 //! held out, each from its headline to the end of the line that
 //! byte BYTES is on (`OUT/held/judge-NN.txt`), and every article made before the first of them
 //! is the library, the newest first (`OUT/library.txt`): its first bytes are the latest news.
-//! WHICH may be a year (only articles dated in it or before are held out) or `related`: only
-//! articles that name an earlier article of their story, one the library holds.
+//! WHICH may be a year (only articles dated in it or before are held out) or `related`: then
+//! only the last article of a story is held out (one that names an earlier article as related
+//! news and that no later one names), and the library is every other article: it holds each
+//! story so far, and nothing that follows it.
 //!
 //! `law prose DUMP OUT TEXTS BYTES`: an encyclopedia's dump as prose, without its markup. TEXTS
 //! pages of BYTES bytes or more, spread over its last tenth, are held out; the pages before
@@ -42,7 +44,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::rc::Rc;
@@ -185,39 +187,42 @@ fn news(
         let named = a.related.iter().filter_map(|t| ids.get(&lab::news::name(t)).copied());
         named.filter(|id| *id < a.id).collect()
     };
+    // Of a story, its last article is held out: one that names an earlier article and that no
+    // later one names. The library is then every other article: the story so far, and nothing
+    // that follows it.
+    let named: BTreeSet<u64> = all.iter().flat_map(&story).collect();
     let fits = |a: &&Article| {
         let dated = year.is_none_or(|y| a.year <= y);
-        a.text.len() >= bytes && dated && (!related || !story(a).is_empty())
+        let last = !story(a).is_empty() && !named.contains(&a.id);
+        a.text.len() >= bytes && dated && (!related || last)
     };
-    // The newest that fit. Of a story, one is held out only if the library will hold an
-    // earlier article of it (one made before every text held out), so more are looked at
-    // until enough are.
-    let fitting: Vec<&Article> = all.iter().rev().filter(fits).collect();
-    let mut held: Vec<&Article> = Vec::new();
-    for k in texts..=fitting.len().max(texts) {
-        let some = &fitting[..k.min(fitting.len())];
-        let Some(first) = some.last().map(|a| a.id) else { break };
-        let before = |a: &&Article| !related || story(a).iter().any(|id| *id < first);
-        held = some.iter().copied().filter(before).collect();
-        if held.len() >= texts || k >= fitting.len() {
-            break;
-        }
-    }
+    let mut held: Vec<&Article> = all.iter().rev().filter(fits).take(texts).collect();
     held.reverse();
     let first = held.first().ok_or("no article fits")?.id;
+    let out_of = |a: &&Article| match related {
+        true => held.iter().all(|h| h.id != a.id),
+        false => a.id < first,
+    };
     let mut library = String::new();
     let mut reach = Vec::new();
-    for a in all.iter().rev().filter(|a| a.id < first) {
+    for a in all.iter().rev().filter(out_of) {
         reach.push((library.len(), a.date.as_str()));
         library.push_str(&a.text);
         library.push('\n');
     }
-    let what = |a: &Article| format!("page {}, {}: {}", a.id, a.date, a.title);
+    // Of a story's article: when the story was last told before it.
+    let told = |a: &Article| {
+        let last = story(a).into_iter().max();
+        let then = last.and_then(|id| all.iter().find(|b| b.id == id)).map(|b| b.date.as_str());
+        then.map_or(String::new(), |date| format!(" (its story last told {date})"))
+    };
+    let what = |a: &Article| format!("page {}, {}: {}{}", a.id, a.date, a.title, told(a));
     let cuts: Vec<(&str, String)> = held.iter().map(|a| (upto(&a.text, bytes), what(a))).collect();
     keep(out, &cuts, &library)?;
     println!(
-        "the library: {} articles made before them, {} bytes, the newest first",
+        "the library: {} articles ({}), {} bytes, the newest first",
         reach.len(),
+        if related { "all but these" } else { "those made before them" },
         library.len()
     );
     let mut size = 1 << 18;
