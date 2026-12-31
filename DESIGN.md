@@ -2015,7 +2015,7 @@ plan"). One question at a time, each step shown before the next is begun, no dep
    - **The rule is each device's own.** A node times its GPU against its CPU on two products
      when it starts. Where the GPU wins, each line the node trains is trained by whichever of
      the two is faster on that line, timed on the line's own first five steps (`node::TRIAL`);
-     the CPU does all else of every step. A GPU twice as fast at the larger product lets the
+     the CPU does all else of every step. Such a GPU also lets the
      node try the networks larger than a tab's, the largest first: it holds a shape of those
      only if its GPU trains it faster than its CPU and within two seconds a step, and then
      trains that, which a device without a GPU cannot (`Node::beyond`); a shape too heavy for

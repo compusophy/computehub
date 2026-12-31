@@ -60,15 +60,15 @@ pub const HEAT: f32 = 0.75;
 /// The bytes written past which a text held to the language ends where it first parses whole.
 pub const WHOLE: usize = 200;
 
-/// A device whose GPU multiplies the larger of [`TIMED`] at least [`TWICE`] as fast as its
-/// CPU (in hundredths) may hold a network this many times larger, the largest shape there
-/// is: if its GPU then trains one faster than its CPU does, in [`STEP`] microseconds a step
-/// at most (the node's own trial of each shape says: `Node::beyond`). Two seconds: on the
+/// A device whose GPU multiplies the larger of [`TIMED`] faster than its CPU may hold a
+/// network this many times larger, the largest shape there is: if its GPU then trains one
+/// faster than its CPU does, in [`STEP`] microseconds a step at most (the node's own trial of
+/// each shape says: `Node::beyond`; the timing of one product at the start is too rough to
+/// say more than whether to try). Two seconds: on the
 /// devices measured (docs: DESIGN.md, "A GPU on any device") the largest network by the GPU
 /// moves about half again as many weights a second as the largest a tab's CPU trains, down
 /// to a laptop of 2011 at 1.3 s a step; a device slower than that trains what a tab trains.
 pub const LARGER: usize = 5;
-pub const TWICE: u32 = 200;
 pub const STEP: u64 = 2_000_000;
 /// The products a multiplier is timed on, of the sizes a training step's are, for the
 /// shapes a tab's node trains and for the largest: rows, columns, and the numbers of each that
@@ -525,8 +525,8 @@ pub fn bench() -> std::io::Result<()> {
 /// [`TIMED`] faster than this crate does here ([`faster`]), the node is given it and a clock:
 /// each line it trains is then trained by whichever of the two is faster on that line, timed
 /// on the line's own first steps (`node::TRIAL`), so the GPU makes the matrix products of the
-/// networks it helps with and the CPU the rest, and all else of every step. A GPU at least
-/// [`TWICE`] as fast lets the node try the networks larger than a tab's, the largest first:
+/// networks it helps with and the CPU the rest, and all else of every step. Such a GPU
+/// also lets the node try the networks larger than a tab's, the largest first:
 /// it holds a shape of those only if the GPU trains it faster than the CPU and within
 /// [`STEP`] a step, and then trains that, which a device without a GPU cannot. Each answer
 /// then ends in a word of it, `u`: how many times faster the larger product, in hundredths,
@@ -547,10 +547,8 @@ pub fn work() -> std::io::Result<()> {
         if let (Some(m), Some((dev, [small, large]))) = (member.as_mut(), found.take()) {
             speeds = [small, large];
             if large > 100 {
-                if large >= TWICE {
-                    m.node.limits.most = LIMITS.most * LARGER;
-                    (m.node.beyond, m.node.budget) = (LIMITS.most, STEP);
-                }
+                m.node.limits.most = LIMITS.most * LARGER;
+                (m.node.beyond, m.node.budget) = (LIMITS.most, STEP);
                 let began = std::time::Instant::now();
                 m.node.mul = Some(Box::new(By::new(dev)));
                 m.node.clock = Some(Box::new(move || began.elapsed().as_micros() as u64));
