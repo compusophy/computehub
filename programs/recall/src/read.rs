@@ -344,11 +344,19 @@ fn sight(scan: &Scan, k: Tab, t: &[u8]) -> u64 {
 }
 
 impl Held {
-    /// All that `chunks` hold (each a text; as many as [`crate::index::MOST`] bytes hold),
+    /// All that `chunks` hold (each a text, of less than [`crate::index::MOST`] bytes),
     /// indexed and counted, and the weights learned by reading about [`WARM`] bytes of them
     /// again, each as if never seen and with all else held.
     pub fn new(chunks: &[&[u8]]) -> Held {
-        let ix = Index::new(chunks);
+        Held::with(chunks, crate::index::MOST, 1)
+    }
+
+    /// [`Held::new`] of text of any length: indexed in shards of `most` bytes at most (as many
+    /// as [`crate::index::MOST`]), sorted on `threads` threads. What it then reads is the same
+    /// to the bit however the text is cut into shards, and whatever the threads: a library's
+    /// counts add.
+    pub fn with(chunks: &[&[u8]], most: usize, threads: usize) -> Held {
+        let ix = Index::with(chunks, most, threads);
         let lnint = (0..4096u32).map(|i| fx::ln(f64::from(i.max(1)))).collect();
         let mut held = Held {
             ix,
@@ -432,6 +440,11 @@ impl Held {
     /// The bytes it takes, as built.
     pub fn bytes(&self) -> usize {
         self.ix.bytes() + self.tape.bytes() + self.lnint.capacity() * 8 + self.start.bytes()
+    }
+
+    /// How many shards its index is in.
+    pub fn shards(&self) -> usize {
+        self.ix.shards()
     }
 
     /// The bytes it holds.

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use crate::index::{Here, Index, Src};
+use crate::index::{Here, Index, MOST, Src};
 use crate::store::Store;
 use crate::{Held, Recall};
 
@@ -48,15 +48,20 @@ fn brute(texts: &[&[u8]], now: &[u8], d: usize, with_now: bool) -> Vec<(u8, u32)
 }
 
 /// Every count the index gives, at every length, for texts never seen and for chunks held read
-/// again, against looking everywhere; and the longest run.
+/// again, against looking everywhere; and the longest run. In one shard, and cut into several
+/// (a chunk or two each, sorted on one thread or three): the counts are the same counts.
 #[test]
 fn counts_agree_with_looking_everywhere() {
     let mut rng = Rng(7);
-    for kinds in [2u64, 3, 7] {
+    for (kinds, most, threads) in
+        [(2u64, MOST, 1), (3, MOST, 1), (7, MOST, 1), (2, 210, 1), (3, 420, 3)]
+    {
         // Long enough that some stretches are counted from the blocks (16 places in tests).
         let held: Vec<Vec<u8>> = (0..7).map(|i| rng.text(30 + 29 * i, kinds)).collect();
         let refs: Vec<&[u8]> = held.iter().map(|t| &t[..]).collect();
-        let ix = Index::new(&refs);
+        let ix = Index::with(&refs, most, threads);
+        assert_eq!((ix.chunks(), ix.shards() > 1), (7, most < MOST), "{most}");
+        assert!((0..7).all(|i| ix.chunk(i) == &held[i][..]));
         let mut here = Here::default();
         for t in 0..4 {
             let text = if t == 3 { held[2].clone() } else { rng.text(30 + 40 * t, kinds) };
@@ -200,6 +205,27 @@ fn a_reading_is_the_same_every_time_and_remembers() {
     let mut d = Recall::new(held);
     let first = bits(&mut d, &fresh);
     assert!(first > x * 0.8, "{first} against {x}");
+}
+
+/// Text cut into shards reads as one index of it does, to the last bit: the weights learned by
+/// reading some of it again, and every chance given after. On one thread or several.
+#[test]
+fn shards_read_as_one_index_does() {
+    let mut rng = Rng(5);
+    let chunks: Vec<Vec<u8>> = (0..24).map(|_| program(&mut rng, 40)).collect();
+    let refs: Vec<&[u8]> = chunks.iter().map(|c| &c[..]).collect();
+    let one = Rc::new(Held::new(&refs));
+    let fresh = program(&mut rng, 60);
+    let want = bits(&mut Recall::new(one.clone()), &fresh);
+    for (most, threads) in [(2000, 1), (5000, 4), (900, 2)] {
+        let cut = Rc::new(Held::with(&refs, most, threads));
+        assert!(cut.shards() > 3 && cut.held() == one.held(), "{most}: {}", cut.shards());
+        let mut recall = Recall::new(cut.clone());
+        assert_eq!(bits(&mut recall, &fresh).to_bits(), want.to_bits(), "{most} on {threads}");
+        // And a chunk held, read again as if never seen, where a shard holds it.
+        let (mut a, mut b) = (Recall::new(one.clone()), Recall::new(cut));
+        assert_eq!(bits(&mut a, &chunks[7]).to_bits(), bits(&mut b, &chunks[7]).to_bits());
+    }
 }
 
 /// A byte drawn moves the text on and teaches nothing: the weights are as before.

@@ -23,7 +23,7 @@ const SIGN: u16 = 256;
 /// The longest run looked for (none longer told anything on the texts measured), and so the
 /// farthest back two places are told apart by what stands before them.
 const MAXD: usize = 512;
-/// The most bytes held: places are kept in 3 bytes.
+/// The most bytes a shard holds: places are kept in 3 bytes.
 pub const MOST: usize = (1 << 24) - (1 << 20);
 /// A long stretch counted once is kept: at least this many places, in this many slots.
 const KEPT_FROM: usize = 2 * BLOCK;
@@ -89,11 +89,11 @@ pub enum Src {
     Here,
 }
 
-/// The text held, sorted: the text (a mark before each chunk), which zeros are marks, where
-/// each chunk's mark is; its places sorted, the byte at each, the counts at each block, and
-/// where the places after each sign and each two signs begin.
+/// One shard of the text held, sorted: the text (a mark before each chunk), which zeros are
+/// marks, where each chunk's mark is; its places sorted, the byte at each, the counts at each
+/// block, and where the places after each sign and each two signs begin.
 #[derive(Clone, Debug, Default)]
-pub struct Index {
+struct Shard {
     buf: Vec<u8>,
     marks: Vec<u64>,
     starts: Vec<u32>,
@@ -122,10 +122,10 @@ fn order(sign: impl Fn(usize) -> u16, a: usize, b: usize) -> Ordering {
     a.cmp(&b)
 }
 
-impl Index {
-    /// The index of `chunks`, each a text, but those that would take it past [`MOST`] bytes.
-    pub fn new(chunks: &[&[u8]]) -> Index {
-        let mut ix = Index::default();
+impl Shard {
+    /// The shard of `chunks`, each a text, but those that would take it past [`MOST`] bytes.
+    fn new(chunks: &[&[u8]]) -> Shard {
+        let mut ix = Shard::default();
         let mut sa = Vec::new();
         for chunk in chunks {
             if ix.buf.len() + 1 + chunk.len() > MOST {
@@ -233,11 +233,12 @@ struct At {
     future: Span,
 }
 
-/// Where a text being read stands. A text never seen comes after all that is held (its mark at
-/// the end of the held text, its bytes after); a chunk held read again as if never seen is read
-/// where it is, its places not read yet kept apart, so that they are not counted.
+/// Where a text being read stands in one shard. A text never seen comes after all the shard
+/// holds (its mark at the end of the held text, its bytes after); a chunk held read again as if
+/// never seen is read where it is, its places not read yet kept apart, so that they are not
+/// counted.
 #[derive(Clone, Debug, Default)]
-pub struct Here {
+struct Spot {
     /// A text never seen: its bytes so far.
     text: Vec<u8>,
     /// This text's places read, and those not read yet, sorted.
@@ -260,16 +261,16 @@ pub struct Here {
     kept: Vec<(Span, Vec<(u8, u32)>)>,
 }
 
-impl Here {
-    /// A text that was never seen begins: its bytes come by [`Here::push`].
-    pub fn begin(&mut self, ix: &Index) {
+impl Spot {
+    /// A text that was never seen begins: its bytes come by [`Spot::push`].
+    pub fn begin(&mut self, ix: &Shard) {
         self.end();
         self.start = ix.buf.len();
         self.q = self.start + 1;
     }
 
-    /// Chunk `i` of `ix` is read again as if never seen: its bytes come by [`Here::step`].
-    pub fn again(&mut self, ix: &Index, i: usize) {
+    /// Chunk `i` of `ix` is read again as if never seen: its bytes come by [`Spot::step`].
+    pub fn again(&mut self, ix: &Shard, i: usize) {
         self.end();
         self.again = true;
         self.start = ix.starts[i] as usize;
@@ -293,7 +294,7 @@ impl Here {
 
     /// The sign at place `i`: of the text held, or of the text never seen after it.
     #[inline]
-    fn sign(&self, ix: &Index, i: usize) -> u16 {
+    fn sign(&self, ix: &Shard, i: usize) -> u16 {
         let n = ix.buf.len();
         match i.cmp(&n) {
             Ordering::Less => ix.sym(i),
@@ -304,14 +305,14 @@ impl Here {
 
     /// The byte at place `p`.
     #[inline]
-    fn byte(&self, ix: &Index, p: usize) -> u8 {
+    fn byte(&self, ix: &Shard, p: usize) -> u8 {
         let n = ix.buf.len();
         if p < n { ix.buf[p] } else { self.text[p - n - 1] }
     }
 
     /// Of the places in `s` of `arr`, all with the same `d - 1` signs before them, those with
     /// the sign `c` as the `d`th back.
-    fn narrow<R: Row>(&self, ix: &Index, arr: &R, s: Span, d: usize, c: u16) -> Span {
+    fn narrow<R: Row>(&self, ix: &Shard, arr: &R, s: Span, d: usize, c: u16) -> Span {
         let (lo, hi) = (s.0 as usize, s.1 as usize);
         if lo == hi {
             return s;
@@ -341,7 +342,7 @@ impl Here {
     }
 
     /// The one place of `a` that is held, and whether it is of this text.
-    fn one(&self, ix: &Index, a: &At) -> (u32, bool) {
+    fn one(&self, ix: &Shard, a: &At) -> (u32, bool) {
         if !self.again && len(a.past) == 1 {
             return (self.past[a.past.0 as usize], true);
         }
@@ -355,7 +356,7 @@ impl Here {
     }
 
     /// Finds the stretches for every length of run before the place about to come.
-    pub fn locate(&mut self, ix: &Index) {
+    pub fn locate(&mut self, ix: &Shard) {
         let q = self.q;
         let most = (q - self.start).min(MAXD);
         self.at.clear();
@@ -425,7 +426,7 @@ impl Here {
     }
 
     /// Adds the bytes at the held places of `s` to `acc`.
-    fn add_held(&mut self, ix: &Index, s: Span) {
+    fn add_held(&mut self, ix: &Shard, s: Span) {
         let (lo, hi) = (s.0 as usize, s.1 as usize);
         if hi - lo < KEPT_FROM {
             for &b in &ix.col[lo..hi] {
@@ -468,8 +469,8 @@ impl Here {
     }
 
     /// What followed the last `d` bytes in `src`: each byte with how often, in the bytes'
-    /// order, onto `out`; how often in all. `d` from 1 to [`Here::deep`].
-    pub fn hist(&mut self, ix: &Index, d: usize, src: Src, out: &mut Vec<(u8, u32)>) -> u32 {
+    /// order, onto `out`; how often in all. `d` from 1 to [`Spot::deep`].
+    pub fn hist(&mut self, ix: &Shard, d: usize, src: Src, out: &mut Vec<(u8, u32)>) -> u32 {
         if d == 0 || d > self.deep {
             return 0;
         }
@@ -520,14 +521,14 @@ impl Here {
     }
 
     /// Where the place `p` goes among `arr`, sorted.
-    fn rank(&self, ix: &Index, arr: &[u32], p: usize) -> usize {
+    fn rank(&self, ix: &Shard, arr: &[u32], p: usize) -> usize {
         arr.partition_point(|&x| order(|i| self.sign(ix, i), x as usize, p) == Ordering::Less)
     }
 
     /// The byte that came at the place just looked at, in a text never seen; its place is
     /// among those a later run may match only if it was `given` (a byte drawn is read past, and
     /// no run is matched to it: what is written is not taken for what was seen).
-    pub fn push(&mut self, ix: &Index, byte: u8, given: bool) {
+    pub fn push(&mut self, ix: &Shard, byte: u8, given: bool) {
         debug_assert!(!self.again);
         let q = self.q;
         self.text.push(byte);
@@ -539,7 +540,7 @@ impl Here {
     }
 
     /// The place just looked at, in a chunk held read again, is read.
-    pub fn step(&mut self, ix: &Index) {
+    pub fn step(&mut self, ix: &Shard) {
         debug_assert!(self.again);
         let q = self.q;
         let r = self.rank(ix, &self.future, q);
@@ -556,5 +557,219 @@ impl Here {
             + (self.past.capacity() + self.future.capacity() + self.acc.capacity()) * 4
             + self.at.capacity() * 24
             + self.kept.iter().map(|k| 32 + 8 * k.1.capacity()).sum::<usize>()
+    }
+}
+
+/// All the text held, in as many shards as it takes, each sorted by itself. Counts add: what
+/// followed a run in all of it is what followed it in each shard, summed. So text of any length
+/// reads as one index of it would, to the bit, however it is cut into shards; and a shard is
+/// its chunks' alone, which another device could hold.
+#[derive(Clone, Debug)]
+pub struct Index {
+    shards: Vec<Shard>,
+    /// How many chunks the shards before each hold.
+    before: Vec<usize>,
+}
+
+impl Default for Index {
+    fn default() -> Index {
+        Index::new(&[])
+    }
+}
+
+impl Index {
+    /// The index of `chunks`, each a text (one longer than a shard holds is left out).
+    pub fn new(chunks: &[&[u8]]) -> Index {
+        Index::with(chunks, MOST, 1)
+    }
+
+    /// [`Index::new`], each shard of `most` bytes at most ([`MOST`] at most), sorted on
+    /// `threads` threads: the same index whatever the threads.
+    pub fn with(chunks: &[&[u8]], most: usize, threads: usize) -> Index {
+        let most = most.clamp(2, MOST);
+        let (mut groups, mut room): (Vec<Vec<&[u8]>>, usize) = (vec![Vec::new()], most);
+        for chunk in chunks.iter().filter(|c| c.len() < most) {
+            if chunk.len() + 1 > room {
+                groups.push(Vec::new());
+                room = most;
+            }
+            room -= chunk.len() + 1;
+            if let Some(group) = groups.last_mut() {
+                group.push(chunk);
+            }
+        }
+        let threads = threads.clamp(1, groups.len());
+        let shards: Vec<Shard> = if threads == 1 {
+            groups.iter().map(|g| Shard::new(g)).collect()
+        } else {
+            // Thread `w` takes groups `w`, `w + threads`, ...: nothing is shared but the text.
+            let groups = &groups;
+            let take = |w: usize| {
+                let mine = groups.iter().enumerate().skip(w).step_by(threads);
+                mine.map(|(i, group)| (i, Shard::new(group))).collect::<Vec<_>>()
+            };
+            let mut made: Vec<(usize, Shard)> = std::thread::scope(|s| {
+                let hands: Vec<_> = (0..threads).map(|w| s.spawn(move || take(w))).collect();
+                hands.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+            });
+            made.sort_unstable_by_key(|m| m.0);
+            made.into_iter().map(|m| m.1).collect()
+        };
+        let mut before = Vec::with_capacity(shards.len());
+        let mut chunks = 0;
+        for shard in &shards {
+            before.push(chunks);
+            chunks += shard.chunks();
+        }
+        Index { shards, before }
+    }
+
+    /// How many chunks it holds.
+    pub fn chunks(&self) -> usize {
+        self.shards.iter().map(Shard::chunks).sum()
+    }
+
+    /// How many shards hold them.
+    pub fn shards(&self) -> usize {
+        self.shards.len()
+    }
+
+    /// The shard chunk `i` is in, and its number there.
+    fn place(&self, i: usize) -> (usize, usize) {
+        let s = self.before.partition_point(|b| *b <= i).saturating_sub(1);
+        (s, i - self.before[s])
+    }
+
+    /// Chunk `i`.
+    pub fn chunk(&self, i: usize) -> &[u8] {
+        let (s, i) = self.place(i);
+        self.shards[s].chunk(i)
+    }
+
+    /// The bytes this takes, as built.
+    pub fn bytes(&self) -> usize {
+        self.shards.iter().map(Shard::bytes).sum::<usize>() + self.before.capacity() * 8
+    }
+}
+
+/// Where a text being read stands: in every shard at once. What followed a run is each shard's
+/// held places summed, and this text's own places once.
+#[derive(Clone, Debug, Default)]
+pub struct Here {
+    spots: Vec<Spot>,
+    /// A chunk held read again: its shard, its number there, and how far it is read.
+    again: Option<(usize, usize, usize)>,
+    sum: Vec<u32>,
+    part: Vec<(u8, u32)>,
+}
+
+impl Here {
+    /// A text that was never seen begins: its bytes come by [`Here::push`].
+    pub fn begin(&mut self, ix: &Index) {
+        self.spots.resize_with(ix.shards.len(), Spot::default);
+        self.again = None;
+        for (spot, shard) in self.spots.iter_mut().zip(&ix.shards) {
+            spot.begin(shard);
+        }
+    }
+
+    /// Chunk `i` of `ix` is read again as if never seen: its bytes come by [`Here::step`]. The
+    /// shard that holds it reads it where it is; to the others it is a text never seen.
+    pub fn again(&mut self, ix: &Index, i: usize) {
+        self.begin(ix);
+        let (s, i) = ix.place(i);
+        self.spots[s].again(&ix.shards[s], i);
+        self.again = Some((s, i, 0));
+    }
+
+    /// The text ended.
+    pub fn end(&mut self) {
+        self.spots.iter_mut().for_each(Spot::end);
+        self.again = None;
+    }
+
+    /// Finds the stretches for every length of run before the place about to come.
+    pub fn locate(&mut self, ix: &Index) {
+        for (spot, shard) in self.spots.iter_mut().zip(&ix.shards) {
+            spot.locate(shard);
+        }
+    }
+
+    /// How long the longest run before the place about to come is that `src` holds a place
+    /// after.
+    pub fn longest(&self, src: Src) -> usize {
+        match src {
+            Src::Tape => self.spots.iter().map(|s| s.longest(src)).max().unwrap_or(0),
+            // This text's own places stand the same in every shard.
+            Src::Here => self.spots.first().map_or(0, |s| s.longest(src)),
+        }
+    }
+
+    /// How long the longest run before the place about to come is that anything holds.
+    pub fn deep(&self) -> usize {
+        self.spots.iter().map(Spot::deep).max().unwrap_or(0)
+    }
+
+    /// What followed the last `d` bytes in `src`: each byte with how often, in the bytes'
+    /// order, onto `out`; how often in all. `d` from 1 to [`Here::deep`].
+    pub fn hist(&mut self, ix: &Index, d: usize, src: Src, out: &mut Vec<(u8, u32)>) -> u32 {
+        // One shard, or this text's own places alone: as the shard says it.
+        if let ([spot], [shard]) = (&mut self.spots[..], &ix.shards[..]) {
+            return spot.hist(shard, d, src, out);
+        }
+        let Some((first, shard)) = self.spots.first_mut().zip(ix.shards.first()) else { return 0 };
+        if src == Src::Here {
+            return first.hist(shard, d, src, out);
+        }
+        // Every shard counts this text's own places among its own: they are counted once.
+        self.sum.clear();
+        self.sum.resize(256, 0);
+        for (k, (spot, shard)) in self.spots.iter_mut().zip(&ix.shards).enumerate() {
+            self.part.clear();
+            spot.hist(shard, d, Src::Tape, &mut self.part);
+            for &(b, n) in &self.part {
+                self.sum[usize::from(b)] += n;
+            }
+            if k > 0 {
+                self.part.clear();
+                spot.hist(shard, d, Src::Here, &mut self.part);
+                for &(b, n) in &self.part {
+                    self.sum[usize::from(b)] -= n;
+                }
+            }
+        }
+        let mut all = 0;
+        for (b, &n) in self.sum.iter().enumerate().filter(|(_, n)| **n > 0) {
+            out.push((b as u8, n));
+            all += n;
+        }
+        all
+    }
+
+    /// The byte that came at the place just looked at, in a text never seen; its place is
+    /// among those a later run may match only if it was `given` (a byte drawn is read past, and
+    /// no run is matched to it: what is written is not taken for what was seen).
+    pub fn push(&mut self, ix: &Index, byte: u8, given: bool) {
+        for (spot, shard) in self.spots.iter_mut().zip(&ix.shards) {
+            spot.push(shard, byte, given);
+        }
+    }
+
+    /// The place just looked at, in a chunk held read again, is read.
+    pub fn step(&mut self, ix: &Index) {
+        let Some((s, i, at)) = self.again else { return };
+        let byte = ix.shards[s].chunk(i).get(at).copied().unwrap_or(0);
+        for (k, (spot, shard)) in self.spots.iter_mut().zip(&ix.shards).enumerate() {
+            match k == s {
+                true => spot.step(shard),
+                false => spot.push(shard, byte, true),
+            }
+        }
+        self.again = Some((s, i, at + 1));
+    }
+
+    /// The bytes this takes, as it stands.
+    pub fn bytes(&self) -> usize {
+        self.spots.iter().map(Spot::bytes).sum::<usize>() + self.sum.capacity() * 4
     }
 }

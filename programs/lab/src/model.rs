@@ -7,6 +7,7 @@ use std::path::Path;
 
 use coder::json::{Json, quote};
 use loom::Node;
+use loom::pair::{Place, SAID, UNSURE, record};
 use loom::tape::Use;
 
 /// The tokens asked of the server before each token, unless `ASKED` says another number.
@@ -230,4 +231,19 @@ pub fn node(seed: &str, tries: usize) -> Result<Node, String> {
     let _ = std::fs::create_dir_all(&dir);
     std::fs::write(&file, cards.collect::<String>()).map_err(|e| e.to_string())?;
     Ok(node)
+}
+
+/// What crosses a link for the tokens of `text`, as a tab's model sends it.
+pub fn crossing(text: &[u8], tokens: &[Said]) -> Option<Vec<u8>> {
+    let (mut records, mut at) = (Vec::new(), 0);
+    for s in tokens {
+        let list = first(&s.list, ASKED);
+        let places = Place::along(&list, text.get(at..at + s.len)?, SAID);
+        let looks = s.looks.iter().filter(|l| places[usize::from(l.0)].ends() >= UNSURE);
+        let look = |l: &(u8, Likely)| (l.0, Place::of(first(&l.1, ASKED).into_iter(), b"", SAID));
+        let looks: Vec<(u8, Place)> = looks.map(look).collect();
+        records.extend(record(&places, &looks));
+        at += s.len;
+    }
+    (at == text.len()).then_some(records)
 }

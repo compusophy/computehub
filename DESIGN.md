@@ -2080,11 +2080,18 @@ plan"). One question at a time, each step shown before the next is begun, no dep
       the library still saves bits at the large end, the rest follows; if the line goes flat,
       that is written down and the direction is thought again. What may spoil it is known:
       public text is what large models were trained on, so the gain may live with the small
-      models and the new text.
-   2. **The shelf.** One device holding a library: recall's index holds 15 MB today, in
-      memory. A shelf is many of them, by the shard, on disk (in a tab, the browser's own
-      store), each shard named by its bytes; a lookup asks every shard and adds. The same
-      bits on every device.
+      models and the new text. Under way: `lab`'s `law` cuts held-out texts from the last
+      tenth of enwik9 (the first billion bytes of an English Wikipedia, the usual measure of
+      bits a byte) and reads them beside libraries cut from its start. Recall alone, on a
+      laptop, eight texts, 17,655 bytes: 1.751 bits a byte beside 1 MB, then 1.671, 1.601,
+      1.528 and 1.478 beside 16 MB.
+   2. **The shelf.** One device holding a library: recall's index held 15 MB, in memory.
+      Begun 2026-12-30 for step 1's sake: the index is now as many shards as the text takes,
+      each sorted by itself, and what followed a run is each shard's count, summed
+      (`recall::index`): cut into 4 or 14 shards, on one thread or four, a reading is the
+      same to the last bit as one index gives (its tests). Still to do: shards on disk (in a
+      tab, the browser's own store), each named by its bytes, and the side tables, which grow
+      with the text (ten bytes of memory a byte held, all told).
    3. **The ask.** A device asks a linked device what followed, and mixes the answer by a
       weight it learns, as it does its own rows. By the batch when it reads; several steps
       deep when it writes, so that a slow link is not asked once a byte. Two laptops first.

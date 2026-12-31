@@ -40,7 +40,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use lab::model::{ASKED, Likely, Said, Text, cut, each, first, pass, said, texts};
+use lab::model::{ASKED, Likely, Said, Text, crossing, cut, each, first, pass, said, texts};
 use loom::pair::{Bits, Lists, Pair, Place, SAID, record, used};
 use loom::tape::Use;
 use loom::{Node, mix};
@@ -294,22 +294,6 @@ fn learned(seed: &str) -> Result<Node, String> {
     let mut node = Node::new("0 lab", loom::member::LIMITS, 7, 1);
     seed.split(BREAK).filter(|t| !t.is_empty()).for_each(|t| node.learn_public(t.as_bytes()));
     Ok(node)
-}
-
-/// What crosses a link for the tokens of `text`, as a tab's model sends it.
-fn crossing(text: &[u8], tokens: &[Said]) -> Option<Vec<u8>> {
-    let (mut records, mut at) = (Vec::new(), 0);
-    for s in tokens {
-        let list = first(&s.list, ASKED);
-        let places = Place::along(&list, text.get(at..at + s.len)?, SAID);
-        let looks =
-            s.looks.iter().filter(|l| places[usize::from(l.0)].ends() >= loom::pair::UNSURE);
-        let look = |l: &(u8, Likely)| (l.0, Place::of(first(&l.1, ASKED).into_iter(), b"", SAID));
-        let looks: Vec<(u8, Place)> = looks.map(look).collect();
-        records.extend(record(&places, &looks));
-        at += s.len;
-    }
-    (at == text.len()).then_some(records)
 }
 
 fn records(seed: &str, lists: &str, out: &str) -> Result<(), String> {
