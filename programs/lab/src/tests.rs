@@ -550,3 +550,55 @@ fn news_names_the_earlier_articles_of_its_story() {
     assert_eq!(all[0].related, ["An earlier headline", "one_named so", "The oldest way"]);
     assert_eq!(crate::news::name(&all[0].related[1]), "One named so");
 }
+
+/// A text is its lines, each whole, in pieces no longer than asked unless one line is.
+#[test]
+fn a_text_is_cut_into_pieces_of_whole_lines() {
+    use crate::lines::{pieces, stretches};
+    let text = "one\ntwo\n\nthree and four\nfive";
+    assert_eq!(pieces(text, 8), ["one\ntwo\n", "\n", "three and four\n", "five"]);
+    assert_eq!(pieces(text, 1000), [text]);
+    assert_eq!(pieces("", 8), [""; 0]);
+    assert!([1, 5, 9, 40].iter().all(|most| pieces(text, *most).concat() == text));
+    let lines = stretches(text.as_bytes(), |b| b != b'\n');
+    assert_eq!(lines, [(0, 3), (4, 7), (9, 23), (24, 28)]);
+}
+
+/// A line is written right only if every token of it is the model's likeliest; and a node that
+/// knows what comes moves the product's first place where the model's own was wrong.
+#[test]
+fn a_line_is_right_when_every_token_of_it_is() {
+    use crate::lines::{WAYS, hits, stretches};
+    use crate::model::{Said, Text};
+    let said = |len: usize, list: &[(&str, f64)]| Said {
+        len,
+        chance: 0.5,
+        list: list.iter().map(|x| (x.0.as_bytes().to_vec(), x.1)).collect(),
+        looks: Vec::new(),
+    };
+    let bytes = b"ab\ncd\n".to_vec();
+    let tokens =
+        [said(3, &[("ab\n", 0.9), ("xy\n", 0.1)]), said(3, &[("zz\n", 0.6), ("cd\n", 0.4)])];
+    // A node that knows nothing, and one sure of each byte that comes.
+    let even = vec![1.0 / 256.0; 256 * bytes.len()];
+    let mut sure = vec![1e-6; 256 * bytes.len()];
+    bytes.iter().enumerate().for_each(|(at, b)| sure[256 * at + usize::from(*b)] = 0.99);
+    let lines = stretches(&bytes, |b| b != b'\n');
+    let right = |rows: Vec<f64>, way: &str| -> Vec<bool> {
+        let tokens = tokens.iter().map(said_again).collect();
+        let (exact, voice) = (Vec::new(), Vec::new());
+        let t = Text { judged: true, bytes: bytes.clone(), tokens, exact, rows, voice };
+        let hit = hits(&mut loom::pair::Pair::default(), &t, 1e-3);
+        let w = WAYS.iter().position(|x| *x == way).unwrap();
+        lines.iter().map(|&(from, to)| hit[from..to].iter().all(|h| h.0[w])).collect()
+    };
+    assert_eq!(right(even.clone(), "model"), [true, false]);
+    assert_eq!(right(even, "pair"), [true, false]);
+    assert_eq!(right(sure.clone(), "model"), [true, false]);
+    assert_eq!(right(sure.clone(), "node"), [true, true]);
+    assert_eq!(right(sure, "pair"), [true, true]);
+}
+
+fn said_again(s: &crate::model::Said) -> crate::model::Said {
+    crate::model::Said { len: s.len, chance: s.chance, list: s.list.clone(), looks: Vec::new() }
+}

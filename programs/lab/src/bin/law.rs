@@ -29,6 +29,17 @@
 //! order (by a hash of their paths), and after them the Rust files under each FAR, others'
 //! code: its first bytes are the project, and `OUT/far.txt` is the others' code alone.
 //!
+//! `law rest ROOT OUT TEXTS BYTES`: the same files to go on with, for what is written and not
+//! only read. Each held-out text is what follows the first BYTES bytes of a file, BYTES more
+//! (`OUT/held/judge-NN.txt`), and what came before it is beside it (`OUT/before/judge-NN.txt`):
+//! what a person has typed of a file when they ask for more of it.
+//!
+//! `law pages OUT near|random|none BYTES [PIECE]`: what a model is shown before each text of
+//! `law rest` (`OUT/shown-HOW/judge-NN.txt`, as `served lists` reads them with `PRIMERS`):
+//! pieces of the library of PIECE bytes of whole lines (1,024 unless said), BYTES of them: those
+//! nearest what came before ([`loom::pages`]), the nearest last, or some drawn blindly, or none;
+//! and after them what came before.
+//!
 //! `law read CORPUS HELD THREADS SIZE... [-- NAME LISTS]...`: for each SIZE (bytes, or with K, M
 //! or G), the library is CORPUS's first SIZE bytes, held by recall in shards sorted on THREADS
 //! threads. Each text of HELD is read by recall alone; and, for each model NAME whose readings
@@ -47,6 +58,14 @@
 //! (THREADS at a time), says what it holds after each run the texts will look at
 //! ([`recall::tell`]), and is let go; what they said, added, is read beside. The figures are
 //! `read`'s to the last digit, and the memory is a few shards', whatever the library's size.
+//!
+//! `law wrote CORPUS HELD THREADS SIZE... [-- NAME LISTS]...`: use, not bits. For each SIZE and
+//! each model, of the tokens and the lines of the held-out texts, the share each way of writing
+//! gets right, the text before given ([`lab::lines`]): the model by its likeliest token, the
+//! node by its likeliest byte, the two by their product's. A text of `HELD/../before` is read
+//! by recall first, as the model was shown it. A model whose lists were made with pages shown
+//! is a model here: its row is what showing does, and its pair's what showing and recall do
+//! together. With `each`, a line a text and model: which lines the model and the two got.
 
 #![forbid(unsafe_code)]
 
@@ -57,8 +76,10 @@ use std::rc::Rc;
 use std::sync::{Mutex, mpsc};
 use std::time::Instant;
 
-use lab::model::{crossing, said};
+use lab::lines::{WAYS, hits, pieces, stretches};
+use lab::model::{Text, crossing, said};
 use lab::news::Article;
+use loom::pages::{fit, nearest};
 use loom::pair::{Bits, Lists, Pair};
 use recall::index::{Index, Shard};
 use recall::{Ask, Held, Recall, Told, tell};
@@ -300,19 +321,42 @@ fn mixed(mut files: Vec<(String, String)>) -> Vec<(String, String)> {
     files
 }
 
-fn code(root: &str, out: &str, texts: usize, bytes: usize, far: &[String]) -> Result<(), String> {
+/// `law code`, and with `rest` `law rest`: then a file's first `bytes` are what came before,
+/// and what is held out is the `bytes` after them.
+fn code(
+    root: &str,
+    out: &str,
+    texts: usize,
+    bytes: usize,
+    far: &[String],
+    rest: bool,
+) -> Result<(), String> {
     let mut own = Vec::new();
     sources(Path::new(root), Path::new(root), &mut own)?;
+    let whole = if rest { 2 * bytes } else { bytes };
+    let before = |text: &str| if rest { upto(text, bytes).len() } else { 0 };
     // Held out: files long enough, spread evenly over the project by their paths. Plain ASCII
     // where they are read: a sign a model cuts into bytes has no chance of its own from the
     // server (it says nothing of half a character), and `served lists` stops there.
-    let fits = |f: &(String, String)| f.1.len() >= bytes && upto(&f.1, bytes).is_ascii();
+    let fits = |f: &(String, String)| {
+        let read = upto(&f.1, whole);
+        f.1.len() >= whole && read.is_ascii() && read.len() >= before(&f.1) + bytes / 2
+    };
     let fitting: Vec<usize> = (0..own.len()).filter(|i| fits(&own[*i])).collect();
     let stride = (fitting.len() / texts.max(1)).max(1);
     let picked: Vec<usize> =
         fitting.iter().skip(stride / 2).step_by(stride).take(texts).copied().collect();
-    let held: Vec<(&str, String)> =
-        picked.iter().map(|i| (upto(&own[*i].1, bytes), own[*i].0.clone())).collect();
+    let part = |i: &usize| (&upto(&own[*i].1, whole)[before(&own[*i].1)..], own[*i].0.clone());
+    let held: Vec<(&str, String)> = picked.iter().map(part).collect();
+    if rest {
+        let dir = Path::new(out).join("before");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        for (n, i) in picked.iter().enumerate() {
+            let came = &own[*i].1[..before(&own[*i].1)];
+            std::fs::write(dir.join(format!("judge-{n:02}.txt")), came)
+                .map_err(|e| e.to_string())?;
+        }
+    }
     let rest: Vec<(String, String)> = own
         .iter()
         .enumerate()
@@ -734,6 +778,179 @@ fn read(
     Ok(())
 }
 
+/// The texts of the folder `dir` that are held out, by their names.
+fn judged(dir: &Path) -> Result<Vec<(String, String)>, String> {
+    let said = |e: std::io::Error| format!("{}: {e}", dir.display());
+    let mut files: Vec<String> = std::fs::read_dir(dir)
+        .map_err(said)?
+        .filter_map(|f| f.ok()?.file_name().into_string().ok())
+        .filter(|f| f.starts_with("judge-") && f.ends_with(".txt"))
+        .collect();
+    files.sort();
+    let text = |f: String| std::fs::read_to_string(dir.join(&f)).map(|t| (f, t)).map_err(said);
+    files.into_iter().map(text).collect()
+}
+
+/// `law pages`: what a model is shown before each text.
+fn pages(out: &str, how: &str, bytes: usize, piece: usize) -> Result<(), String> {
+    let said = |e: std::io::Error| e.to_string();
+    let library = std::fs::read_to_string(Path::new(out).join("library.txt")).map_err(said)?;
+    let all: Vec<&str> =
+        pieces(&library, piece).into_iter().filter(|p| !p.trim().is_empty()).collect();
+    let dir = Path::new(out).join(format!("shown-{how}"));
+    std::fs::create_dir_all(&dir).map_err(said)?;
+    println!("{} pieces to choose from", all.len());
+    for (name, before) in judged(&Path::new(out).join("before"))? {
+        let order: Vec<usize> = match how {
+            "near" => nearest(before.as_bytes(), all.iter().map(|p| p.as_bytes()))
+                .iter()
+                .map(|x| x.0)
+                .collect(),
+            "random" => {
+                let mut order: Vec<usize> = (0..all.len()).collect();
+                order.sort_by_cached_key(|i| sha::sha256(format!("{name} {i}").as_bytes()));
+                order
+            }
+            _ => Vec::new(),
+        };
+        let shown = fit(order.iter().map(|i| all[*i]), bytes);
+        let mut text = String::new();
+        for page in &shown {
+            text.push_str(page.trim_end());
+            text.push_str("\n\n");
+        }
+        let pages = text.len();
+        // `served lists` ends what it shows with a line's end of its own.
+        text.push_str(before.strip_suffix('\n').unwrap_or(&before));
+        std::fs::write(dir.join(&name), text).map_err(said)?;
+        println!(
+            "{name}: {} pieces, {pages} bytes, before {} of its own",
+            shown.len(),
+            before.len()
+        );
+    }
+    Ok(())
+}
+
+/// A model's reading of a text, to go on from: its tokens with the node's rows beside them,
+/// its lists, and the bits it spent alone.
+type Reading = Option<(Text, Lists, f64)>;
+
+/// Tokens the model gave under this share of its likeliest's chance are not gone by.
+const LEAST: f64 = 1e-3;
+
+/// `law wrote`: the tokens and lines each way of writing gets right.
+fn wrote(
+    corpus: &str,
+    held: &str,
+    threads: usize,
+    sizes: &[(String, usize)],
+    lists: &[(String, String)],
+    each: bool,
+) -> Result<(), String> {
+    let texts = judged(Path::new(held))?;
+    let came = judged(&Path::new(held).with_file_name("before")).unwrap_or_default();
+    let before = |name: &str| came.iter().find(|c| c.0 == name).map_or("", |c| &c.1[..]);
+    let reading = |dir: &str, (file, text): &(String, String)| -> Reading {
+        let raw = std::fs::read(Path::new(dir).join(format!("{file}.raw"))).ok()?;
+        let looks = std::fs::read(Path::new(dir).join(format!("{file}.looks"))).unwrap_or_default();
+        let tokens = said(&raw, &looks, 0.0)?;
+        let records = crossing(text.as_bytes(), &tokens)?;
+        let alone = -tokens.iter().map(|t| t.chance.ln()).sum::<f64>() / std::f64::consts::LN_2;
+        let lists = Lists::read(&records, text.len()).ok()?;
+        let bytes = text.as_bytes().to_vec();
+        let (exact, rows, voice) = (Vec::new(), Vec::new(), Vec::new());
+        Some((Text { judged: true, bytes, tokens, exact, rows, voice }, lists, alone))
+    };
+    let mut models: Vec<(&str, Vec<Reading>)> = lists
+        .iter()
+        .map(|(name, dir)| (&name[..], texts.iter().map(|t| reading(dir, t)).collect()))
+        .collect();
+    let bytes: usize = texts.iter().map(|t| t.1.len()).sum();
+    println!("{} texts held out, {bytes} bytes", texts.len());
+    for (_, size) in sizes {
+        let library = library(corpus, *size)?;
+        let held = Rc::new(Held::with(&chunks(&library), recall::index::MOST, threads));
+        let size = library.len() as f64 / (1 << 20) as f64;
+        drop(library);
+        // The node's row before each byte, which no model changes: recall reads what came
+        // before a text, then the text.
+        let (mut recall, mut alone) = (Recall::new(held.clone()), 0.0);
+        let mut rows: Vec<Vec<f64>> = Vec::new();
+        for (name, text) in &texts {
+            for &b in before(name).as_bytes() {
+                recall.chances();
+                recall.came(b);
+            }
+            let mut row = Vec::with_capacity(text.len() * recall::BYTES);
+            for &b in text.as_bytes() {
+                let chances = recall.chances();
+                alone -= chances[usize::from(b)].log2();
+                row.extend_from_slice(chances);
+                recall.came(b);
+            }
+            recall.end();
+            rows.push(row);
+        }
+        println!("{size:.1} MB: recall alone {:.4} bits a byte", alone / bytes.max(1) as f64);
+        for (name, read) in &mut models {
+            let mut pair = Pair::default();
+            let (mut sum, mut own) = (Bits::default(), 0.0);
+            let (mut right, mut of) = ([[0usize; WAYS.len()]; 2], [0usize; 2]);
+            let mut said = String::new();
+            for (j, kept) in read.iter_mut().enumerate() {
+                let Some((t, lists, model)) = kept else { continue };
+                t.rows.clone_from(&rows[j]);
+                // What the pair would write, by its weights as they stand before this text.
+                let hit = hits(&mut pair.clone(), t, LEAST);
+                let ends = hit.iter().enumerate().filter(|h| h.1.1).map(|h| h.0 + 1);
+                let tokens: Vec<(usize, usize)> =
+                    std::iter::once(0).chain(ends.clone()).zip(ends).collect();
+                let lines = stretches(&t.bytes, |b| b != b'\n');
+                let (mut alone, mut two) = (String::new(), String::new());
+                for (kind, parts) in [&tokens, &lines].into_iter().enumerate() {
+                    for &(from, to) in parts {
+                        of[kind] += 1;
+                        let all = |w: usize| hit[from..to].iter().all(|h| h.0[w]);
+                        (0..WAYS.len()).for_each(|w| right[kind][w] += usize::from(all(w)));
+                        if kind == 1 {
+                            alone.push(if all(0) { '1' } else { '0' });
+                            two.push(if all(3) { '1' } else { '0' });
+                        }
+                    }
+                }
+                said.push_str(&format!("      {} {name} {alone} {two}\n", texts[j].0));
+                let rows = |at: usize, row: &mut [f64]| {
+                    row.copy_from_slice(&t.rows[at * recall::BYTES..][..recall::BYTES]);
+                };
+                let bits = pair
+                    .read(&t.bytes, lists, rows)
+                    .map_err(|e| format!("{}: {e:?}", texts[j].0))?;
+                t.rows = Vec::new();
+                sum += bits;
+                own += *model;
+            }
+            let n = sum.bytes.max(1) as f64;
+            println!(
+                "  {name}: alone {:.4}, the two {:.4}, {:.2}% fewer; {} tokens, {} lines",
+                own / n,
+                sum.multiplied / n,
+                100.0 * (1.0 - sum.multiplied / own.max(1e-9)),
+                of[0],
+                of[1]
+            );
+            for (w, way) in WAYS.iter().enumerate() {
+                let share = |k: usize| 100.0 * right[k][w] as f64 / of[k].max(1) as f64;
+                println!("    {way:<20} {:>5.1}% {:>5.1}%", share(0), share(1));
+            }
+            if each {
+                print!("{said}");
+            }
+        }
+    }
+    Ok(())
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let word = |i: usize| a.get(i).map(String::as_str);
@@ -745,19 +962,26 @@ fn main() {
             }
             _ => Err("TEXTS and BYTES are numbers".into()),
         },
-        (Some(how @ ("news" | "prose" | "code")), Some(dump), Some(out)) => {
+        (Some("pages"), Some(out), Some(how @ ("near" | "random" | "none"))) => match number(3) {
+            Some(bytes) => pages(out, how, bytes, number(4).unwrap_or(1024)),
+            None => Err("BYTES is a number".into()),
+        },
+        (Some(how @ ("news" | "prose" | "code" | "rest")), Some(dump), Some(out)) => {
             match (number(3), number(4)) {
                 (Some(texts), Some(bytes)) if how == "news" => {
                     news(dump, out, texts, bytes, word(5))
                 }
                 (Some(texts), Some(bytes)) if how == "code" => {
-                    code(dump, out, texts, bytes, a.get(5..).unwrap_or_default())
+                    code(dump, out, texts, bytes, a.get(5..).unwrap_or_default(), false)
+                }
+                (Some(texts), Some(bytes)) if how == "rest" => {
+                    code(dump, out, texts, bytes, &[], true)
                 }
                 (Some(texts), Some(bytes)) => prose(dump, out, texts, bytes),
                 _ => Err("TEXTS and BYTES are numbers".into()),
             }
         }
-        (Some(how @ ("read" | "sweep" | "shelve")), Some(from), Some(to)) => {
+        (Some(how @ ("read" | "sweep" | "shelve" | "wrote")), Some(from), Some(to)) => {
             let rest = a.get(4..).unwrap_or_default();
             let cut = rest.iter().position(|w| w == "--").unwrap_or(rest.len());
             let each = rest[..cut].iter().any(|w| w == "each");
@@ -775,6 +999,9 @@ fn main() {
                 ("sweep", Some(threads), Some(sizes)) if !sizes.is_empty() => {
                     sweep(from, to, threads, &sizes, &lists, each)
                 }
+                ("wrote", Some(threads), Some(sizes)) if !sizes.is_empty() => {
+                    wrote(from, to, threads, &sizes, &lists, each)
+                }
                 (_, Some(threads), Some(sizes)) if !sizes.is_empty() => {
                     shelve(from, to, threads, &sizes)
                 }
@@ -785,9 +1012,12 @@ fn main() {
                   law news DUMP OUT TEXTS BYTES [YEAR or related] | \
                   law prose DUMP OUT TEXTS BYTES | \
                   law code ROOT OUT TEXTS BYTES [FAR...] | \
+                  law rest ROOT OUT TEXTS BYTES | \
+                  law pages OUT near|random|none BYTES [PIECE] | \
                   law read CORPUS HELD THREADS SIZE... [-- NAME LISTS]... | \
                   law shelve CORPUS DIR THREADS SIZE... | \
-                  law sweep DIR HELD THREADS SIZE... [-- NAME LISTS]..."
+                  law sweep DIR HELD THREADS SIZE... [-- NAME LISTS]... | \
+                  law wrote CORPUS HELD THREADS SIZE... [-- NAME LISTS]..."
             .into()),
     };
     if let Err(e) = done {

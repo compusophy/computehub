@@ -24,24 +24,13 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+use lab::lines::{WAYS, hits, stretches};
 use lab::model::{Text, first, texts};
 use loom::pages::{nearest, shared};
 use loom::pair::{Lists, Pair, Place, SAID, record};
 use loom::tape::Use;
 
 const BYTES: usize = 256;
-
-/// The ways of writing compared.
-const WAYS: [&str; 6] =
-    ["model", "node", "pair", "pair, stops too", "model, by bytes", "the same, stops too"];
-
-/// For each byte of a text, whether each way would have written it; and whether a token of the
-/// model's own cut ends after it.
-type Hits = Vec<([bool; WAYS.len()], bool)>;
-
-fn best(row: &[f64]) -> usize {
-    (0..row.len()).max_by(|a, b| row[*a].total_cmp(&row[*b])).unwrap_or(0)
-}
 
 /// Reads `t` with `pair`, which learns.
 fn read(pair: &mut Pair, t: &Text) {
@@ -57,77 +46,6 @@ fn read(pair: &mut Pair, t: &Text) {
         let _ = pair.read(&t.bytes, &lists, rows);
     }
     pair.unsure = unsure;
-}
-
-/// What each way would have written at each byte of `t`.
-fn hits(pair: &mut Pair, t: &Text, least: f64) -> Hits {
-    let (mut out, mut at): (Hits, usize) = (Vec::new(), 0);
-    let mut row = vec![0.0; BYTES];
-    for (i, s) in t.tokens.iter().enumerate() {
-        let all = first(&s.list, usize::MAX);
-        if i > 0 {
-            let before = t.tokens[i - 1].len;
-            pair.followed(&t.bytes[at - before..at], &all);
-        }
-        // Only what is likely beside the likeliest crosses a link.
-        let top = all.iter().filter(|x| !x.0.is_empty()).fold(0.0f64, |m, x| m.max(x.1));
-        let list: Vec<_> =
-            all.iter().copied().filter(|x| !x.0.is_empty() && x.1 >= least * top).collect();
-        let came = &t.bytes[at..at + s.len];
-        let likeliest = list.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map_or(&b""[..], |x| x.0);
-        for j in 0..s.len {
-            let (byte, node) = (usize::from(came[j]), &t.rows[(at + j) * BYTES..][..BYTES]);
-            let stop = pair.next(&list, &came[..j], node, &mut row);
-            let pair_ = best(&row) == byte && row[byte] > 0.0;
-            // The model alone, a byte at a time: the same walk by its own chances.
-            let place = |b: usize| -> f64 {
-                let on = |x: &&(&[u8], f64)| {
-                    x.0.starts_with(&came[..j]) && x.0.get(j) == Some(&(b as u8))
-                };
-                list.iter().filter(on).map(|x| x.1).sum()
-            };
-            let model: Vec<f64> = (0..BYTES).map(place).collect();
-            // By the model alone, the chance that the token is `word` where it begins with it.
-            let ends = |word: &[u8]| -> f64 {
-                let on = list.iter().filter(|x| x.0.starts_with(word));
-                let own = list.iter().filter(|x| x.0 == word).map(|x| x.1).sum::<f64>();
-                own / on.map(|x| x.1).sum::<f64>().max(1e-300)
-            };
-            let hit = [
-                likeliest == came,
-                best(node) == byte,
-                pair_,
-                pair_ && (j == 0 || stop <= 0.5),
-                best(&model) == byte && model[byte] > 0.0,
-                best(&model) == byte && model[byte] > 0.0 && (j == 0 || ends(&came[..j]) <= 0.5),
-            ];
-            out.push((hit, j + 1 == s.len));
-        }
-        // The stop after the token's last byte.
-        let node = t.rows.get((at + s.len) * BYTES..).and_then(|r| r.get(..BYTES));
-        if let (Some(node), Some(last)) = (node, out.last_mut()) {
-            last.0[3] &= pair.next(&list, came, node, &mut row) > 0.5;
-            let own = list.iter().filter(|x| x.0 == came).map(|x| x.1).sum::<f64>();
-            let on = list.iter().filter(|x| x.0.starts_with(came)).map(|x| x.1).sum::<f64>();
-            last.0[5] &= own > 0.5 * on;
-        }
-        at += s.len;
-    }
-    out
-}
-
-/// The runs of bytes of `text` that `part` keeps together, none of only blanks.
-fn stretches(text: &[u8], part: impl Fn(u8) -> bool) -> Vec<(usize, usize)> {
-    let (mut out, mut from) = (Vec::new(), 0);
-    for at in 0..=text.len() {
-        if at == text.len() || !part(text[at]) {
-            if text[from..at].iter().any(|b| !b.is_ascii_whitespace()) {
-                out.push((from, at));
-            }
-            from = at + 1;
-        }
-    }
-    out
 }
 
 /// The pages each held-out text would be begun after.
