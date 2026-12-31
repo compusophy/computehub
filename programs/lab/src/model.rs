@@ -152,7 +152,8 @@ pub fn said(raw: &[u8], looks: &[u8], least: f64) -> Option<Vec<Said>> {
 }
 
 /// A held-out text with all that is known of it: the model's tokens, its exact chance of each
-/// byte, the row the node's weave gives before each, and its chance of each.
+/// byte, the row the node's weave gives before each, and its chance of each; and, where recall
+/// read it, how long the longest run before each byte is that it knew (`known`, or empty).
 pub struct Text {
     pub judged: bool,
     pub bytes: Vec<u8>,
@@ -160,6 +161,7 @@ pub struct Text {
     pub exact: Vec<f32>,
     pub rows: Vec<f64>,
     pub voice: Vec<f32>,
+    pub known: Vec<u32>,
 }
 
 /// The texts the node holds out that there are lists for, the tokens under the chance `least` left
@@ -192,7 +194,8 @@ pub fn texts(node: &mut Node, lists: &str, cards: &str, least: f64) -> Vec<Text>
                 exact[..first.len].fill(each.max(loom::card::LEAST));
             }
             let (rows, voice) = (Vec::new(), Vec::new());
-            out.push(Text { judged: what == Use::Judge, bytes, tokens, exact, rows, voice });
+            let (judged, known) = (what == Use::Judge, Vec::new());
+            out.push(Text { judged, bytes, tokens, exact, rows, voice, known });
         }
     }
     let windows: Vec<Vec<u32>> = out.iter().map(|t| loom::tape::tokens(&t.bytes)).collect();

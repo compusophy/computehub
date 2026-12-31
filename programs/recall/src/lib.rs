@@ -66,6 +66,14 @@ impl Recall {
         self.reader.chances(&self.held)
     }
 
+    /// How long the longest run before this place is that it has seen a place after, in what it
+    /// holds or in this text so far: how much of what was just read it knows byte for byte. A
+    /// long one says it is reading a copy.
+    pub fn longest(&mut self) -> usize {
+        self.reader.chances(&self.held);
+        self.reader.longest(&self.held)
+    }
+
     /// The text about to be read is the `j`th of those its [`Held`] was told of
     /// ([`Held::beside`]): what the library said of it is counted with what is held, until the
     /// text ends.

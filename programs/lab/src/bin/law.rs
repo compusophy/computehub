@@ -66,7 +66,7 @@
 //! the two could reach at most. A text of `HELD/../before` is read
 //! by recall first, as the model was shown it. A model whose lists were made with pages shown
 //! is a model here: its row is what showing does, and its pair's what showing and recall do
-//! together. With `each`, a line a text and model: which lines four of the ways got (`EACH`).
+//! together. With `each`, a line a text and model: which lines six of the ways got (`EACH`).
 
 #![forbid(unsafe_code)]
 
@@ -861,7 +861,14 @@ type Reading = Option<(Text, Lists, f64)>;
 const LEAST: f64 = 1e-3;
 
 /// The ways `law wrote ... each` tells line by line.
-const EACH: [&str; 4] = ["model", "pair, stops too", "model, by bytes", "the surer one's"];
+const EACH: [&str; 6] = [
+    "model",
+    "pair, stops too",
+    "model, by bytes",
+    "the surer one's",
+    "the same, runs too",
+    "node where it copies",
+];
 
 /// `law wrote`: the bytes, tokens and lines each way of writing gets right.
 fn wrote(
@@ -887,8 +894,8 @@ fn wrote(
             return None;
         }
         let bytes = text.as_bytes().to_vec();
-        let (exact, rows, voice) = (Vec::new(), Vec::new(), Vec::new());
-        Some((Text { judged: true, bytes, tokens, exact, rows, voice }, lists, alone))
+        let (exact, rows, voice, known) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        Some((Text { judged: true, bytes, tokens, exact, rows, voice, known }, lists, alone))
     };
     let mut models: Vec<(&str, Vec<Reading>)> = lists
         .iter()
@@ -912,6 +919,8 @@ fn wrote(
         // before a text, then the text.
         let (mut recall, mut alone) = (Recall::new(held.clone()), 0.0);
         let mut rows: Vec<Vec<f64>> = Vec::new();
+        // How long the longest run before each byte is that recall knew.
+        let mut known: Vec<Vec<u32>> = Vec::new();
         // Of the bytes whose likeliest it gives each of [`SURE`] or more, how many, and right.
         let mut sure = [[0usize; 2]; SURE.len()];
         for (name, text) in &texts {
@@ -920,7 +929,9 @@ fn wrote(
                 recall.came(b);
             }
             let mut row = Vec::with_capacity(text.len() * recall::BYTES);
+            let mut runs = Vec::with_capacity(text.len());
             for &b in text.as_bytes() {
+                runs.push(recall.longest() as u32);
                 let chances = recall.chances();
                 alone -= chances[usize::from(b)].log2();
                 let top =
@@ -935,6 +946,7 @@ fn wrote(
             }
             recall.end();
             rows.push(row);
+            known.push(runs);
         }
         println!("{size:.1} MB: recall alone {:.4} bits a byte", alone / bytes.max(1) as f64);
         for (s, least) in sure.iter().zip(SURE) {
@@ -952,6 +964,7 @@ fn wrote(
             for (j, kept) in read.iter_mut().enumerate() {
                 let Some((t, lists, model)) = kept else { continue };
                 t.rows.clone_from(&rows[j]);
+                t.known.clone_from(&known[j]);
                 // What the pair would write, by its weights as they stand before this text.
                 let hit = hits(&mut pair.clone(), &mut chooser, t, LEAST);
                 let ends = hit.iter().enumerate().filter(|h| h.1.1).map(|h| h.0 + 1);

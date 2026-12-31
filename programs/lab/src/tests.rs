@@ -587,7 +587,8 @@ fn a_line_is_right_when_every_token_of_it_is() {
     let right = |rows: Vec<f64>, way: &str| -> Vec<bool> {
         let tokens = tokens.iter().map(said_again).collect();
         let (exact, voice) = (Vec::new(), Vec::new());
-        let t = Text { judged: true, bytes: bytes.clone(), tokens, exact, rows, voice };
+        let (bytes, known) = (bytes.clone(), Vec::new());
+        let t = Text { judged: true, bytes, tokens, exact, rows, voice, known };
         let hit = hits(&mut loom::pair::Pair::default(), &mut Chooser::default(), &t, 1e-3);
         let w = WAYS.iter().position(|x| *x == way).unwrap();
         lines.iter().map(|&(from, to)| hit[from..to].iter().all(|h| h.0[w])).collect()
@@ -615,10 +616,11 @@ fn a_line_is_right_when_every_token_of_it_is() {
 fn a_chooser_learns_who_was_right() {
     use crate::lines::Chooser;
     let mut c = Chooser::default();
-    assert!(c.node(0.9, 0.6) && !c.node(0.6, 0.9));
-    c.learn(0.9, 0.6, false, true);
-    assert!(!c.node(0.9, 0.6), "the model's byte came there");
-    assert!(c.node(0.999, 0.6), "how sure the node is elsewhere is not yet learned");
+    assert!(c.node(None, 0.9, 0.6) && !c.node(None, 0.6, 0.9));
+    c.learn(None, 0.9, 0.6, false, true);
+    assert!(!c.node(None, 0.9, 0.6), "the model's byte came there");
+    assert!(c.node(None, 0.999, 0.6), "how sure the node is elsewhere is not yet learned");
+    assert!(c.node(Some(40), 0.9, 0.6), "nor what a long run known says");
 }
 
 fn said_again(s: &crate::model::Said) -> crate::model::Said {

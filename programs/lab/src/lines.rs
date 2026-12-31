@@ -18,10 +18,12 @@ pub const SURE: [f64; 3] = [0.5, 0.8, 0.95];
 
 /// The ways of writing compared. Three let the node write: its byte where it is so sure
 /// ([`SURE`]), and elsewhere the model's, by bytes. Two choose between the node's byte and the
-/// model's where they differ: the surer one's, and the one's that was right more often when
-/// each was so sure ([`Chooser`]). The last is no way of writing but their ceiling: whichever
-/// is right, which no choosing between the two byte by byte can pass.
-pub const WAYS: [&str; 12] = [
+/// model's where they differ: the surer one's; the one's that was right more often when each
+/// was so sure ([`Chooser`]); the same, told also how long a run the node knows before the
+/// place; and the node's wherever that run is [`COPY`] bytes or more, for then it reads a copy.
+/// The last is no way of writing but their ceiling: whichever is right, which no choosing
+/// between the two byte by byte can pass.
+pub const WAYS: [&str; 14] = [
     "model",
     "node",
     "pair",
@@ -33,8 +35,16 @@ pub const WAYS: [&str; 12] = [
     "node if 0.95 sure",
     "the surer one's",
     "by who was right",
+    "the same, runs too",
+    "node where it copies",
     "whichever is right",
 ];
+
+/// How long a run the node is to know before a place to be taken to be reading a copy.
+pub const COPY: u32 = 32;
+
+/// Where a band of how long a run the node knows before a place ends.
+const RUNS: [u32; 5] = [8, 16, 32, 64, 128];
 
 /// Where a band of how sure a writer is of its likeliest byte ends.
 const BANDS: [f64; 6] = [0.3, 0.5, 0.7, 0.85, 0.95, 0.99];
@@ -42,27 +52,39 @@ const BANDS: [f64; 6] = [0.3, 0.5, 0.7, 0.85, 0.95, 0.99];
 /// Whose byte to write where the node's and the model's differ, learned from who was right: for
 /// each band of how sure each was, the times the node's byte came and the times the model's
 /// did. It learns as it reads, a byte after it chose.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Chooser {
-    seen: [[[u32; 2]; BANDS.len() + 1]; BANDS.len() + 1],
+    seen: Vec<[u32; 2]>,
+}
+
+impl Default for Chooser {
+    fn default() -> Chooser {
+        let sure = BANDS.len() + 1;
+        Chooser { seen: vec![[0; 2]; (RUNS.len() + 2) * sure * sure] }
+    }
 }
 
 impl Chooser {
-    fn band(sure: f64) -> usize {
-        BANDS.iter().filter(|b| sure >= **b).count()
+    /// The band of a place: how sure each is, and how long a run the node knows before it
+    /// (`run`), if that is told.
+    fn band(run: Option<u32>, node: f64, model: f64) -> usize {
+        let sure = |s: f64| BANDS.iter().filter(|b| s >= **b).count();
+        let run = run.map_or(0, |r| 1 + RUNS.iter().filter(|x| r >= **x).count());
+        (run * (BANDS.len() + 1) + sure(node)) * (BANDS.len() + 1) + sure(model)
     }
 
     /// Whether to write the node's byte, the node `node` sure of its own and the model `model`
-    /// of its: whose was right more often when they were so sure and differed, and where that
-    /// is even, the surer one's.
-    pub fn node(&self, node: f64, model: f64) -> bool {
-        let [n, m] = self.seen[Self::band(node)][Self::band(model)];
+    /// of its: whose was right more often in this band when they differed, and where that is
+    /// even, the surer one's.
+    pub fn node(&self, run: Option<u32>, node: f64, model: f64) -> bool {
+        let [n, m] = self.seen[Self::band(run, node, model)];
         if n == m { node > model } else { n > m }
     }
 
-    /// The two differed, so sure, and the node's byte `knows` came or did not, and the model's.
-    pub fn learn(&mut self, node: f64, model: f64, knows: bool, by_bytes: bool) {
-        let seen = &mut self.seen[Self::band(node)][Self::band(model)];
+    /// The two differed in this band, and the node's byte `knows` came or did not, and the
+    /// model's.
+    pub fn learn(&mut self, run: Option<u32>, node: f64, model: f64, knows: bool, by_bytes: bool) {
+        let seen = &mut self.seen[Self::band(run, node, model)];
         *seen = [seen[0] + u32::from(knows), seen[1] + u32::from(by_bytes)];
     }
 }
@@ -118,9 +140,15 @@ pub fn hits(pair: &mut Pair, chooser: &mut Chooser, t: &Text, least: f64) -> Hit
             let own = model[best(&model)] / model.iter().sum::<f64>().max(1e-300);
             let differ = best(&model) != best(node);
             let surer = if differ && top > own { knows } else { by_bytes };
-            let chose = if differ && chooser.node(top, own) { knows } else { by_bytes };
+            let run = t.known.get(at + j).copied();
+            let choose = |run: Option<u32>| -> bool {
+                if differ && chooser.node(run, top, own) { knows } else { by_bytes }
+            };
+            let (chose, by_runs) = (choose(None), choose(run));
+            let copies = if differ && run.unwrap_or(0) >= COPY { knows } else { by_bytes };
             if differ {
-                chooser.learn(top, own, knows, by_bytes);
+                chooser.learn(None, top, own, knows, by_bytes);
+                chooser.learn(run, top, own, knows, by_bytes);
             }
             let hit = [
                 likeliest == came,
@@ -134,6 +162,8 @@ pub fn hits(pair: &mut Pair, chooser: &mut Chooser, t: &Text, least: f64) -> Hit
                 sure(SURE[2]),
                 surer,
                 chose,
+                by_runs,
+                copies,
                 knows || by_bytes,
             ];
             out.push((hit, j + 1 == s.len));

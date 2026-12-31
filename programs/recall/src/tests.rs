@@ -246,6 +246,24 @@ fn a_byte_drawn_teaches_nothing() {
 }
 
 /// Nothing held: a reading still gives chances.
+/// A text it holds, read again, is known a byte longer at every place; a byte it never saw
+/// ends the run.
+#[test]
+fn the_longest_run_known_grows_as_a_copy_is_read() {
+    let held = Rc::new(Held::new(&[b"the quick brown fox jumps over the lazy dog"]));
+    let mut r = Recall::new(held);
+    let mut longest = Vec::new();
+    for &b in b"quick brown fox" {
+        longest.push(r.longest());
+        r.came(b);
+    }
+    // Before the first byte the run is the text's start, which every text held has.
+    assert_eq!(longest[0], 1);
+    assert_eq!(longest[1..], (1..15).collect::<Vec<_>>());
+    r.came(b'#');
+    assert_eq!(r.longest(), 0);
+}
+
 #[test]
 fn nothing_held_still_reads() {
     let held = Rc::new(Held::new(&[]));

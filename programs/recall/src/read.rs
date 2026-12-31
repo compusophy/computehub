@@ -1054,6 +1054,12 @@ impl Reader {
         n
     }
 
+    /// How long the longest run before this place is that has been seen a place after, in what
+    /// is held or in this text so far; as of the place's chances ([`Reader::chances`]).
+    pub fn longest(&self, held: &Held) -> usize {
+        self.here.longest(Tape).max(self.told(held).1)
+    }
+
     /// How far back `depth` looks, where the text stands.
     fn reach(&self, held: &Held, src: Src, depth: Depth) -> usize {
         let longest = match (depth, src) {
