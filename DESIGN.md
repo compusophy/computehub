@@ -2100,9 +2100,11 @@ plan"). One question at a time, each step shown before the next is begun, no dep
       megabyte; the same page, 35%; what a program wrote, 20 to 30%; Wikipedia's prose beside
       Wikipedia, 1 to 4%; other days' news, nothing), and size is only the chance of that.
       Its home is text that is a project's own or a machine's making (code, formats,
-      records), far more than what people write about the world. Being measured: a story's last article beside a library holding the
-      story so far; Wikipedia as prose, without the markup a library predicts and a model
-      does not; a 9B.
+      records), far more than what people write about the world. Even a story's last article
+      beside a library holding the story so far gains 2.0% and 0.7%: news is written anew
+      each time, and a memory of exact runs finds its names and little else. Being measured:
+      a project's own code beside the rest of it and beside others' code (`law code`);
+      Wikipedia as prose; a 9B.
       **What that changes below.** The library is not one pile whose worth is its size. What
       a device should hold is what is near what is read around it: its owner's projects and
       fields, and what is new. The swarm's worth is that some device holds text near any

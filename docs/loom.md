@@ -2314,10 +2314,29 @@ is what the literature says of every memory beside a model (`docs/literature.md`
 gains sit in names, facts and near-copies; SILO's are largest where the datastore is of the
 text's own kind), and it was the hope here that plain size would do more. It does not.
 
+**A story's last article, the library holding the story so far** (`law news ... related`).
+The library above ended months before its texts and held nothing of their stories. So:
+sixteen articles that each name an earlier article as related news and that none after them
+names (August 2023 to December 2025, thirteen of them from June 2024 on; 27,142 bytes), beside
+every other article, the newest first. The story so far comes in with the first megabyte.
+
+| library, newest first | recall alone | 0.5B: 1.0263 alone | fewer | 3B: 0.7485 alone | fewer |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 KB | 2.0378 | 1.0359 | -0.93% | 0.7489 | -0.06% |
+| 512 KB | 1.7692 | 1.0209 | 0.53% | 0.7443 | 0.57% |
+| 1 MB | 1.6451 | 1.0109 | 1.50% | 0.7411 | 0.99% |
+| 4 MB | 1.5730 | 1.0109 | 1.51% | 0.7422 | 0.84% |
+| 16 MB | 1.4902 | 1.0088 | 1.71% | 0.7425 | 0.80% |
+| 43.6 MB (all) | 1.4441 | 1.0058 | 2.00% | 0.7432 | 0.71% |
+
+Half a point more than news of other things: 2.0% and 0.7%, for 1.5% and 0.1%. It comes when
+the story does, and more news after that adds nothing beside the 3B. The best text gains 3 to
+4%. People who write news write each article anew: of these texts' windows of 40 bytes the
+library holds 0.7% word for word, stories and all, so a memory of exact runs finds a story's
+names and little else. What a model wants of an earlier article is what it says, and that is
+not a run of bytes.
+
 **What it does not say.**
-- That a memory is worth nothing on new text. The library here ended months before the texts
-  and held nothing of their stories. Being measured: the last article of a running story,
-  beside a library that holds the story so far (`law news ... related`).
 - How much a library of prose is worth on prose of its own kind at this size. On the hard
   half's three plain texts it was 1 to 4% beside a 3B; being measured on sixteen: the same
   pages as prose, without links, templates or XML (`law prose`).
