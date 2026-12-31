@@ -60,9 +60,10 @@
 //! `read`'s to the last digit, and the memory is a few shards', whatever the library's size.
 //!
 //! `law wrote CORPUS HELD THREADS SIZE... [-- NAME LISTS]...`: use, not bits. For each SIZE and
-//! each model, of the tokens and the lines of the held-out texts, the share each way of writing
-//! gets right, the text before given ([`lab::lines`]): the model by its likeliest token, the
-//! node by its likeliest byte, the two by their product's. A text of `HELD/../before` is read
+//! each model, of the bytes, the tokens and the lines of the held-out texts, the share each way
+//! of writing gets right, the text before given ([`lab::lines`]): the model by its likeliest
+//! token, the node by its likeliest byte, the two by their product's, and what choosing between
+//! the two could reach at most. A text of `HELD/../before` is read
 //! by recall first, as the model was shown it. A model whose lists were made with pages shown
 //! is a model here: its row is what showing does, and its pair's what showing and recall do
 //! together. With `each`, a line a text and model: which lines the model and the two got.
@@ -943,7 +944,7 @@ fn wrote(
         for (name, read) in &mut models {
             let mut pair = Pair::default();
             let (mut sum, mut own) = (Bits::default(), 0.0);
-            let (mut right, mut of) = ([[0usize; WAYS.len()]; 2], [0usize; 2]);
+            let (mut right, mut of) = ([[0usize; WAYS.len()]; 3], [0usize; 3]);
             let mut said = String::new();
             for (j, kept) in read.iter_mut().enumerate() {
                 let Some((t, lists, model)) = kept else { continue };
@@ -954,13 +955,14 @@ fn wrote(
                 let tokens: Vec<(usize, usize)> =
                     std::iter::once(0).chain(ends.clone()).zip(ends).collect();
                 let lines = stretches(&t.bytes, |b| b != b'\n');
+                let bytes: Vec<(usize, usize)> = (0..hit.len()).map(|i| (i, i + 1)).collect();
                 let (mut alone, mut two) = (String::new(), String::new());
-                for (kind, parts) in [&tokens, &lines].into_iter().enumerate() {
+                for (kind, parts) in [&bytes, &tokens, &lines].into_iter().enumerate() {
                     for &(from, to) in parts {
                         of[kind] += 1;
                         let all = |w: usize| hit[from..to].iter().all(|h| h.0[w]);
                         (0..WAYS.len()).for_each(|w| right[kind][w] += usize::from(all(w)));
-                        if kind == 1 {
+                        if kind == 2 {
                             alone.push(if all(0) { '1' } else { '0' });
                             two.push(if all(3) { '1' } else { '0' });
                         }
@@ -983,12 +985,13 @@ fn wrote(
                 own / n,
                 sum.multiplied / n,
                 100.0 * (1.0 - sum.multiplied / own.max(1e-9)),
-                of[0],
-                of[1]
+                of[1],
+                of[2]
             );
+            println!("    of its bytes, tokens and lines, right by");
             for (w, way) in WAYS.iter().enumerate() {
                 let share = |k: usize| 100.0 * right[k][w] as f64 / of[k].max(1) as f64;
-                println!("    {way:<20} {:>5.1}% {:>5.1}%", share(0), share(1));
+                println!("    {way:<20} {:>5.1}% {:>5.1}% {:>5.1}%", share(0), share(1), share(2));
             }
             if each {
                 print!("{said}");

@@ -16,9 +16,11 @@ const BYTES: usize = 256;
 /// likeliest byte's chance.
 pub const SURE: [f64; 3] = [0.5, 0.8, 0.95];
 
-/// The ways of writing compared. The last three: the node's byte where it is so sure
-/// ([`SURE`]), and elsewhere the model's, by bytes.
-pub const WAYS: [&str; 9] = [
+/// The ways of writing compared. Three let the node write: its byte where it is so sure
+/// ([`SURE`]), and elsewhere the model's, by bytes. The last is no way of writing but their
+/// ceiling: the node's byte or the model's, whichever is right, which no choosing between the
+/// two byte by byte can pass.
+pub const WAYS: [&str; 10] = [
     "model",
     "node",
     "pair",
@@ -28,6 +30,7 @@ pub const WAYS: [&str; 9] = [
     "node if 0.5 sure",
     "node if 0.8 sure",
     "node if 0.95 sure",
+    "whichever is right",
 ];
 
 /// For each byte of a text, whether each way would have written it; and whether a token of the
@@ -86,6 +89,7 @@ pub fn hits(pair: &mut Pair, t: &Text, least: f64) -> Hits {
                 sure(SURE[0]),
                 sure(SURE[1]),
                 sure(SURE[2]),
+                knows || by_bytes,
             ];
             out.push((hit, j + 1 == s.len));
         }
