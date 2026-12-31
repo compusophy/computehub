@@ -67,6 +67,9 @@
 //! by recall first, as the model was shown it. A model whose lists were made with pages shown
 //! is a model here: its row is what showing does, and its pair's what showing and recall do
 //! together. With `each`, a line a text and model: which lines eight of the ways got (`EACH`).
+//! With `near`, a SIZE is not the library's first bytes but, for each text, the pieces of it
+//! nearest what came before the text ([`loom::pages::nearest`]), so many bytes of them: a
+//! library fetched for the text, not held.
 
 #![forbid(unsafe_code)]
 
@@ -860,6 +863,9 @@ type Reading = Option<(Text, Lists, f64)>;
 /// Tokens the model gave under this share of its likeliest's chance are not gone by.
 const LEAST: f64 = 1e-3;
 
+/// The bytes of a piece of a library, where its nearest pieces are chosen.
+const PIECE: usize = 1024;
+
 /// The ways `law wrote ... each` tells line by line.
 const EACH: [&str; 8] = [
     "model",
@@ -879,10 +885,19 @@ fn wrote(
     threads: usize,
     sizes: &[(String, usize)],
     lists: &[(String, String)],
-    each: bool,
+    (each, near): (bool, bool),
 ) -> Result<(), String> {
     let texts = judged(Path::new(held))?;
     let came = judged(&Path::new(held).with_file_name("before")).unwrap_or_default();
+    // With `near`, a library is fetched for each text: the corpus's pieces nearest what came
+    // before it.
+    let whole = if near {
+        std::fs::read_to_string(corpus).map_err(|e| e.to_string())?
+    } else {
+        String::new()
+    };
+    let all: Vec<&str> =
+        pieces(&whole, PIECE).into_iter().filter(|p| !p.trim().is_empty()).collect();
     let before = |name: &str| came.iter().find(|c| c.0 == name).map_or("", |c| &c.1[..]);
     let reading = |dir: &str, (file, text): &(String, String)| -> Reading {
         let raw = std::fs::read(Path::new(dir).join(format!("{file}.raw"))).ok()?;
@@ -913,19 +928,43 @@ fn wrote(
     let bytes: usize = texts.iter().map(|t| t.1.len()).sum();
     println!("{} texts held out, {bytes} bytes", texts.len());
     for (_, size) in sizes {
-        let library = library(corpus, *size)?;
-        let held = Rc::new(Held::with(&chunks(&library), recall::index::MOST, threads));
-        let size = library.len() as f64 / (1 << 20) as f64;
-        drop(library);
+        // One library for every text, or for each text its own.
+        let mut one = None;
+        let mut fetched = 0;
+        if !near {
+            let library = library(corpus, *size)?;
+            fetched = library.len() * texts.len();
+            let held = Held::with(&chunks(&library), recall::index::MOST, threads);
+            one = Some(Recall::new(Rc::new(held)));
+        }
         // The node's row before each byte, which no model changes: recall reads what came
         // before a text, then the text.
-        let (mut recall, mut alone) = (Recall::new(held.clone()), 0.0);
+        let mut alone = 0.0;
         let mut rows: Vec<Vec<f64>> = Vec::new();
         // How long the longest run before each byte is that recall knew.
         let mut known: Vec<Vec<u32>> = Vec::new();
         // Of the bytes whose likeliest it gives each of [`SURE`] or more, how many, and right.
         let mut sure = [[0usize; 2]; SURE.len()];
         for (name, text) in &texts {
+            let mut own;
+            let recall = match one.as_mut() {
+                Some(recall) => recall,
+                None => {
+                    let order = nearest(before(name).as_bytes(), all.iter().map(|p| p.as_bytes()));
+                    let mut room = *size;
+                    let fits = |p: &&[u8]| {
+                        let fits = p.len() <= room;
+                        room -= p.len().min(room);
+                        fits
+                    };
+                    let picked: Vec<&[u8]> =
+                        order.iter().map(|x| all[x.0].as_bytes()).take_while(fits).collect();
+                    fetched += picked.iter().map(|p| p.len()).sum::<usize>();
+                    let held = Held::with(&picked, recall::index::MOST, threads);
+                    own = Recall::new(Rc::new(held));
+                    &mut own
+                }
+            };
             for &b in before(name).as_bytes() {
                 recall.chances();
                 recall.came(b);
@@ -950,7 +989,12 @@ fn wrote(
             rows.push(row);
             known.push(runs);
         }
-        println!("{size:.1} MB: recall alone {:.4} bits a byte", alone / bytes.max(1) as f64);
+        println!(
+            "{:.1} KB{}: recall alone {:.4} bits a byte",
+            fetched as f64 / 1024.0 / texts.len().max(1) as f64,
+            if near { ", the nearest to each text" } else { "" },
+            alone / bytes.max(1) as f64
+        );
         for (s, least) in sure.iter().zip(SURE) {
             println!(
                 "  the node is {least} sure of {:.1}% of the bytes, and right of {:.1}% of those",
@@ -1055,7 +1099,8 @@ fn main() {
             let rest = a.get(4..).unwrap_or_default();
             let cut = rest.iter().position(|w| w == "--").unwrap_or(rest.len());
             let each = rest[..cut].iter().any(|w| w == "each");
-            let said = rest[..cut].iter().filter(|w| *w != "each");
+            let near = rest[..cut].iter().any(|w| w == "near");
+            let said = rest[..cut].iter().filter(|w| *w != "each" && *w != "near");
             let sizes: Option<Vec<(String, usize)>> =
                 said.map(|w| Some((w.clone(), size(w)?))).collect();
             let lists: Vec<(String, String)> = rest[cut..]
@@ -1070,7 +1115,7 @@ fn main() {
                     sweep(from, to, threads, &sizes, &lists, each)
                 }
                 ("wrote", Some(threads), Some(sizes)) if !sizes.is_empty() => {
-                    wrote(from, to, threads, &sizes, &lists, each)
+                    wrote(from, to, threads, &sizes, &lists, (each, near))
                 }
                 (_, Some(threads), Some(sizes)) if !sizes.is_empty() => {
                     shelve(from, to, threads, &sizes)
