@@ -24,7 +24,8 @@
 //!
 //! `law shelve CORPUS DIR THREADS SIZE...`: the same libraries as a shelf on disk
 //! (DESIGN.md, "The shelf"): each shard sorted once and kept as a file named by its text, so
-//! libraries that begin alike share files, and `DIR/SIZE.shelf` lists a library's shards.
+//! libraries that begin alike share files, and `DIR/SIZE.shelf` lists a library's shards. The
+//! corpus is read as it goes: a library larger than memory is shelved as a small one is.
 //!
 //! `law sweep DIR HELD THREADS SIZE... [-- NAME LISTS]...`: what `read` measures, beside a
 //! library that is never in memory at once. Each shard of `DIR/SIZE.shelf` is opened by itself
@@ -35,9 +36,10 @@
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::{Mutex, mpsc};
 use std::time::Instant;
 
 use lab::model::{crossing, said};
@@ -221,6 +223,45 @@ fn joined<T: Send>(
     })
 }
 
+/// `corpus`'s first `size` bytes, to a line's end, as [`chunks`] cuts them and
+/// [`Index::cut`] puts them into shards, read from the disk as it goes and never in memory at
+/// once: `each` is given each shard's number and its chunks, in turn.
+fn groups(
+    corpus: &str,
+    size: usize,
+    mut each: impl FnMut(usize, Vec<Vec<u8>>) -> Result<(), String>,
+) -> Result<(), String> {
+    let said = |e: std::io::Error| format!("{corpus}: {e}");
+    let most = recall::index::MOST;
+    let mut file = BufReader::new(std::fs::File::open(corpus).map_err(said)?.take(size as u64));
+    let (mut group, mut room, mut n) = (Vec::new(), most, 0);
+    loop {
+        let mut chunk = Vec::with_capacity(CHUNK + 256);
+        file.by_ref().take(CHUNK as u64).read_to_end(&mut chunk).map_err(said)?;
+        file.read_until(b'\n', &mut chunk).map_err(said)?;
+        if chunk.last() != Some(&b'\n') {
+            // The library's end: it ends at a line's end.
+            chunk.truncate(chunk.iter().rposition(|b| *b == b'\n').map_or(0, |p| p + 1));
+        }
+        if chunk.is_empty() {
+            break;
+        }
+        if chunk.len() >= most {
+            continue;
+        }
+        if chunk.len() + 1 > room {
+            each(n, std::mem::take(&mut group))?;
+            (n, room) = (n + 1, most);
+        }
+        room -= chunk.len() + 1;
+        group.push(chunk);
+    }
+    if !group.is_empty() || n == 0 {
+        each(n, group)?;
+    }
+    Ok(())
+}
+
 fn shelve(
     corpus: &str,
     dir: &str,
@@ -230,27 +271,47 @@ fn shelve(
     let said = |e: std::io::Error| e.to_string();
     std::fs::create_dir_all(dir).map_err(said)?;
     for (word, size) in sizes {
-        let (library, began) = (library(corpus, *size)?, Instant::now());
-        let chunks = chunks(&library);
-        let groups = Index::cut(&chunks, recall::index::MOST);
-        // Thread `w` makes shards `w`, `w + threads`, ...: those not on the shelf yet.
-        let make = |w: usize| -> Result<Vec<(usize, String, bool)>, String> {
-            let mut made = Vec::new();
-            for (i, group) in groups.iter().enumerate().skip(w).step_by(threads.max(1)) {
-                let name = name(group);
-                let file = Path::new(dir).join(format!("{name}.shard"));
-                let new = !file.exists();
-                if new {
-                    let part = Path::new(dir).join(format!("{name}.part"));
-                    std::fs::write(&part, Shard::new(group).save()).map_err(said)?;
-                    std::fs::rename(&part, &file).map_err(said)?;
-                }
-                let bytes: usize = group.iter().map(|c| c.len()).sum();
-                made.push((i, format!("{name} {} {bytes}", group.len()), new));
+        let began = Instant::now();
+        // One reads the corpus, shard by shard; `threads` sort and keep those not shelved yet.
+        let (send, take) = mpsc::sync_channel::<(usize, Vec<Vec<u8>>)>(1);
+        let (take, made, failed) = (Mutex::new(take), Mutex::new(Vec::new()), Mutex::new(None));
+        let make = |i: usize, group: &[Vec<u8>]| -> Result<(usize, String, bool), String> {
+            let chunks: Vec<&[u8]> = group.iter().map(|c| &c[..]).collect();
+            let name = name(&chunks);
+            let file = Path::new(dir).join(format!("{name}.shard"));
+            let new = !file.exists();
+            if new {
+                let part = Path::new(dir).join(format!("{name}.part"));
+                std::fs::write(&part, Shard::new(&chunks).save()).map_err(said)?;
+                std::fs::rename(&part, &file).map_err(said)?;
             }
-            Ok(made)
+            let bytes: usize = chunks.iter().map(|c| c.len()).sum();
+            Ok((i, format!("{name} {} {bytes}", chunks.len()), new))
         };
-        let mut made: Vec<_> = joined(threads, make)?.into_iter().flatten().collect();
+        let work = || {
+            // After a failure the rest is taken and let go, so that the reader is not held.
+            while let Some((i, group)) = take.lock().ok().and_then(|t| t.recv().ok()) {
+                let failing = failed.lock().is_ok_and(|f| f.is_some());
+                match (failing, make(i, &group)) {
+                    (true, _) => (),
+                    (_, Ok(m)) => made.lock().map(|mut all| all.push(m)).unwrap_or(()),
+                    (_, Err(e)) => failed.lock().map(|mut f| *f = Some(e)).unwrap_or(()),
+                }
+            }
+        };
+        std::thread::scope(|s| {
+            (0..threads.max(1)).for_each(|_| {
+                s.spawn(work);
+            });
+            let gone = |_| "no thread takes".to_string();
+            let read = groups(corpus, *size, |i, group| send.send((i, group)).map_err(gone));
+            drop(send);
+            read
+        })?;
+        if let Some(e) = failed.lock().ok().and_then(|mut f| f.take()) {
+            return Err(e);
+        }
+        let mut made = made.into_inner().map_err(|_| "a thread fell")?;
         made.sort();
         let lines: Vec<&str> = made.iter().map(|m| m.1.as_str()).collect();
         let shelf = Path::new(dir).join(format!("{word}.shelf"));
