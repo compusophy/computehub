@@ -2124,7 +2124,7 @@ plan"). One question at a time, each step shown before the next is begun, no dep
       spread (step 4).
       **Bits are not use** (`docs/loom.md`, "Use, not bits", 2026-12-31): what each way of
       writing gets right of the second halves of twenty-four of this project's files, beside
-      a 0.5B. The pair's product spends 14% fewer bits than the model and writes no more
+      a 0.5B (a 3B, which no rule was made on, repeats each figure's sense). The pair's product spends 14% fewer bits than the model and writes no more
       whole lines. The node knows seven bytes in a hundred that the model does not; letting
       the surer of the two write mends a fifth of the wrong bytes (beside a 3B and a 4B
       too) and still adds no lines. Lines come only where the library holds a near copy:

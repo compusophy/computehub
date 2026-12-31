@@ -2513,6 +2513,25 @@ far, its likeliest next. It is the fair row to set the others against, and an ea
 than whole tokens. Every way below it writes the model's byte unless it says otherwise, and
 each learns only from bytes already read.
 
+**The same beside a 3B** (0.6810 alone, 0.6126 as a pair: 10.0% fewer), which no rule here
+was made on:
+
+| who writes | bytes right | tokens | lines |
+| :--- | ---: | ---: | ---: |
+| the model, by its likeliest token | | 66.3% | 24.4% |
+| the model, a byte at a time | 85.5% | 68.2% | 26.4% |
+| the pair's product | 86.2% | 69.1% | 25.5% |
+| the surer of the two | 87.8% | 69.5% | 26.8% |
+| the node where it knows the last 32 bytes | 86.2% | 69.8% | 27.5% |
+| the node where it knows 32 bytes and was right lately | 86.2% | 70.0% | 29.4% |
+| whichever is right | 90.7% | 75.9% | 33.3% |
+
+Every finding below repeats there: the product writes no more lines (13 gained, 14 lost);
+the surer one mends bytes (14.5 wrong in a hundred to 12.2) and not lines; the last rule
+adds lines (25 gained, 1 lost), in the near copies (24.0% to 47.9%) and nowhere else (26.8%
+to 26.9%); and the nearest pieces shown save 3.0% of the model's bits and no lines (24.5%
+for 24.4%).
+
 **What it says.**
 
 - **The product reads; it does not write.** It spends 14% fewer bits than the model, and
@@ -2575,11 +2594,11 @@ the model knows the language and has the file before it. (Pages that teach a mod
 language it has never seen are another matter: applang's, in "The two write together".)
 
 **What it does not say.**
-- One project, twenty-four files, 817 lines, and on these so far one model. The 3B and the
-  4B are being read.
-- The rules that choose were made on the 0.5B's reading of these files. The file heads are
-  the only check so far and hold no near copy: they show that the last rule does no harm
-  and that the surer one mends bytes, not that the lines repeat.
+- One project, twenty-four files, 817 lines; a 0.5B and a 3B. The 4B is being read.
+- The rules that choose were made on the 0.5B's reading of these files. The 3B's reading of
+  the same files repeats them, so they are not one model's accident; and on the file heads,
+  which hold no near copy, the last rule does no harm. That the lines repeat on other
+  files, with other near copies, is not shown.
 - Every count is of the next byte or token with the true text before it. What a writer left
   alone for a whole function does is not measured. And "right lately" needs the truth as it
   comes: it is a rule for going on beside a person who writes, each line they keep or mend
