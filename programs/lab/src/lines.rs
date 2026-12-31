@@ -200,6 +200,72 @@ pub fn hits(pair: &mut Pair, chooser: &mut Chooser, t: &Text, least: f64) -> Hit
     out
 }
 
+/// The fewest bytes of an offer, and the most.
+pub const OFFER: usize = 3;
+const OFFERED: usize = 120;
+
+/// What a person writing a text is spared by a node that offers what comes next: the offers it
+/// made, those that were right, the keys they spared, and the bytes of the text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Keys {
+    pub offers: usize,
+    pub right: usize,
+    pub spared: usize,
+    pub bytes: usize,
+}
+
+impl std::ops::AddAssign for Keys {
+    fn add_assign(&mut self, k: Keys) {
+        self.offers += k.offers;
+        self.right += k.right;
+        self.spared += k.spared;
+        self.bytes += k.bytes;
+    }
+}
+
+/// A person writes `text` a key a byte, beside a node whose rows are `rows` (256 chances before
+/// each byte). Where they stand the node offers its likeliest bytes for as long as each has
+/// `least` or more, to the line's end at most. An offer of [`OFFER`] bytes or more that is right
+/// to its end is taken with one key and spares the rest; one with a wrong byte in it is passed
+/// over, and counted once however long it stays and however short it may have been (so the
+/// share of offers that are right is no less than said). The node's rows are those along the
+/// true text, which is what it sees as the person goes on.
+pub fn keys(text: &[u8], rows: &[f64], least: f64) -> Keys {
+    let mut keys = Keys { bytes: text.len(), ..Keys::default() };
+    let (mut at, mut missed) = (0, usize::MAX);
+    while at < text.len() {
+        let (mut to, mut wrong) = (at, false);
+        while to < text.len() && to - at < OFFERED {
+            let row = &rows[to * BYTES..][..BYTES];
+            let top = best(row);
+            if row[top] < least {
+                break;
+            }
+            if top != usize::from(text[to]) {
+                wrong = true;
+                break;
+            }
+            to += 1;
+            if text[to - 1] == b'\n' {
+                break;
+            }
+        }
+        if wrong {
+            keys.offers += usize::from(missed != to);
+            missed = to;
+            at += 1;
+        } else if to - at >= OFFER {
+            keys.offers += 1;
+            keys.right += 1;
+            keys.spared += to - at - 1;
+            at = to;
+        } else {
+            at += 1;
+        }
+    }
+    keys
+}
+
 /// The runs of bytes of `text` that `part` keeps together, none of only blanks: its lines, by
 /// what is no line's end; its words, by what a word is made of.
 pub fn stretches(text: &[u8], part: impl Fn(u8) -> bool) -> Vec<(usize, usize)> {
@@ -211,23 +277,6 @@ pub fn stretches(text: &[u8], part: impl Fn(u8) -> bool) -> Vec<(usize, usize)> 
             }
             from = at + 1;
         }
-    }
-    out
-}
-
-/// `text` in pieces of whole lines, each of `most` bytes at most unless one line is longer: all
-/// of it, in order.
-pub fn pieces(text: &str, most: usize) -> Vec<&str> {
-    let (mut out, mut from, mut at) = (Vec::new(), 0, 0);
-    for line in text.split_inclusive('\n') {
-        if at > from && at + line.len() - from > most {
-            out.push(&text[from..at]);
-            from = at;
-        }
-        at += line.len();
-    }
-    if at > from {
-        out.push(&text[from..at]);
     }
     out
 }

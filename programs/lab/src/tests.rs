@@ -551,15 +551,11 @@ fn news_names_the_earlier_articles_of_its_story() {
     assert_eq!(crate::news::name(&all[0].related[1]), "One named so");
 }
 
-/// A text is its lines, each whole, in pieces no longer than asked unless one line is.
+/// A text's lines are what no line's end parts, none of only blanks.
 #[test]
-fn a_text_is_cut_into_pieces_of_whole_lines() {
-    use crate::lines::{pieces, stretches};
+fn a_text_is_told_by_its_lines() {
+    use crate::lines::stretches;
     let text = "one\ntwo\n\nthree and four\nfive";
-    assert_eq!(pieces(text, 8), ["one\ntwo\n", "\n", "three and four\n", "five"]);
-    assert_eq!(pieces(text, 1000), [text]);
-    assert_eq!(pieces("", 8), [""; 0]);
-    assert!([1, 5, 9, 40].iter().all(|most| pieces(text, *most).concat() == text));
     let lines = stretches(text.as_bytes(), |b| b != b'\n');
     assert_eq!(lines, [(0, 3), (4, 7), (9, 23), (24, 28)]);
 }
@@ -608,6 +604,29 @@ fn a_line_is_right_when_every_token_of_it_is() {
     assert_eq!(right(sure, "whichever is right"), [true, true]);
     assert_eq!(right(vec![1.0 / 256.0; 256 * 6], "the surer one's"), [true, false]);
     assert_eq!(right(vec![1.0 / 256.0; 256 * 6], "whichever is right"), [true, false]);
+}
+
+/// A node sure of what comes spares all but a key a line; one sure and wrong spares nothing,
+/// and its one wrong offer is counted once; one that is unsure offers nothing.
+#[test]
+fn an_offer_taken_spares_the_keys_after_its_first() {
+    use crate::lines::{Keys, keys};
+    let text = b"let a = 1;\nlet b = 2;\n";
+    let rows = |sure: f64, wrong: Option<usize>| -> Vec<f64> {
+        let mut rows = vec![(1.0 - sure) / 255.0; 256 * text.len()];
+        for (at, b) in text.iter().enumerate() {
+            let b = if wrong == Some(at) { b'#' } else { *b };
+            rows[256 * at + usize::from(b)] = sure;
+        }
+        rows
+    };
+    let all = keys(text, &rows(0.99, None), 0.95);
+    assert_eq!(all, Keys { offers: 2, right: 2, spared: 20, bytes: 22 });
+    assert_eq!(keys(text, &rows(0.5, None), 0.95).offers, 0);
+    // A wrong byte in the first line: every offer before it holds it and is the one offer; past
+    // it the line's rest is offered, and the second line.
+    let one = keys(text, &rows(0.99, Some(4)), 0.95);
+    assert_eq!(one, Keys { offers: 3, right: 2, spared: 15, bytes: 22 });
 }
 
 /// Where the two differ, the one that was right more often when each was so sure writes; and

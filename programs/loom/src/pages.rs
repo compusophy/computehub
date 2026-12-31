@@ -5,6 +5,11 @@
 //! (`docs/loom.md`, "The two write"). It cannot run the model, but it can find the pages: those
 //! that share with the text so far what few of its other pages have. Every device can say so of
 //! its own pages, by itself, and the best of any number of devices' are the best of all.
+//!
+//! And it is what one device asks another for ([`near`]): not what followed each place of a text,
+//! but the text it holds nearest it, to be counted at home. The megabyte of a project nearest a
+//! file is worth the whole project beside a model, and one message of it worth a megabyte held
+//! blindly (`docs/loom.md`, "What to ask for").
 
 /// The bytes of a run two texts may share.
 pub const RUN: usize = 6;
@@ -16,6 +21,10 @@ pub const PAGE: usize = 4096;
 pub const SHOWN: usize = 8;
 /// A page's length counts against it as though it were this many bytes longer.
 const LONG: f64 = 400.0;
+/// The bytes of a piece of a text that a device is asked for, and the most bytes fetched for
+/// one text.
+pub const PIECE: usize = 1024;
+pub const FETCHED: usize = 1 << 20;
 
 type Run = [u8; RUN];
 
@@ -102,6 +111,36 @@ pub fn nearest<'a>(begin: &[u8], pages: impl Iterator<Item = &'a [u8]>) -> Vec<(
     out
 }
 
+/// `text` in pieces of whole lines, each of `most` bytes at most unless one line is longer: all
+/// of it, in order.
+pub fn pieces(text: &str, most: usize) -> Vec<&str> {
+    let (mut out, mut from, mut at) = (Vec::new(), 0, 0);
+    for line in text.split_inclusive('\n') {
+        if at > from && at + line.len() - from > most {
+            out.push(&text[from..at]);
+            from = at;
+        }
+        at += line.len();
+    }
+    if at > from {
+        out.push(&text[from..at]);
+    }
+    out
+}
+
+/// What a device answers "what do you hold near this" with: the places among `pieces` of those
+/// nearest `begin`, the nearest first, as far as they fit in `most` bytes together. The same
+/// pieces and the same question give the same answer on every device.
+pub fn near(begin: &[u8], pieces: &[&[u8]], most: usize) -> Vec<usize> {
+    let mut room = most;
+    let fits = |at: &usize| {
+        let fits = pieces[*at].len() <= room;
+        room -= pieces[*at].len().min(room);
+        fits
+    };
+    nearest(begin, pieces.iter().copied()).into_iter().map(|x| x.0).take_while(fits).collect()
+}
+
 /// The first of `pages` (the nearest first) that fit in `most` bytes together, [`SHOWN`] at most,
 /// the nearest last: what is set before a model.
 pub fn fit<'a>(pages: impl Iterator<Item = &'a str>, most: usize) -> Vec<&'a str> {
@@ -127,7 +166,7 @@ mod tests {
         b"abc",
     ];
 
-    fn near(begin: &[u8]) -> Vec<usize> {
+    fn order(begin: &[u8]) -> Vec<usize> {
         nearest(begin, HELD.into_iter()).iter().map(|x| x.0).collect()
     }
 
@@ -135,11 +174,11 @@ mod tests {
     /// and a page that shares nothing is not named.
     #[test]
     fn the_nearest_page_shares_what_is_rare() {
-        assert_eq!(near(b"// How many sheep\nstate sheep = "), [0, 1]);
-        assert_eq!(near(b"// The fuel log\nstate fuel = "), [1, 0]);
-        assert_eq!(near(b"what clock does the grandfather keep"), [2]);
-        assert_eq!(near(b"zzzzzzzzzz"), [0usize; 0]);
-        assert_eq!(near(b""), [0usize; 0]);
+        assert_eq!(order(b"// How many sheep\nstate sheep = "), [0, 1]);
+        assert_eq!(order(b"// The fuel log\nstate fuel = "), [1, 0]);
+        assert_eq!(order(b"what clock does the grandfather keep"), [2]);
+        assert_eq!(order(b"zzzzzzzzzz"), [0usize; 0]);
+        assert_eq!(order(b""), [0usize; 0]);
         assert!(nearest(b"state sheep", std::iter::empty()).is_empty());
     }
 
@@ -161,6 +200,28 @@ mod tests {
         let part = shared(HELD[0], HELD[1]);
         assert!(part > 0.1 && part < 0.6, "{part}");
         assert_eq!(shared(b"state sheep", HELD[0]), 1.0);
+    }
+
+    /// A text is its lines, each whole, in pieces no longer than asked unless one line is.
+    #[test]
+    fn a_text_is_cut_into_pieces_of_whole_lines() {
+        let text = "one\ntwo\n\nthree and four\nfive";
+        assert_eq!(pieces(text, 8), ["one\ntwo\n", "\n", "three and four\n", "five"]);
+        assert_eq!(pieces(text, 1000), [text]);
+        assert_eq!(pieces("", 8), [""; 0]);
+        assert!([1, 5, 9, 40].iter().all(|most| pieces(text, *most).concat() == text));
+    }
+
+    /// What is asked for comes the nearest first, as much as fits and no piece that shares
+    /// nothing; and what does not fit ends it.
+    #[test]
+    fn the_nearest_pieces_are_fetched_as_far_as_they_fit() {
+        let begin = b"// How many sheep\nstate sheep = ";
+        assert_eq!(near(begin, &HELD, 1 << 20), [0, 1]);
+        assert_eq!(near(begin, &HELD, HELD[0].len()), [0]);
+        assert_eq!(near(begin, &HELD, HELD[0].len() - 1), [0usize; 0]);
+        assert_eq!(near(b"zzzzzzzzzz", &HELD, 1 << 20), [0usize; 0]);
+        assert_eq!(near(begin, &[], 1 << 20), [0usize; 0]);
     }
 
     /// What does not fit is passed over, and the nearest comes last.

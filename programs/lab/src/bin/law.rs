@@ -63,7 +63,8 @@
 //! each model, of the bytes, the tokens and the lines of the held-out texts, the share each way
 //! of writing gets right, the text before given ([`lab::lines`]): the model by its likeliest
 //! token, the node by its likeliest byte, the two by their product's, and what choosing between
-//! the two could reach at most. A text of `HELD/../before` is read
+//! the two could reach at most. And of the node alone: the keys it spares a person who writes
+//! the texts, offering what comes next where it is sure ([`lab::lines::keys`]). A text of `HELD/../before` is read
 //! by recall first, as the model was shown it. A model whose lists were made with pages shown
 //! is a model here: its row is what showing does, and its pair's what showing and recall do
 //! together. With `each`, a line a text and model: which lines eight of the ways got (`EACH`).
@@ -80,10 +81,10 @@ use std::rc::Rc;
 use std::sync::{Mutex, mpsc};
 use std::time::Instant;
 
-use lab::lines::{Chooser, SURE, WAYS, hits, pieces, stretches};
+use lab::lines::{Chooser, Keys, SURE, WAYS, hits, keys, stretches};
 use lab::model::{Text, crossing, said};
 use lab::news::Article;
-use loom::pages::{fit, nearest};
+use loom::pages::{PIECE, fit, near, nearest, pieces};
 use loom::pair::{Bits, Lists, Pair};
 use recall::index::{Index, Shard};
 use recall::{Ask, Held, Recall, Told, tell};
@@ -863,9 +864,6 @@ type Reading = Option<(Text, Lists, f64)>;
 /// Tokens the model gave under this share of its likeliest's chance are not gone by.
 const LEAST: f64 = 1e-3;
 
-/// The bytes of a piece of a library, where its nearest pieces are chosen.
-const PIECE: usize = 1024;
-
 /// The ways `law wrote ... each` tells line by line.
 const EACH: [&str; 8] = [
     "model",
@@ -885,19 +883,22 @@ fn wrote(
     threads: usize,
     sizes: &[(String, usize)],
     lists: &[(String, String)],
-    (each, near): (bool, bool),
+    (each, nearby): (bool, bool),
 ) -> Result<(), String> {
     let texts = judged(Path::new(held))?;
     let came = judged(&Path::new(held).with_file_name("before")).unwrap_or_default();
     // With `near`, a library is fetched for each text: the corpus's pieces nearest what came
     // before it.
-    let whole = if near {
+    let whole = if nearby {
         std::fs::read_to_string(corpus).map_err(|e| e.to_string())?
     } else {
         String::new()
     };
-    let all: Vec<&str> =
-        pieces(&whole, PIECE).into_iter().filter(|p| !p.trim().is_empty()).collect();
+    let all: Vec<&[u8]> = pieces(&whole, PIECE)
+        .into_iter()
+        .filter(|p| !p.trim().is_empty())
+        .map(str::as_bytes)
+        .collect();
     let before = |name: &str| came.iter().find(|c| c.0 == name).map_or("", |c| &c.1[..]);
     let reading = |dir: &str, (file, text): &(String, String)| -> Reading {
         let raw = std::fs::read(Path::new(dir).join(format!("{file}.raw"))).ok()?;
@@ -931,7 +932,7 @@ fn wrote(
         // One library for every text, or for each text its own.
         let mut one = None;
         let mut fetched = 0;
-        if !near {
+        if !nearby {
             let library = library(corpus, *size)?;
             fetched = library.len() * texts.len();
             let held = Held::with(&chunks(&library), recall::index::MOST, threads);
@@ -950,15 +951,10 @@ fn wrote(
             let recall = match one.as_mut() {
                 Some(recall) => recall,
                 None => {
-                    let order = nearest(before(name).as_bytes(), all.iter().map(|p| p.as_bytes()));
-                    let mut room = *size;
-                    let fits = |p: &&[u8]| {
-                        let fits = p.len() <= room;
-                        room -= p.len().min(room);
-                        fits
-                    };
-                    let picked: Vec<&[u8]> =
-                        order.iter().map(|x| all[x.0].as_bytes()).take_while(fits).collect();
+                    let picked: Vec<&[u8]> = near(before(name).as_bytes(), &all, *size)
+                        .into_iter()
+                        .map(|at| all[at])
+                        .collect();
                     fetched += picked.iter().map(|p| p.len()).sum::<usize>();
                     let held = Held::with(&picked, recall::index::MOST, threads);
                     own = Recall::new(Rc::new(held));
@@ -992,7 +988,7 @@ fn wrote(
         println!(
             "{:.1} KB{}: recall alone {:.4} bits a byte",
             fetched as f64 / 1024.0 / texts.len().max(1) as f64,
-            if near { ", the nearest to each text" } else { "" },
+            if nearby { ", the nearest to each text" } else { "" },
             alone / bytes.max(1) as f64
         );
         for (s, least) in sure.iter().zip(SURE) {
@@ -1001,6 +997,27 @@ fn wrote(
                 100.0 * s[0] as f64 / bytes.max(1) as f64,
                 100.0 * s[1] as f64 / s[0].max(1) as f64
             );
+        }
+        // What the node alone spares a person who writes these texts, and how often what it
+        // offers is right.
+        for least in SURE {
+            let mut all = Keys::default();
+            let mut said = String::new();
+            for (j, text) in texts.iter().enumerate() {
+                let k = keys(text.1.as_bytes(), &rows[j], least);
+                said.push_str(&format!(" {}/{}", k.spared, k.bytes));
+                all += k;
+            }
+            println!(
+                "  the node offers where it is {least} sure: {} offers, {:.1}% right, {:.1}% of \
+                 the keys spared",
+                all.offers,
+                100.0 * all.right as f64 / all.offers.max(1) as f64,
+                100.0 * all.spared as f64 / all.bytes.max(1) as f64
+            );
+            if each {
+                println!("      keys {least}{said}");
+            }
         }
         for (name, read) in &mut models {
             let (mut pair, mut chooser) = (Pair::default(), Chooser::default());
