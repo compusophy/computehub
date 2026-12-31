@@ -2280,21 +2280,21 @@ the first of them, 45.7 MB, the newest first: its first half megabyte reaches ba
 2024, which no Qwen2.5 has seen, and all of it back to 2004. Of the held-out texts' windows of
 40 bytes, the library holds 0.6% word for word. Same laptop, same readers.
 
-| library, newest first | recall alone | 0.5B: 1.0614 alone | fewer | 3B: 0.7823 alone | fewer |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 128 KB | 2.0793 | 1.0726 | -1.06% | 0.7895 | -0.92% |
-| 256 KB | 1.9514 | 1.0673 | -0.56% | 0.7868 | -0.57% |
-| 512 KB | 1.8364 | 1.0579 | 0.33% | 0.7826 | -0.04% |
-| 1 MB | 1.7541 | 1.0526 | 0.83% | 0.7805 | 0.23% |
-| 2 MB | 1.7115 | 1.0495 | 1.11% | 0.7811 | 0.16% |
-| 4 MB | 1.6653 | 1.0472 | 1.34% | 0.7813 | 0.13% |
-| 8 MB | 1.6135 | 1.0467 | 1.39% | 0.7814 | 0.12% |
-| 16 MB | 1.5803 | 1.0458 | 1.47% | 0.7811 | 0.16% |
-| 32 MB | 1.5561 | 1.0451 | 1.53% | 0.7809 | 0.18% |
-| 43.6 MB (all) | 1.5437 | 1.0457 | 1.48% | 0.7819 | 0.05% |
+| library, newest first | recall alone | 0.5B: 1.0614 alone | fewer | 3B: 0.7823 alone | fewer | 4B: 0.7994 alone | fewer |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 KB | 2.0793 | 1.0726 | -1.06% | 0.7895 | -0.92% | 0.8054 | -0.74% |
+| 256 KB | 1.9514 | 1.0673 | -0.56% | 0.7868 | -0.57% | 0.8029 | -0.43% |
+| 512 KB | 1.8364 | 1.0579 | 0.33% | 0.7826 | -0.04% | 0.7987 | 0.09% |
+| 1 MB | 1.7541 | 1.0526 | 0.83% | 0.7805 | 0.23% | 0.7960 | 0.43% |
+| 2 MB | 1.7115 | 1.0495 | 1.11% | 0.7811 | 0.16% | 0.7950 | 0.55% |
+| 4 MB | 1.6653 | 1.0472 | 1.34% | 0.7813 | 0.13% | 0.7953 | 0.51% |
+| 8 MB | 1.6135 | 1.0467 | 1.39% | 0.7814 | 0.12% | 0.7942 | 0.65% |
+| 16 MB | 1.5803 | 1.0458 | 1.47% | 0.7811 | 0.16% | 0.7949 | 0.57% |
+| 32 MB | 1.5561 | 1.0451 | 1.53% | 0.7809 | 0.18% | 0.7945 | 0.62% |
+| 43.6 MB (all) | 1.5437 | 1.0457 | 1.48% | 0.7819 | 0.05% | 0.7953 | 0.52% |
 
-**What it says.** Beside twenty years of older news, the smaller model reads this year's news
-1.5% better and the larger not at all; a small library costs both a little (the pair learns
+**What it says.** Beside twenty years of older news, the smallest model reads this year's news
+1.5% better, the 4B half a percent and the 3B not at all; a small library costs both a little (the pair learns
 what the node's row is worth as it reads, and pays while it learns). Recall alone still
 gains with every doubling, 0.04 bits a byte, and none of that reaches a model: what older
 news teaches about news, a model has. Wikipedia at 32 MB gave 9.4% and 6.5%.
@@ -2307,7 +2307,7 @@ match.
 
 **So the law is nearness, not size.** A memory pays by what it holds that is near the text
 being read: the same story, the same project, the same page. A device's own programs beside
-a 7B model: 19.1% from a quarter of a megabyte. A project's Rust beside the rest of it: 13 to
+a 7B model: 19.1% from a quarter of a megabyte. A project's Rust beside the rest of it: 12 to
 16% from 5.8 MB, and nothing from 16 MB of others'. The first half of the page being read:
 35%; a second copy of the page: 45%. A dump's scaffolding beside more of it: 20 to 30%.
 Wikipedia's prose beside a quarter of a gigabyte of Wikipedia's prose: nothing. Old news
@@ -2322,18 +2322,18 @@ sixteen articles that each name an earlier article as related news and that none
 names (August 2023 to December 2025, thirteen of them from June 2024 on; 27,142 bytes), beside
 every other article, the newest first. The story so far comes in with the first megabyte.
 
-| library, newest first | recall alone | 0.5B: 1.0263 alone | fewer | 3B: 0.7485 alone | fewer |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 128 KB | 2.0378 | 1.0359 | -0.93% | 0.7489 | -0.06% |
-| 512 KB | 1.7692 | 1.0209 | 0.53% | 0.7443 | 0.57% |
-| 1 MB | 1.6451 | 1.0109 | 1.50% | 0.7411 | 0.99% |
-| 4 MB | 1.5730 | 1.0109 | 1.51% | 0.7422 | 0.84% |
-| 16 MB | 1.4902 | 1.0088 | 1.71% | 0.7425 | 0.80% |
-| 43.6 MB (all) | 1.4441 | 1.0058 | 2.00% | 0.7432 | 0.71% |
+| library, newest first | recall alone | 0.5B: 1.0263 alone | fewer | 3B: 0.7485 alone | fewer | 4B: 0.7411 alone | fewer |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 KB | 2.0378 | 1.0359 | -0.93% | 0.7489 | -0.06% | 0.7474 | -0.85% |
+| 512 KB | 1.7692 | 1.0209 | 0.53% | 0.7443 | 0.57% | 0.7428 | -0.22% |
+| 1 MB | 1.6451 | 1.0109 | 1.50% | 0.7411 | 0.99% | 0.7392 | 0.26% |
+| 4 MB | 1.5730 | 1.0109 | 1.51% | 0.7422 | 0.84% | 0.7390 | 0.28% |
+| 16 MB | 1.4902 | 1.0088 | 1.71% | 0.7425 | 0.80% | 0.7393 | 0.24% |
+| 43.6 MB (all) | 1.4441 | 1.0058 | 2.00% | 0.7432 | 0.71% | 0.7396 | 0.20% |
 
-Half a point more than news of other things: 2.0% and 0.7%, for 1.5% and 0.1%. It comes when
-the story does, and more news after that adds nothing beside the 3B. The best text gains 3 to
-4%. People who write news write each article anew: of these texts' windows of 40 bytes the
+Half a point more than news of other things beside the two older models: 2.0% and 0.7%, for
+1.5% and 0.1%. Beside the 4B it is no more: 0.2%, for 0.5%. It comes when the story does, and
+more news after that adds nothing beside the 3B or the 4B. The best text gains 3 to 4%. People who write news write each article anew: of these texts' windows of 40 bytes the
 library holds 0.7% word for word, stories and all, so a memory of exact runs finds a story's
 names and little else. What a model wants of an earlier article is what it says, and that is
 not a run of bytes.
@@ -2372,19 +2372,19 @@ same dump's pages as prose (no links, templates, tables or XML): sixteen pages o
 tenth held out, 27,213 bytes, beside the pages before that tenth, 586 MB of prose, shelved
 and swept.
 
-| library | recall alone | 0.5B: 1.0066 alone | fewer | 3B: 0.6998 alone | fewer |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 MB | 1.8791 | 1.0140 | -0.74% | 0.7052 | -0.77% |
-| 8 MB | 1.6895 | 1.0076 | -0.10% | 0.7039 | -0.59% |
-| 64 MB | 1.5445 | 0.9969 | 0.97% | 0.7016 | -0.26% |
-| 256 MB | 1.4687 | 0.9913 | 1.52% | 0.7014 | -0.23% |
-| 512 MB | 1.3981 | 0.9598 | 4.65% | 0.6822 | 2.51% |
+| library | recall alone | 0.5B: 1.0066 alone | fewer | 3B: 0.6998 alone | fewer | 4B: 0.6983 alone | fewer |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 MB | 1.8791 | 1.0140 | -0.74% | 0.7052 | -0.77% | 0.7044 | -0.86% |
+| 8 MB | 1.6895 | 1.0076 | -0.10% | 0.7039 | -0.59% | 0.7035 | -0.74% |
+| 64 MB | 1.5445 | 0.9969 | 0.97% | 0.7016 | -0.26% | 0.7004 | -0.29% |
+| 256 MB | 1.4687 | 0.9913 | 1.52% | 0.7014 | -0.23% | 0.7002 | -0.27% |
+| 512 MB | 1.3981 | 0.9598 | 4.65% | 0.6822 | 2.51% | 0.6804 | 2.57% |
 
-A quarter of a gigabyte of an encyclopedia's prose is worth nothing beside a 3B reading
+A quarter of a gigabyte of an encyclopedia's prose is worth nothing beside a 3B or a 4B reading
 another page of it, and a point and a half beside a 0.5B. The last row is one page again: the
 library holds 53% of one text's windows of 40 bytes word for word (a second page of the same
-words under another title, which the last doubling brings in), and that text gains 46% and
-44%; the other fifteen come to nothing beside the 3B. So the 9% to 14% of "The law" was the
+words under another title, which the last doubling brings in), and that text gains 46%, 44%
+and 45%; the other fifteen come to nothing beside the 3B and the 4B. So the 9% to 14% of "The law" was the
 dump's markup and scaffolding, and what a library of prose adds to a model that reads prose is
 a copy, when it holds one.
 
