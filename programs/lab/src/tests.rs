@@ -475,3 +475,51 @@ fn the_corpus_id_is_what_it_holds_not_where() {
     assert!(!rows.contains('#') && !rows.contains("moved.rs") && rows.starts_with("hash\tshape"));
     assert_eq!(rows.lines().count(), 2);
 }
+
+#[test]
+fn news_is_read_as_a_person_reads_it() {
+    let wiki = concat!(
+        "{{date|March 11, 2026}}\n",
+        "[[File:A.jpg|thumb|A [[w:Cat|cat]].]]\n",
+        "The '''{{w|United States|American}}''' president<ref name=\"a\">x</ref> met ",
+        "[[Foo|the envoy]] in [[Paris]] <!-- hidden -->on Tuesday.\n\n",
+        "* one\n* two [http://example.org an example]<ref name=\"a\" />\n\n",
+        "{{haveyoursay}}\n== Sources ==\n*{{source|url=http://x}}\n[[Category:Politics]]\n",
+    );
+    assert_eq!(
+        crate::news::prose(wiki),
+        "March 11, 2026\n\nThe American president met the envoy in Paris on Tuesday.\n\n\
+         one\ntwo an example\n"
+    );
+    // A template in a link, a link in a template, a table, another language's page.
+    let wiki =
+        "{|\n|a\n|}\n{{w|Rome}} and [[w:Oslo]]; {{x|[[a|b]]|c}}[[fr:Rome]]<br />[[US: a vote]]\n";
+    assert_eq!(crate::news::prose(wiki), "Rome and Oslo;\nUS: a vote\n");
+}
+
+#[test]
+fn news_is_the_dated_articles_of_a_dump() {
+    let page = |id: u32, ns: u32, title: &str, text: &str| {
+        format!(
+            "<page>\n<title>{title}</title>\n<ns>{ns}</ns>\n<id>{id}</id>\n<revision>\n\
+             <id>999</id>\n<text bytes=\"1\" xml:space=\"preserve\">{text}</text>\n</revision>\n\
+             </page>\n"
+        )
+    };
+    let xml = [
+        page(1, 0, "One", "{{date|May 3, 2005}}\nA &amp;amp; B &lt;br&gt; said.\n"),
+        page(2, 10, "Template:X", "{{date|May 3, 2005}} no"),
+        page(3, 0, "No date", "plain"),
+        "<page><title>R</title><ns>0</ns><id>4</id><redirect title=\"One\" /><revision>\
+         <text bytes=\"1\">#REDIRECT [[One]] {{date|x}}</text></revision></page>"
+            .into(),
+        "<page><title>E</title><ns>0</ns><id>6</id><revision><text bytes=\"0\" /></revision></page>"
+            .into(),
+        page(5, 0, "Two", "{{Date|June 1, 2026}}\nNew."),
+    ]
+    .concat();
+    let all = crate::news::articles(&xml);
+    assert_eq!(all.iter().map(|a| (a.id, a.year)).collect::<Vec<_>>(), [(1, 2005), (5, 2026)]);
+    assert_eq!(all[0].text, "One\n\nMay 3, 2005\nA & B\nsaid.\n");
+    assert_eq!((all[1].title.as_str(), all[1].date.as_str()), ("Two", "June 1, 2026"));
+}

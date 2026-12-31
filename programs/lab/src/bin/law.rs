@@ -9,6 +9,12 @@
 //! to a line's end, and writes them as `OUT/judge-NN.txt`, as `served lists` reads them. A
 //! library is only ever what lies before FROM.
 //!
+//! `law news DUMP OUT TEXTS BYTES [YEAR]`: the other half, text newer than a model. DUMP is a
+//! wiki's dump of news ([`lab::news`]). The last TEXTS articles of BYTES bytes or more (dated in
+//! YEAR or before, when said) are held out, each from its headline to the end of the line that
+//! byte BYTES is on (`OUT/held/judge-NN.txt`), and every article made before the first of them
+//! is the library, the newest first (`OUT/library.txt`): its first bytes are the latest news.
+//!
 //! `law read CORPUS HELD THREADS SIZE... [-- NAME LISTS]...`: for each SIZE (bytes, or with K, M
 //! or G), the library is CORPUS's first SIZE bytes, held by recall in shards sorted on THREADS
 //! threads. Each text of HELD is read by recall alone; and, for each model NAME whose readings
@@ -18,6 +24,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::rc::Rc;
@@ -80,6 +87,96 @@ fn held(
         println!("{}: {} bytes from byte {}", file.display(), text.len(), at + begin as u64);
     }
     println!("a library is what lies before byte {from}");
+    Ok(())
+}
+
+/// Of each text's windows of `k` bytes, the hundredths that `library` holds word for word: how
+/// much of a text is copied, which a library's worth should not rest on.
+fn copied(texts: &[&str], library: &[u8], k: usize) -> Vec<f64> {
+    let mut seen: HashMap<&[u8], Vec<(usize, usize)>> = HashMap::new();
+    for (t, text) in texts.iter().enumerate() {
+        for (i, w) in text.as_bytes().windows(k).enumerate() {
+            seen.entry(w).or_default().push((t, i));
+        }
+    }
+    let mut found: Vec<Vec<bool>> =
+        texts.iter().map(|t| vec![false; (t.len() + 1).saturating_sub(k)]).collect();
+    for w in library.windows(k) {
+        for &(t, i) in seen.get(w).map_or(&[][..], |at| at) {
+            found[t][i] = true;
+        }
+    }
+    let share = |f: &Vec<bool>| 100.0 * f.iter().filter(|x| **x).count() as f64;
+    found.iter().map(|f| share(f) / f.len().max(1) as f64).collect()
+}
+
+/// A window this long, found word for word, is a copy and no turn of phrase.
+const COPY: usize = 40;
+
+fn news(
+    dump: &str,
+    out: &str,
+    texts: usize,
+    bytes: usize,
+    year: Option<u32>,
+) -> Result<(), String> {
+    let said = |e: std::io::Error| e.to_string();
+    let xml = std::fs::read(dump).map_err(said)?;
+    let mut all = lab::news::articles(&String::from_utf8_lossy(&xml));
+    drop(xml);
+    all.sort_by_key(|a| a.id);
+    let fits = |a: &&lab::news::Article| a.text.len() >= bytes && year.is_none_or(|y| a.year <= y);
+    let mut held: Vec<&lab::news::Article> = all.iter().rev().filter(fits).take(texts).collect();
+    held.reverse();
+    let first = held.first().ok_or("no article is that long")?.id;
+    let mut library = String::new();
+    let mut reach = Vec::new();
+    for a in all.iter().rev().filter(|a| a.id < first) {
+        reach.push((library.len(), a.date.as_str()));
+        library.push_str(&a.text);
+        library.push('\n');
+    }
+    // From its headline to the end of the line that byte `bytes` is on.
+    let cut = |text: &'_ str| -> usize {
+        let at = (0..=bytes.min(text.len())).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+        text[at..].find('\n').map_or(text.len(), |p| at + p + 1)
+    };
+    let cuts: Vec<&str> = held.iter().map(|a| &a.text[..cut(&a.text)]).collect();
+    let shares = copied(&cuts, library.as_bytes(), COPY);
+    let dir = Path::new(out).join("held");
+    std::fs::create_dir_all(&dir).map_err(said)?;
+    for (i, ((a, text), share)) in held.iter().zip(&cuts).zip(&shares).enumerate() {
+        std::fs::write(dir.join(format!("judge-{i:02}.txt")), text).map_err(said)?;
+        println!(
+            "judge-{i:02}.txt: {} bytes, {share:.1}% copied, page {}, {}: {}",
+            text.len(),
+            a.id,
+            a.date,
+            a.title
+        );
+    }
+    std::fs::write(Path::new(out).join("library.txt"), &library).map_err(said)?;
+    let (sum, n) = (cuts.iter().map(|t| t.len()).sum::<usize>(), reach.len());
+    println!(
+        "{} texts held out, {sum} bytes; of their windows of {COPY} bytes the library",
+        cuts.len()
+    );
+    println!("holds {:.1}% word for word", shares.iter().sum::<f64>() / shares.len().max(1) as f64);
+    println!(
+        "the library: {n} articles made before them, {} bytes, the newest first",
+        library.len()
+    );
+    let mut size = 1 << 18;
+    while size < 2 * library.len() {
+        let last = reach.iter().take_while(|r| r.0 < size).last();
+        let held = reach.iter().take_while(|r| r.0 < size).count();
+        println!(
+            "  its first {:>6} KB: {held} articles, back to {}",
+            size.min(library.len()) >> 10,
+            last.map_or("", |r| r.1)
+        );
+        size *= 2;
+    }
     Ok(())
 }
 
@@ -217,6 +314,12 @@ fn main() {
             }
             _ => Err("TEXTS and BYTES are numbers".into()),
         },
+        (Some("news"), Some(dump), Some(out)) => match (number(3), number(4)) {
+            (Some(texts), Some(bytes)) => {
+                news(dump, out, texts, bytes, word(5).and_then(|w| w.parse().ok()))
+            }
+            _ => Err("TEXTS and BYTES are numbers".into()),
+        },
         (Some("read"), Some(corpus), Some(held)) => {
             let rest = a.get(4..).unwrap_or_default();
             let cut = rest.iter().position(|w| w == "--").unwrap_or(rest.len());
@@ -233,6 +336,7 @@ fn main() {
             }
         }
         _ => Err("usage: law held CORPUS OUT TEXTS BYTES [FROM] | \
+                  law news DUMP OUT TEXTS BYTES [YEAR] | \
                   law read CORPUS HELD THREADS SIZE... [-- NAME LISTS]..."
             .into()),
     };
