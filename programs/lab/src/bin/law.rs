@@ -66,7 +66,7 @@
 //! the two could reach at most. A text of `HELD/../before` is read
 //! by recall first, as the model was shown it. A model whose lists were made with pages shown
 //! is a model here: its row is what showing does, and its pair's what showing and recall do
-//! together. With `each`, a line a text and model: which lines the model and the two got.
+//! together. With `each`, a line a text and model: which lines four of the ways got (`EACH`).
 
 #![forbid(unsafe_code)]
 
@@ -860,7 +860,10 @@ type Reading = Option<(Text, Lists, f64)>;
 /// Tokens the model gave under this share of its likeliest's chance are not gone by.
 const LEAST: f64 = 1e-3;
 
-/// `law wrote`: the tokens and lines each way of writing gets right.
+/// The ways `law wrote ... each` tells line by line.
+const EACH: [&str; 4] = ["model", "pair, stops too", "model, by bytes", "the surer one's"];
+
+/// `law wrote`: the bytes, tokens and lines each way of writing gets right.
 fn wrote(
     corpus: &str,
     held: &str,
@@ -956,19 +959,21 @@ fn wrote(
                     std::iter::once(0).chain(ends.clone()).zip(ends).collect();
                 let lines = stretches(&t.bytes, |b| b != b'\n');
                 let bytes: Vec<(usize, usize)> = (0..hit.len()).map(|i| (i, i + 1)).collect();
-                let (mut alone, mut two) = (String::new(), String::new());
+                let mut lined = vec![String::new(); EACH.len()];
                 for (kind, parts) in [&bytes, &tokens, &lines].into_iter().enumerate() {
                     for &(from, to) in parts {
                         of[kind] += 1;
                         let all = |w: usize| hit[from..to].iter().all(|h| h.0[w]);
                         (0..WAYS.len()).for_each(|w| right[kind][w] += usize::from(all(w)));
                         if kind == 2 {
-                            alone.push(if all(0) { '1' } else { '0' });
-                            two.push(if all(3) { '1' } else { '0' });
+                            for (l, way) in lined.iter_mut().zip(EACH) {
+                                let w = WAYS.iter().position(|x| *x == way).unwrap_or(0);
+                                l.push(if all(w) { '1' } else { '0' });
+                            }
                         }
                     }
                 }
-                said.push_str(&format!("      {} {name} {alone} {two}\n", texts[j].0));
+                said.push_str(&format!("      {} {name} {}\n", texts[j].0, lined.join(" ")));
                 let rows = |at: usize, row: &mut [f64]| {
                     row.copy_from_slice(&t.rows[at * recall::BYTES..][..recall::BYTES]);
                 };
