@@ -2056,6 +2056,57 @@ plan"). One question at a time, each step shown before the next is begun, no dep
    - **Phones.** A phone joins as a tab and works while its screen is on: no wake lock is
      asked for yet, and none of this has been tried on one.
 
+8. **The library: the model is a memory** (the direction, 2026-12-30; step 1 is next).
+   compusophy, after the GPU's first step: "classic io bottlenecks ... not creative enough ...
+   our vision is the utmost importance, not the next small win - direction is very important".
+   Training weights needs what a swarm lacks: fast links, one large memory, every device in
+   step. So the question is not how a swarm trains faster, it is what model only a swarm can
+   be. Weights are how one machine remembers; a swarm remembers by holding: text on every
+   disk, indexed, answering what came after this, anywhere. It is what the loom already does
+   in the small: recall (beside a 7B model, 19.1% fewer bits), the looks' counts, the public
+   tape (386 KB), the weave. What grows is the library, and who may ask it.
+   Why it is a swarm's own: counts add, in any order, with nothing to agree on; every device
+   adds what it holds (the oldest laptop here has the most free disk, another a terabyte
+   beside its system); adding text is learning and taking it out is unlearning; an answer
+   over public text is the same bytes on any device that holds the text, so it is a receipt,
+   and the bits it saved are its giver's credit; and shards spread as a torrent's pieces do,
+   each device holding what is rare near it. A GPU holds its part of the memory for good and
+   only the question crosses to it: the round trip of item 7 is gone by design. Small models
+   stay on each device, a strong one beside where a device holds one, and the memory is one
+   more row of every weave. The steps, each with what it must show before the next:
+   1. **The law.** On one laptop: what a model reads held-out text in, alone and beside a
+      library of 1 MB, then 4, 16 ... to 1 GB, for a small model and for a strong one, on
+      text the models saw in training and on text newer than they are. If each doubling of
+      the library still saves bits at the large end, the rest follows; if the line goes flat,
+      that is written down and the direction is thought again. What may spoil it is known:
+      public text is what large models were trained on, so the gain may live with the small
+      models and the new text.
+   2. **The shelf.** One device holding a library: recall's index holds 15 MB today, in
+      memory. A shelf is many of them, by the shard, on disk (in a tab, the browser's own
+      store), each shard named by its bytes; a lookup asks every shard and adds. The same
+      bits on every device.
+   3. **The ask.** A device asks a linked device what followed, and mixes the answer by a
+      weight it learns, as it does its own rows. By the batch when it reads; several steps
+      deep when it writes, so that a slow link is not asked once a byte. Two laptops first.
+   4. **The spread.** Shards cross links rarest first, into the room each owner gives. No
+      device is told what to hold; the library outlives any of them.
+   5. **The receipt.** An answer is checked by another holder of the same shard, and a
+      device's credit is the bits its answers saved, checked so. The colony's credit, which
+      was forgeable (the audit of 2026-12-28), rests on this.
+   6. **Nearness.** What exact runs miss (the same meaning in other words): each device's GPU
+      holds vectors of its shards and answers what is near a question, through `/dev/gpu`
+      grown to keep what it was given.
+   7. **Asking in private.** Reading one's own text beside the library without saying what
+      one reads: whole buckets fetched, or held here. Until then only public questions cross
+      a stranger's link.
+   8. **The node that is only a shelf** (item 5): an old machine with a large disk boots into
+      it.
+   9. **For people.** The Assistant and Studio answer by a small local model beside the
+      colony's memory and say which texts they stood on; the open loom's one figure is the
+      library's.
+   What a library may hold: text that is free to hold. The public domain, and what people
+   gave on purpose (the tape's rule). Never a person's own files.
+
 What was here before the plan, some of it built since:
 
 - **The team** (above): two models repairing first, at no cloud cost; then escalation, the

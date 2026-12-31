@@ -31,7 +31,10 @@ bits, and strangers are told only what a second node keeps that is given public 
 tape, where a node keeps a text only if it reads like what every device has, and what its
 dice find). The model is device agnostic, learns without end and is scale invariant: any
 number of devices of any kind join, and each gives both its CPU and its GPU (through WebGL2,
-which every device has; never WebGPU alone). Circle packing is done and was never the goal: the goal is the model.
+which every device has; never WebGPU alone). Its direction (DESIGN.md, "What is next", 8):
+the model is a memory, not weights. What grows without bound is the library, public text on
+every disk, indexed, whose counts add; small models and a strong one beside are rows of its
+weave. Circle packing is done and was never the goal: the goal is the model.
 Experiments run on the weak devices (the laptop, old
 machines); compusophy's PC only verifies, briefly, never the whole card, never overnight.
 Later it boots by itself on x86: an extremely minimal OS that makes old
