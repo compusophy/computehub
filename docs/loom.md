@@ -2530,7 +2530,8 @@ Every finding below repeats there: the product writes no more lines (13 gained, 
 the surer one mends bytes (14.5 wrong in a hundred to 12.2) and not lines; the last rule
 adds lines (25 gained, 1 lost), in the near copies (24.0% to 47.9%) and nowhere else (26.8%
 to 26.9%); and the nearest pieces shown save 3.0% of the model's bits and no lines (24.5%
-for 24.4%).
+for 24.4%), while pieces drawn blindly save no bits (0.5% more) and cost lines (22.6%: 11
+gained, 25 lost).
 
 **What it says.**
 
@@ -2578,7 +2579,8 @@ for 24.4%).
   of a page than counts do. But a page costs the model a pass a token and its window ends,
   and counts have neither limit: the whole project counted saves 14.1% with nothing shown
   and 15.1% with both (the next section says how little of it need be fetched). Blind
-  pieces cost lines (4 gained, 21 lost): what is shown and is not near is in the way.
+  pieces cost lines (4 gained, 21 lost; beside the 3B 11 gained, 25 lost): what is shown
+  and is not near is in the way.
 
 **So use obeys the law, more sharply than bits do.** A project's own names and ways lower
 the bits by 12 to 16% and write nothing. A near copy writes lines. What a memory is for,
