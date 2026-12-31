@@ -14,6 +14,8 @@
 //! the line's first word, the word's length, the kind of the last byte). The weights move down
 //! the slope of the bits each byte cost, each by its own step (AdaGrad).
 
+use std::collections::BTreeMap;
+
 use weave::fx;
 
 use crate::index::{Here, Index, Low, Src};
@@ -311,16 +313,15 @@ pub struct Ask<'a> {
 /// length, which is less).
 const TABLE: u16 = 1024;
 
-/// What was told of one text: at each place, how long the longest run held is, and what
-/// followed each run of three bytes or more and each sight of the tables looked at there.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// What was told of one text: at each place, how long the longest run held is, and which
+/// list followed each run of three bytes or more and each sight of the tables looked at there.
+#[derive(Clone, Debug, Default)]
 struct Leaf {
     deep: Vec<u16>,
     /// Where each place's entries end in `what`; an entry is a run's length (or [`TABLE`] and a
-    /// sight's number) and where what followed it ends in `pairs`.
+    /// sight's number) and the number of the list that followed it.
     ends: Vec<u32>,
     what: Vec<(u16, u32)>,
-    pairs: Vec<(u8, u32)>,
 }
 
 impl Leaf {
@@ -333,45 +334,53 @@ impl Leaf {
         }
     }
 
-    /// What followed entry `e`.
-    fn of(&self, e: usize) -> &[(u8, u32)] {
-        let from = e.checked_sub(1).and_then(|p| self.what.get(p)).map_or(0, |w| w.1 as usize);
-        let to = self.what.get(e).map_or(from, |w| w.1 as usize);
+    /// The entry `e`, if it is one of the entries up to `end`.
+    fn entry(&self, e: usize, end: usize) -> Option<(u16, u32)> {
+        self.what.get(e).filter(|_| e < end).copied()
+    }
+
+    /// The list that followed `what` at place `at`.
+    fn list(&self, at: usize, what: u16) -> Option<u32> {
+        let (from, to) = self.span(at);
+        self.what.get(from..to)?.iter().find(|w| w.0 == what).map(|w| w.1)
+    }
+}
+
+/// Lists of what followed, each byte with how often, in the bytes' order: each list said once,
+/// however many places it followed at (the same few bytes come again and again in a text).
+#[derive(Clone, Debug, Default)]
+struct Lists {
+    /// Where each list ends in `pairs`.
+    ends: Vec<u32>,
+    pairs: Vec<(u8, u32)>,
+}
+
+impl Lists {
+    fn get(&self, id: u32) -> &[(u8, u32)] {
+        let id = id as usize;
+        let from = id.checked_sub(1).and_then(|p| self.ends.get(p)).map_or(0, |e| *e as usize);
+        let to = self.ends.get(id).map_or(from, |e| *e as usize);
         self.pairs.get(from..to).unwrap_or_default()
     }
 
-    /// What followed `what` at place `at`.
-    fn pairs(&self, at: usize, what: u16) -> &[(u8, u32)] {
-        let (from, to) = self.span(at);
-        let found = (from..to).find(|e| self.what.get(*e).is_some_and(|w| w.0 == what));
-        found.map_or(&[], |e| self.of(e))
+    /// What is in `pairs` from `from` on is a list: its number.
+    fn close(&mut self) -> u32 {
+        self.ends.push(self.pairs.len() as u32);
+        (self.ends.len() - 1) as u32
     }
 
-    /// With what `other` says of the same text.
-    fn with(&self, other: &Leaf) -> Leaf {
-        let (mut out, mut room) = (Leaf::default(), Vec::new());
-        for at in 0..self.deep.len().max(other.deep.len()) {
-            let deep = |l: &Leaf| l.deep.get(at).copied().unwrap_or(0);
-            out.deep.push(deep(self).max(deep(other)));
-            let ((mut a, a_end), (mut b, b_end)) = (self.span(at), other.span(at));
-            loop {
-                let x = self.what.get(a).filter(|_| a < a_end).map(|w| w.0);
-                let y = other.what.get(b).filter(|_| b < b_end).map(|w| w.0);
-                let Some(what) = x.into_iter().chain(y).min() else { break };
-                let from = out.pairs.len();
-                if x == Some(what) {
-                    out.pairs.extend_from_slice(self.of(a));
-                    a += 1;
-                }
-                if y == Some(what) {
-                    join(&mut out.pairs, from, other.of(b), &mut room);
-                    b += 1;
-                }
-                out.what.push((what, out.pairs.len() as u32));
-            }
-            out.ends.push(out.what.len() as u32);
+    /// `list`'s number among these: a list said before is not said again (`seen`: the lists'
+    /// numbers by a hash of each).
+    fn said(&mut self, seen: &mut BTreeMap<u64, Vec<u32>>, list: &[(u8, u32)]) -> u32 {
+        let pair = |h, p: &(u8, u32)| mix(h, u64::from(p.0) << 32 | u64::from(p.1));
+        let ids = seen.entry(list.iter().fold(list.len() as u64, pair)).or_default();
+        if let Some(id) = ids.iter().find(|id| self.get(**id) == list) {
+            return *id;
         }
-        out
+        self.pairs.extend_from_slice(list);
+        let id = self.close();
+        ids.push(id);
+        id
     }
 }
 
@@ -380,15 +389,43 @@ impl Leaf {
 /// signs, and how often it holds each byte, in how many chunks. What two parts say of the same
 /// texts adds ([`Told::add`]), in any order: a library is asked shard by shard, or device by
 /// device, and is never held at once ([`Held::beside`]).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct Told {
     low: Low,
+    lists: Lists,
     texts: Vec<Leaf>,
     c0: Vec<u64>,
     chunks: u64,
 }
 
+/// The same told, whatever the order its lists are kept in.
+impl PartialEq for Told {
+    fn eq(&self, other: &Told) -> bool {
+        let same = |a: &Leaf, b: &Leaf| {
+            let list = |x: &(u16, u32), y: &(u16, u32)| {
+                x.0 == y.0 && self.lists.get(x.1) == other.lists.get(y.1)
+            };
+            (&a.deep, &a.ends, a.what.len()) == (&b.deep, &b.ends, b.what.len())
+                && a.what.iter().zip(&b.what).all(|(x, y)| list(x, y))
+        };
+        (&self.low, &self.c0, self.chunks) == (&other.low, &other.c0, other.chunks)
+            && self.texts.len() == other.texts.len()
+            && self.texts.iter().zip(&other.texts).all(|(a, b)| same(a, b))
+    }
+}
+
 impl Told {
+    /// What followed `what` at place `at` of text `j`.
+    fn pairs(&self, j: usize, at: usize, what: u16) -> &[(u8, u32)] {
+        let id = self.texts.get(j).and_then(|l| l.list(at, what));
+        id.map_or(&[], |id| self.lists.get(id))
+    }
+
+    /// How long the longest run held before place `at` of text `j` is.
+    fn deep(&self, j: usize, at: usize) -> usize {
+        self.texts.get(j).and_then(|l| l.deep.get(at)).map_or(0, |d| usize::from(*d))
+    }
+
     /// With what `other`, another part, says of the same texts: the counts added (they stop at
     /// four thousand million), the longest run the longer.
     pub fn add(&mut self, other: &Told) {
@@ -398,19 +435,43 @@ impl Told {
             *c = c.saturating_add(*o);
         }
         self.chunks = self.chunks.saturating_add(other.chunks);
-        if self.texts.len() < other.texts.len() {
-            self.texts.resize_with(other.texts.len(), Leaf::default);
+        // Two lists are added once, wherever the two followed together.
+        const NONE: u32 = u32::MAX;
+        let (mut lists, mut made) = (Lists::default(), BTreeMap::<(u32, u32), u32>::new());
+        let (mut texts, mut room, none) = (Vec::new(), Vec::new(), Leaf::default());
+        for j in 0..self.texts.len().max(other.texts.len()) {
+            let (a, b) = (self.texts.get(j).unwrap_or(&none), other.texts.get(j).unwrap_or(&none));
+            let mut leaf = Leaf::default();
+            for at in 0..a.deep.len().max(b.deep.len()) {
+                let deep = |l: &Leaf| l.deep.get(at).copied().unwrap_or(0);
+                leaf.deep.push(deep(a).max(deep(b)));
+                let ((mut i, i_end), (mut k, k_end)) = (a.span(at), b.span(at));
+                loop {
+                    let (x, y) = (a.entry(i, i_end), b.entry(k, k_end));
+                    let Some(what) = x.iter().chain(&y).map(|w| w.0).min() else { break };
+                    let ours = x.filter(|w| w.0 == what).map_or(NONE, |w| w.1);
+                    let theirs = y.filter(|w| w.0 == what).map_or(NONE, |w| w.1);
+                    (i, k) = (i + usize::from(ours != NONE), k + usize::from(theirs != NONE));
+                    let id = *made.entry((ours, theirs)).or_insert_with(|| {
+                        let from = lists.pairs.len();
+                        lists.pairs.extend_from_slice(self.lists.get(ours));
+                        join(&mut lists.pairs, from, other.lists.get(theirs), &mut room);
+                        lists.close()
+                    });
+                    leaf.what.push((what, id));
+                }
+                leaf.ends.push(leaf.what.len() as u32);
+            }
+            texts.push(leaf);
         }
-        for (mine, theirs) in self.texts.iter_mut().zip(&other.texts) {
-            *mine = mine.with(theirs);
-        }
+        (self.texts, self.lists) = (texts, lists);
     }
 
     /// The bytes it takes, about.
     pub fn bytes(&self) -> usize {
-        let leaf =
-            |l: &Leaf| 2 * l.deep.len() + 4 * l.ends.len() + 8 * (l.what.len() + l.pairs.len());
-        self.low.bytes() + self.texts.iter().map(leaf).sum::<usize>() + 8 * self.c0.len()
+        let leaf = |l: &Leaf| 2 * l.deep.len() + 4 * l.ends.len() + 8 * l.what.len();
+        let lists = 4 * self.lists.ends.len() + 8 * self.lists.pairs.len();
+        self.low.bytes() + lists + self.texts.iter().map(leaf).sum::<usize>() + 8 * self.c0.len()
     }
 }
 
@@ -496,7 +557,8 @@ pub fn tell(ix: &Index, asks: &[Ask]) -> Told {
         some(&mut tape, chunk, true);
         told.chunks += 1;
     }
-    let (mut here, mut depths) = (Here::default(), Vec::new());
+    let (mut here, mut depths, mut list) = (Here::default(), Vec::new(), Vec::new());
+    let mut seen = BTreeMap::new();
     for ask in asks {
         let own = ask.own.filter(|i| *i < ix.chunks() && ix.chunk(*i) == ask.text);
         match own {
@@ -521,18 +583,18 @@ pub fn tell(ix: &Index, asks: &[Ask]) -> Told {
             depths.sort_unstable();
             depths.dedup();
             for &d in depths.iter().filter(|d| (3..=deep).contains(*d)) {
-                let from = leaf.pairs.len();
-                here.hist(ix, d, Src::Tape, &mut leaf.pairs);
-                if leaf.pairs.len() > from {
-                    leaf.what.push((d as u16, leaf.pairs.len() as u32));
+                list.clear();
+                here.hist(ix, d, Src::Tape, &mut list);
+                if !list.is_empty() {
+                    leaf.what.push((d as u16, told.lists.said(&mut seen, &list)));
                 }
             }
             for (i, k) in KINDS.iter().enumerate().filter(|(_, k)| scan.word_len <= k.upto) {
                 if let What::Table(t, true) = k.what {
-                    let from = leaf.pairs.len();
-                    tape.pairs(key(sight(&scan, t, ask.text)), &mut leaf.pairs);
-                    if leaf.pairs.len() > from {
-                        leaf.what.push((TABLE + i as u16, leaf.pairs.len() as u32));
+                    list.clear();
+                    tape.pairs(key(sight(&scan, t, ask.text)), &mut list);
+                    if !list.is_empty() {
+                        leaf.what.push((TABLE + i as u16, told.lists.said(&mut seen, &list)));
                     }
                 }
             }
@@ -949,13 +1011,13 @@ impl Reader {
         if d <= told {
             // With what the rest of the library holds after this run.
             let at = self.text.len();
-            let more = match (held.told.as_ref(), self.told(held).0, d <= 2) {
-                (Some(told), _, true) => {
+            let more = match (self.told(held).0, d <= 2) {
+                (Some((told, _)), true) => {
                     self.spare.clear();
                     told.low.hist(&self.text, at, d, &mut self.spare);
                     &self.spare[..]
                 }
-                (_, Some(leaf), false) => leaf.pairs(at, d as u16),
+                (Some((told, j)), false) => told.pairs(j, at, d as u16),
                 _ => &[],
             };
             n = n.saturating_add(join(&mut self.lists, from, more, &mut self.room));
@@ -967,10 +1029,9 @@ impl Reader {
 
     /// What the rest of a library said of the text being read, if anything, and how long the
     /// longest run it holds before this place is.
-    fn told<'a>(&self, held: &'a Held) -> (Option<&'a Leaf>, usize) {
-        let leaf = held.told.as_ref().zip(self.of).and_then(|(t, j)| t.texts.get(j));
-        let deep = leaf.and_then(|l| l.deep.get(self.text.len()));
-        (leaf, deep.map_or(0, |d| usize::from(*d)))
+    fn told<'a>(&self, held: &'a Held) -> (Option<(&'a Told, usize)>, usize) {
+        let told = held.told.as_ref().zip(self.of);
+        (told, told.map_or(0, |(t, j)| t.deep(j, self.text.len())))
     }
 
     /// What followed the sight `key` (sight `i`'s) in its table, onto the lists: over all held
@@ -986,8 +1047,8 @@ impl Reader {
             n += self.more.pairs(key, &mut self.spare);
             join(&mut self.lists, from, &self.spare, &mut self.room);
         }
-        if let Some(leaf) = self.told(held).0 {
-            let more = leaf.pairs(self.text.len(), TABLE + i as u16);
+        if let Some((told, j)) = self.told(held).0 {
+            let more = told.pairs(j, self.text.len(), TABLE + i as u16);
             n = n.saturating_add(join(&mut self.lists, from, more, &mut self.room));
         }
         n
