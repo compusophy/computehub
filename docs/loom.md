@@ -2181,3 +2181,55 @@ tie could keep another card than a tab would. It is now `weave::fx::log2` in bot
 recall to their own floats holds the mix too. Every test of the loom reads as before. What
 still turns on the platform is a small network's forward pass (exp, tanh), which only a
 device's own node keeps.
+
+## The law: what a library is worth as it grows (2026-12-30)
+
+The direction (DESIGN.md, "What is next", 8) is that a colony's model is a memory: text on
+every disk, indexed, whose counts add. It stands on one question, asked here before anything
+is built on it: does a larger library keep paying, beside a model?
+
+**The text.** enwik9: the first billion bytes of an English Wikipedia of 2006, the usual text
+for bits a byte. Eight texts are held out, 17,655 bytes in all, each from a line's start to a
+line's end, spread over its last tenth. A library is its first 1 MB, then 2, 4 ... 512: it
+never holds what is read.
+
+**The readers.** Recall alone (`programs/recall`): all the library holds, in shards whose
+counts add, and the text so far, as a node's reading uses it. A model alone: its own chance of
+each token that came, through a llama-server (`served lists`, `served looks`). And the pair
+(`loom::pair`): the model's chances of each byte multiplied with recall's, by weights learned
+as they read, as a tab reads beside a model. `lab`'s `law` does all three. On a laptop of 2014
+(four cores, 16 GB), on its CPU.
+
+| library | recall alone | Qwen2.5-Coder 0.5B: 1.1222 alone | fewer | Qwen2.5 3B: 0.7949 alone | fewer |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 MB | 1.7509 | 1.0730 | 4.39% | 0.7718 | 2.90% |
+| 2 MB | 1.6709 | 1.0638 | 5.20% | 0.7677 | 3.42% |
+| 4 MB | 1.6009 | 1.0539 | 6.09% | 0.7602 | 4.37% |
+| 8 MB | 1.5278 | 1.0365 | 7.63% | 0.7509 | 5.53% |
+| 16 MB | 1.4784 | 1.0280 | 8.39% | 0.7479 | 5.91% |
+| 32 MB | 1.4277 | 1.0169 | 9.38% | 0.7436 | 6.45% |
+| 64 MB | 1.3754 | 1.0054 | 10.40% | 0.7393 | 6.99% |
+| 128 MB | 1.3455 | 0.9983 | 11.04% | 0.7362 | 7.38% |
+| 256 MB | 1.2860 | 0.9821 | 12.48% | 0.7299 | 8.18% |
+| 512 MB | 1.2374 | 0.9659 | 13.93% | 0.7239 | 8.93% |
+
+Bits a byte; "fewer" is how many fewer bits the pair spends than the model alone.
+
+**What it says.** The line does not go flat. Over nine doublings recall alone loses 0.057 bits
+a byte a doubling, and 0.049 at the last. Beside the smaller model each doubling is worth one
+point more (1.06 on average, 1.45 at the last); beside the larger, two thirds of a point
+(0.67, and 0.75 at the last). The last doublings pay as well as the first.
+
+**What it does not say.**
+- This is the hard case, and it shows: both models were trained on Wikipedia. Beside a 7B
+  model that had seen nothing of the text, a node holding a quarter of a megabyte saved 19.1%
+  ("Recall", above); here half a gigabyte saves 8.9% beside a 3B. Text newer than the models,
+  or that only a device holds, is not measured here yet.
+- A stronger model takes less from the library. What a 4B and a 9B take is being measured.
+- A small model with the library is not the larger model: 0.966 bits a byte against the 3B's
+  0.795 alone. At the last doubling's rate it would take about ten more, most of a terabyte,
+  and nothing here says the rate holds that far.
+- Eight texts are few. Each figure is one reading of the same 17,655 bytes: the trend over
+  ten sizes is the finding, not any one size's second decimal.
+- Recall takes about ten bytes of memory a byte held, so 512 MB is what this laptop's memory
+  holds: past it a library must be on disk, and on more than one device.

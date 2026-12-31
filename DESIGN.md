@@ -2080,11 +2080,14 @@ plan"). One question at a time, each step shown before the next is begun, no dep
       the library still saves bits at the large end, the rest follows; if the line goes flat,
       that is written down and the direction is thought again. What may spoil it is known:
       public text is what large models were trained on, so the gain may live with the small
-      models and the new text. Under way: `lab`'s `law` cuts held-out texts from the last
-      tenth of enwik9 (the first billion bytes of an English Wikipedia, the usual measure of
-      bits a byte) and reads them beside libraries cut from its start. Recall alone, on a
-      laptop, eight texts, 17,655 bytes: 1.751 bits a byte beside 1 MB, then 1.671, 1.601,
-      1.528 and 1.478 beside 16 MB.
+      models and the new text. Measured 2026-12-30 on the hard half (`docs/loom.md`, "The
+      law"): eight texts from the last tenth of enwik9, read on a laptop beside libraries cut
+      from its start. Recall alone: 1.751 bits a byte beside 1 MB, 1.237 beside 512 MB. Beside
+      a 0.5B model the pair spends 4.4% fewer bits than the model with 1 MB and 13.9% with
+      512; beside a 3B, 2.9% and 8.9%. A point a doubling for the smaller model, two thirds
+      for the larger, and the last doublings pay as well as the first: the line does not go
+      flat. Both models were trained on this text. Still to measure: stronger models (running),
+      and text newer than the models, where a memory should be worth most.
    2. **The shelf.** One device holding a library: recall's index held 15 MB, in memory.
       Begun 2026-12-30 for step 1's sake: the index is now as many shards as the text takes,
       each sorted by itself, and what followed a run is each shard's count, summed
