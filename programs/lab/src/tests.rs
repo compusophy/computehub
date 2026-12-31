@@ -568,7 +568,7 @@ fn a_text_is_cut_into_pieces_of_whole_lines() {
 /// knows what comes moves the product's first place where the model's own was wrong.
 #[test]
 fn a_line_is_right_when_every_token_of_it_is() {
-    use crate::lines::{WAYS, hits, stretches};
+    use crate::lines::{Chooser, WAYS, hits, stretches};
     use crate::model::{Said, Text};
     let said = |len: usize, list: &[(&str, f64)]| Said {
         len,
@@ -588,7 +588,7 @@ fn a_line_is_right_when_every_token_of_it_is() {
         let tokens = tokens.iter().map(said_again).collect();
         let (exact, voice) = (Vec::new(), Vec::new());
         let t = Text { judged: true, bytes: bytes.clone(), tokens, exact, rows, voice };
-        let hit = hits(&mut loom::pair::Pair::default(), &t, 1e-3);
+        let hit = hits(&mut loom::pair::Pair::default(), &mut Chooser::default(), &t, 1e-3);
         let w = WAYS.iter().position(|x| *x == way).unwrap();
         lines.iter().map(|&(from, to)| hit[from..to].iter().all(|h| h.0[w])).collect()
     };
@@ -599,8 +599,26 @@ fn a_line_is_right_when_every_token_of_it_is() {
     assert_eq!(right(sure.clone(), "pair"), [true, true]);
     // The node writes where it is sure, the model elsewhere: a node sure and right mends the
     // line, and one that knows nothing leaves it the model's.
-    assert_eq!(right(sure, "node if 0.95 sure"), [true, true]);
+    assert_eq!(right(sure.clone(), "node if 0.95 sure"), [true, true]);
     assert_eq!(right(vec![1.0 / 256.0; 256 * 6], "node if 0.5 sure"), [true, false]);
+    // Where the two differ the surer one writes, and nothing passes whichever is right.
+    assert_eq!(right(sure.clone(), "the surer one's"), [true, true]);
+    assert_eq!(right(sure.clone(), "by who was right"), [true, true]);
+    assert_eq!(right(sure, "whichever is right"), [true, true]);
+    assert_eq!(right(vec![1.0 / 256.0; 256 * 6], "the surer one's"), [true, false]);
+    assert_eq!(right(vec![1.0 / 256.0; 256 * 6], "whichever is right"), [true, false]);
+}
+
+/// Where the two differ, the one that was right more often when each was so sure writes; and
+/// before either was, the surer.
+#[test]
+fn a_chooser_learns_who_was_right() {
+    use crate::lines::Chooser;
+    let mut c = Chooser::default();
+    assert!(c.node(0.9, 0.6) && !c.node(0.6, 0.9));
+    c.learn(0.9, 0.6, false, true);
+    assert!(!c.node(0.9, 0.6), "the model's byte came there");
+    assert!(c.node(0.999, 0.6), "how sure the node is elsewhere is not yet learned");
 }
 
 fn said_again(s: &crate::model::Said) -> crate::model::Said {

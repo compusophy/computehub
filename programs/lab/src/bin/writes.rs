@@ -24,7 +24,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use lab::lines::{WAYS, hits, stretches};
+use lab::lines::{Chooser, WAYS, hits, stretches};
 use lab::model::{Text, first, texts};
 use loom::pages::{nearest, shared};
 use loom::pair::{Lists, Pair, Place, SAID, record};
@@ -168,7 +168,7 @@ fn main() {
     );
     let half = |judged: bool| -> String {
         let mut said = String::new();
-        let mut pair = Pair::default();
+        let (mut pair, mut chooser) = (Pair::default(), Chooser::default());
         texts.iter().filter(|t| t.judged != judged).for_each(|t| read(&mut pair, t));
         let mut right = [[0usize; WAYS.len()]; 3];
         let mut of = [0usize; 3];
@@ -183,7 +183,7 @@ fn main() {
                 }
                 at += s.len;
             }
-            let hit = hits(&mut pair, t, least);
+            let hit = hits(&mut pair, &mut chooser, t, least);
             let mut from = 0;
             let mut parts: Vec<(usize, (usize, usize))> = Vec::new();
             for (i, h) in hit.iter().enumerate() {

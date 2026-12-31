@@ -17,10 +17,11 @@ const BYTES: usize = 256;
 pub const SURE: [f64; 3] = [0.5, 0.8, 0.95];
 
 /// The ways of writing compared. Three let the node write: its byte where it is so sure
-/// ([`SURE`]), and elsewhere the model's, by bytes. The last is no way of writing but their
-/// ceiling: the node's byte or the model's, whichever is right, which no choosing between the
-/// two byte by byte can pass.
-pub const WAYS: [&str; 10] = [
+/// ([`SURE`]), and elsewhere the model's, by bytes. Two choose between the node's byte and the
+/// model's where they differ: the surer one's, and the one's that was right more often when
+/// each was so sure ([`Chooser`]). The last is no way of writing but their ceiling: whichever
+/// is right, which no choosing between the two byte by byte can pass.
+pub const WAYS: [&str; 12] = [
     "model",
     "node",
     "pair",
@@ -30,8 +31,41 @@ pub const WAYS: [&str; 10] = [
     "node if 0.5 sure",
     "node if 0.8 sure",
     "node if 0.95 sure",
+    "the surer one's",
+    "by who was right",
     "whichever is right",
 ];
+
+/// Where a band of how sure a writer is of its likeliest byte ends.
+const BANDS: [f64; 6] = [0.3, 0.5, 0.7, 0.85, 0.95, 0.99];
+
+/// Whose byte to write where the node's and the model's differ, learned from who was right: for
+/// each band of how sure each was, the times the node's byte came and the times the model's
+/// did. It learns as it reads, a byte after it chose.
+#[derive(Clone, Default)]
+pub struct Chooser {
+    seen: [[[u32; 2]; BANDS.len() + 1]; BANDS.len() + 1],
+}
+
+impl Chooser {
+    fn band(sure: f64) -> usize {
+        BANDS.iter().filter(|b| sure >= **b).count()
+    }
+
+    /// Whether to write the node's byte, the node `node` sure of its own and the model `model`
+    /// of its: whose was right more often when they were so sure and differed, and where that
+    /// is even, the surer one's.
+    pub fn node(&self, node: f64, model: f64) -> bool {
+        let [n, m] = self.seen[Self::band(node)][Self::band(model)];
+        if n == m { node > model } else { n > m }
+    }
+
+    /// The two differed, so sure, and the node's byte `knows` came or did not, and the model's.
+    pub fn learn(&mut self, node: f64, model: f64, knows: bool, by_bytes: bool) {
+        let seen = &mut self.seen[Self::band(node)][Self::band(model)];
+        *seen = [seen[0] + u32::from(knows), seen[1] + u32::from(by_bytes)];
+    }
+}
 
 /// For each byte of a text, whether each way would have written it; and whether a token of the
 /// model's own cut ends after it.
@@ -43,8 +77,9 @@ fn best(row: &[f64]) -> usize {
 
 /// What each way would have written at each byte of `t`, whose `rows` are the node's. Of what
 /// the model listed at a place, only what has `least` of the likeliest's chance is gone by: only
-/// that crosses a link. `pair` learns what follows each token, and nothing of what came.
-pub fn hits(pair: &mut Pair, t: &Text, least: f64) -> Hits {
+/// that crosses a link. `pair` learns what follows each token, and nothing of what came;
+/// `chooser` learns who was right, after it chose.
+pub fn hits(pair: &mut Pair, chooser: &mut Chooser, t: &Text, least: f64) -> Hits {
     let (mut out, mut at): (Hits, usize) = (Vec::new(), 0);
     let mut row = vec![0.0; BYTES];
     for (i, s) in t.tokens.iter().enumerate() {
@@ -79,6 +114,14 @@ pub fn hits(pair: &mut Pair, t: &Text, least: f64) -> Hits {
             let by_bytes = best(&model) == byte && model[byte] > 0.0;
             let (knows, top) = (best(node) == byte, node[best(node)]);
             let sure = |least: f64| if top >= least { knows } else { by_bytes };
+            // How sure the model is of its own likeliest byte here, and whether the two differ.
+            let own = model[best(&model)] / model.iter().sum::<f64>().max(1e-300);
+            let differ = best(&model) != best(node);
+            let surer = if differ && top > own { knows } else { by_bytes };
+            let chose = if differ && chooser.node(top, own) { knows } else { by_bytes };
+            if differ {
+                chooser.learn(top, own, knows, by_bytes);
+            }
             let hit = [
                 likeliest == came,
                 knows,
@@ -89,6 +132,8 @@ pub fn hits(pair: &mut Pair, t: &Text, least: f64) -> Hits {
                 sure(SURE[0]),
                 sure(SURE[1]),
                 sure(SURE[2]),
+                surer,
+                chose,
                 knows || by_bytes,
             ];
             out.push((hit, j + 1 == s.len));

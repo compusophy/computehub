@@ -77,7 +77,7 @@ use std::rc::Rc;
 use std::sync::{Mutex, mpsc};
 use std::time::Instant;
 
-use lab::lines::{SURE, WAYS, hits, pieces, stretches};
+use lab::lines::{Chooser, SURE, WAYS, hits, pieces, stretches};
 use lab::model::{Text, crossing, said};
 use lab::news::Article;
 use loom::pages::{fit, nearest};
@@ -942,7 +942,7 @@ fn wrote(
             );
         }
         for (name, read) in &mut models {
-            let mut pair = Pair::default();
+            let (mut pair, mut chooser) = (Pair::default(), Chooser::default());
             let (mut sum, mut own) = (Bits::default(), 0.0);
             let (mut right, mut of) = ([[0usize; WAYS.len()]; 3], [0usize; 3]);
             let mut said = String::new();
@@ -950,7 +950,7 @@ fn wrote(
                 let Some((t, lists, model)) = kept else { continue };
                 t.rows.clone_from(&rows[j]);
                 // What the pair would write, by its weights as they stand before this text.
-                let hit = hits(&mut pair.clone(), t, LEAST);
+                let hit = hits(&mut pair.clone(), &mut chooser, t, LEAST);
                 let ends = hit.iter().enumerate().filter(|h| h.1.1).map(|h| h.0 + 1);
                 let tokens: Vec<(usize, usize)> =
                     std::iter::once(0).chain(ends.clone()).zip(ends).collect();
