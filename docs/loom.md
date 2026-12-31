@@ -2307,9 +2307,10 @@ match.
 
 **So the law is nearness, not size.** A memory pays by what it holds that is near the text
 being read: the same story, the same project, the same page. A device's own programs beside
-a 7B model: 19.1% from a quarter of a megabyte. The first half of the page being read: 35%.
-A dump's scaffolding beside more of it: 20 to 30%. Wikipedia's prose beside half a gigabyte
-of Wikipedia: 1 to 4%. Old news beside new news: nothing. Size counts only as the chance that something near is held. This
+a 7B model: 19.1% from a quarter of a megabyte. A project's Rust beside the rest of it: 13 to
+16% from 5.8 MB, and nothing from 16 MB of others'. The first half of the page being read:
+35%. A dump's scaffolding beside more of it: 20 to 30%. Wikipedia's prose beside half a
+gigabyte of Wikipedia: 1 to 4%. Old news beside new news: nothing. Size counts only as the chance that something near is held. This
 is what the literature says of every memory beside a model (`docs/literature.md`: kNN-LM's
 gains sit in names, facts and near-copies; SILO's are largest where the datastore is of the
 text's own kind), and it was the hope here that plain size would do more. It does not.
@@ -2336,7 +2337,38 @@ library holds 0.7% word for word, stories and all, so a memory of exact runs fin
 names and little else. What a model wants of an earlier article is what it says, and that is
 not a run of bytes.
 
+**A project's own code** (`law code`), where a memory should be nearest. Sixteen Rust files of
+this repository, spread over it by their paths, each from its start to about 1,500 bytes
+(24,575 bytes, plain ASCII). The library is the project's other files in no order, 5.8 MB of
+Rust, and after them 16.7 MB of others' Rust: the nineteen crates in the laptop's cargo
+registry (`syn`, `web-sys`, `futures` and the like), none of which this project uses. The
+repository is of 2026: no model here was trained on it.
+
+| library | recall alone | 0.5B coder: 1.2460 alone | fewer | 3B: 1.0989 alone | fewer |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 KB of the project | 2.1525 | 1.2001 | 3.69% | 1.0777 | 1.93% |
+| 256 KB | 2.0009 | 1.1856 | 4.85% | 1.0657 | 3.02% |
+| 512 KB | 1.8312 | 1.1603 | 6.88% | 1.0457 | 4.84% |
+| 1 MB | 1.7228 | 1.1382 | 8.65% | 1.0285 | 6.41% |
+| 2 MB | 1.5720 | 1.0978 | 11.90% | 0.9971 | 9.26% |
+| 4 MB | 1.4266 | 1.0582 | 15.07% | 0.9672 | 11.98% |
+| 5.5 MB, the whole project | 1.3996 | 1.0491 | 15.80% | 0.9596 | 12.67% |
+| the project and 10 MB of others' code | 1.4212 | 1.0633 | 14.67% | 0.9718 | 11.56% |
+| the project and all 16.7 MB of it | 1.4434 | 1.0699 | 14.13% | 0.9764 | 11.14% |
+| others' code alone, 16 MB | 2.4027 | 1.2532 | -0.58% | 1.1177 | -1.72% |
+
+This is the law said plainly. The project's own files: three points for every doubling of
+how much of it is held, up to all of it, 15.8% and 12.7%. Others' code in the same language:
+less than nothing, alone, and it takes a point and a half away when added to the project.
+Fifteen of the sixteen files gain, 6% to 25% beside the smaller model and 6% to 20% beside the
+larger; the one that does not is arithmetic (a font's rasterizer). It is not copying: of the
+texts' windows of 40 bytes the library holds 5.6%, and the three files it holds none of gain
+10%, 15% and 20%. What a project's other files hold is its own names and its own ways, which
+no model has and no other code does.
+
 **What it does not say.**
+- That others' code is never near. This project uses none of those crates; a file that calls
+  a crate may well gain from the crate's own source. Not measured.
 - How much a library of prose is worth on prose of its own kind at this size. On the hard
   half's three plain texts it was 1 to 4% beside a 3B; being measured on sixteen: the same
   pages as prose, without links, templates or XML (`law prose`).

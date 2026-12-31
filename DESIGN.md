@@ -2102,16 +2102,22 @@ plan"). One question at a time, each step shown before the next is begun, no dep
       Its home is text that is a project's own or a machine's making (code, formats,
       records), far more than what people write about the world. Even a story's last article
       beside a library holding the story so far gains 2.0% and 0.7%: news is written anew
-      each time, and a memory of exact runs finds its names and little else. Being measured:
-      a project's own code beside the rest of it and beside others' code (`law code`);
-      Wikipedia as prose; a 9B.
-      **What that changes below.** The library is not one pile whose worth is its size. What
-      a device should hold is what is near what is read around it: its owner's projects and
-      fields, and what is new. The swarm's worth is that some device holds text near any
-      question, so "which shards hold anything near this text" (step 6, before the vectors:
-      by the long runs a shard holds) is asked before "what followed", and comes before the
-      spread (step 4). And what is new this week must reach a shelf this week: who fetches
-      public text, and from where, is a question outside the code.
+      each time, and a memory of exact runs finds its names and little else. And code says
+      it most plainly (`law code`): sixteen files of this repository beside its other files
+      gain 15.8% beside a 0.5B and 12.7% beside a 3B, three points for every doubling of how
+      much of the project is held; beside 16 MB of others' Rust, less than nothing. Being
+      measured: Wikipedia as prose; a 4B and a 9B on these.
+      **What that changes below.** The library is not one pile whose worth is its size, and
+      it is not the world's text. It is a project's: what a device should hold is what its
+      owner works on, all of it, and what the people working on the same thing hold is the
+      nearest text there is. So the first swarm that pays is a small one: the devices of
+      the people on one project, each holding it, a phone or an old laptop reading and
+      writing its code beside what a desktop holds (step 3, the ask, is that). A public pool
+      follows projects, not the world: the people of an open project hold it for each
+      other. And "which shards hold anything near this text" (step 6, before the vectors: by
+      the long runs a shard holds) is asked before "what followed", and comes before the
+      spread (step 4). Bits are not yet use: what the pair writes of a project's code beside
+      the project, line by line, against the model alone, is the next thing to measure.
    2. **The shelf.** One device holding a library larger than its memory. Built 2026-12-31
       (`docs/loom.md`, "The shelf"). A shard is a file: its text and its places sorted, five
       bytes a byte held, named by its text's hash, sorted once (`Shard::save`, `open`). A
