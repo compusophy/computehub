@@ -59,6 +59,8 @@ pub struct Texts {
     pub(crate) left: Option<(u32, u32)>,
     /// The Code or Area the pointer last pressed (0: neither): a drag selects in it.
     pub(crate) pressed: u32,
+    /// The Code whose offer the last press typed (0: none), until it is asked for.
+    pub(crate) took: u32,
 }
 
 impl Texts {
@@ -158,8 +160,12 @@ impl Texts {
     pub fn press(&mut self, id: u32, x: f32, y: f32) -> bool {
         self.pressed = 0;
         if let Some(c) = self.codes.iter_mut().find(|c| c.0 == id && id != 0) {
-            c.1.click(x, y);
-            self.pressed = id;
+            // A press on what the Code offers typed it: an edit to tell of ([`Texts::took`]),
+            // and no drag begins from it.
+            match c.1.click(x, y) {
+                true => self.took = id,
+                false => self.pressed = id,
+            }
         }
         if let Some(a) = self.areas.iter_mut().find(|a| a.0 == id && id != 0) {
             a.1.click(x, y);
@@ -173,6 +179,12 @@ impl Texts {
         let control = id != 0 && !self.has(id);
         self.left = self.version(focus).filter(|_| control).map(|v| (focus, v));
         mem::replace(&mut self.focus, focus) != focus || focus != 0
+    }
+
+    /// The Code whose offer the last press typed, if it did: its text changed, as by a key.
+    /// Asked once.
+    pub fn took(&mut self) -> Option<u32> {
+        Some(mem::take(&mut self.took)).filter(|id| *id != 0)
     }
 
     /// The pointer, held since a press on a Code or an Area, moved to `(x, y)` in the content:

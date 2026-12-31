@@ -310,6 +310,35 @@ fn a_quick_drag_across_a_busy_board_paints_every_unit_it_crossed() {
     assert_eq!(s.events(), [Event::Tap { id: 9, cell: 0 }, esc]);
 }
 
+/// What a program offers in a Code shows faint after the caret, and a press on it types it: the
+/// program hears the Change, as it does a key's (a phone has no Tab).
+#[test]
+fn a_press_on_what_a_code_offers_types_it() {
+    let mut s = Sys::new(true);
+    let offered = |version: u32, text: &str, offer: &str| {
+        let offer = uiwire::Offer { at: text.len() as u32, text: offer.into() };
+        let (text, spans) = (text.to_string(), vec![]);
+        Node::Code { id: 4, version, line_numbers: false, text, spans, offer }
+    };
+    s.show(vec![offered(1, "state sheep", " = 0;")], vec![]);
+    assert!(s.ev(press(4)) && s.ev(key(Key::End, "")));
+    // The offer's glyphs, in the faint ink; no line numbers are drawn here.
+    let faint = THEMES[0].text_faint;
+    let glyphs: Vec<[f32; 4]> = (s.draw().0.instances().iter())
+        .filter(|i| i.kind == 4.0 && i.color == faint)
+        .map(|i| i.rect)
+        .collect();
+    assert_eq!(glyphs.len(), 3, "`=`, `0` and `;`");
+    let (x, y) = (glyphs[0][0] + 1.0, glyphs[0][1] + 1.0);
+    assert!(s.ev(AppEvent::PointerDown { x, y, id: Some(WidgetId(4)) }));
+    assert_eq!(s.events(), [change(4, 2, "state sheep = 0;")]);
+    assert_eq!(s.r.texts.codes[0].1.ed.text(), "state sheep = 0;");
+    // A press elsewhere in the Code only places the caret: nothing for the program.
+    s.show(vec![offered(2, "state sheep = 0;", "")], vec![]);
+    assert!(s.ev(AppEvent::PointerDown { x: x - 24.0, y, id: Some(WidgetId(4)) }));
+    assert_eq!(s.events(), []);
+}
+
 #[test]
 fn inputs_and_codes_keep_the_text_the_user_edits() {
     let mut s = Sys::new(true);

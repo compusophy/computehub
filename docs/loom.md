@@ -2710,8 +2710,8 @@ half a megabyte taken blindly is. And it starts from nothing: holding three smal
 it learns the one in front of it as it is written and spares one key in six.
 
 **Built: Studio's code offers how a line goes on.** Where the caret stands at a line's end
-and this device is sure of what comes next, the rest shows faint after the caret, and Tab
-types it (`programs/studio/src/offer.rs`). It reads the language's examples, the first
+and this device is sure of what comes next, the rest shows faint after the caret, and Tab,
+or a press on it, types it (`programs/studio/src/offer.rs`). It reads the language's examples, the first
 programs of the public tape (34 of them, 64 KB, cut into Studio when it is built:
 `programs/studio/build.rs`), the apps in `/apps` and the person's own, and the program as it
 is written; no model, no network, and nothing leaves the device. So a device that has made
@@ -2729,7 +2729,8 @@ line of another app comes back whole after its first eleven keys.
   the pool's); with all of today's the figure is the table's 25.6%. And past half a megabyte
   of apps it should take the nearest, not the first it finds.
 - Rust's rows are one project, applang's one tape.
-- A phone has no Tab: there the offer shows and cannot yet be taken.
+- A phone has no Tab: there a press on the offer types it (so does a click). Tried with a
+  mouse in a browser; not yet on a phone in a hand.
 
 **Known before.** Code is repetitive enough for counts to predict (Hindle et al. 2012), and
 most so within a project and a file (Tu, Su and Devanbu 2014): completion from n-grams and

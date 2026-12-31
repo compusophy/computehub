@@ -632,6 +632,27 @@ fn code_shows_what_is_offered_and_tab_types_it() {
     assert_eq!(c.offered(), None);
     assert_eq!(c.key(Key::Tab, false), Some(true));
     assert!(c.ed.text().starts_with("let total = price * count;  \n"));
+    // A press on what is offered types it (a phone has no Tab); a press beside it, or on
+    // another line, places the caret as ever.
+    let mut p = Code::new("let total = pr\nlabel x;", 1);
+    let offered = |p: &mut Code| {
+        p.ed.select(false);
+        p.ed.set_caret(0, 14);
+        p.set_offer(14, "ice;");
+    };
+    offered(&mut p);
+    shown(&mut p);
+    // The text begins 6 px inside the well, a cell 8 px wide and a row 17 high.
+    let at = |col: f32, row: f32| (10.0 + 6.0 + 8.0 * col, 10.0 + 6.0 + 17.0 * row);
+    assert!(
+        !p.click(at(19.0, 0.5).0, at(19.0, 0.5).1) && !p.click(at(15.0, 1.5).0, at(15.0, 1.5).1)
+    );
+    assert_eq!((p.ed.text(), p.version), ("let total = pr\nlabel x;".into(), 1));
+    offered(&mut p);
+    shown(&mut p);
+    assert!(p.click(at(15.5, 0.5).0, at(15.5, 0.5).1));
+    assert_eq!((p.ed.text(), p.version), ("let total = price;\nlabel x;".into(), 2));
+    assert!(p.offered().is_none() && p.ed.caret() == (0, 18));
     // Typing withdraws an offer, and so does undoing.
     c.set_offer(c.ed.at(), "more");
     assert!(c.offered().is_some() && c.insert("x") && c.offered().is_none());

@@ -595,7 +595,12 @@ impl App for Remote {
                 self.tap(Some(id.map_or(0, |w| w.0)), x, y, cx);
                 let picked = self.pick(true, x, y);
                 let (x, y) = (x + self.origin.0, y + self.origin.1);
-                self.texts.press(id.map_or(0, |w| w.0), x, y) | picked
+                let redraw = self.texts.press(id.map_or(0, |w| w.0), x, y) | picked;
+                // A press on what a Code offered typed it: its Change goes as a key's would.
+                match self.texts.took() {
+                    Some(id) => self.changed(id, cx),
+                    None => redraw,
+                }
             }
             // A drag selects: in the Code or Area pressed, or a Screen's cells.
             AppEvent::Drag { x, y } => {

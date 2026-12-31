@@ -1130,6 +1130,18 @@ fn a_code_takes_what_is_offered_for_the_text_it_has() {
     assert_eq!(code(&mut texts).offered(), Some("fit;"));
     assert_eq!(code(&mut texts).key(Key::Tab, false), Some(true));
     assert_eq!(code(&mut texts).ed.text(), "let total = profit;");
+    // A press on what is offered types it too, is told of once, and begins no drag.
+    let mut view = View::default();
+    texts.adopt(&frame(3, "let total = profit;", " // done"), &[]);
+    let r =
+        draw(&frame(3, "let total = profit;", " // done"), &mut texts, &mut view, None).hit(4).rect;
+    assert!(texts.press(4, r.x + 6.0 + 8.0 * 22.5, r.y + 6.0 + 8.0));
+    assert_eq!((texts.took(), texts.took()), (Some(4), None));
+    assert_eq!(code(&mut texts).ed.text(), "let total = profit; // done");
+    assert!(!texts.drag(r.x + 6.0, r.y + 14.0) && code(&mut texts).selected().is_empty());
+    // A press elsewhere in the Code places the caret, and no edit is told of.
+    assert!(texts.press(4, r.x + 6.0 + 8.0 * 3.0, r.y + 6.0 + 8.0));
+    assert_eq!((texts.took(), code(&mut texts).ed.caret()), (None, (0, 3)));
 }
 
 #[test]

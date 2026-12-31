@@ -39,7 +39,7 @@ struct Geo {
 /// select from where it was; Enter keeps the indent, Tab types two spaces; a press places the
 /// caret, a drag selects from there, and the wheel scrolls whole rows, taking the caret along.
 /// Its owner may offer how the text goes on ([`Code::set_offer`]): shown faint after the caret,
-/// and Tab types it. What is typed or pasted takes the place of what is selected. Each edit adds
+/// and Tab, or a press on it, types it. What is typed or pasted takes the place of what is selected. Each edit adds
 /// one to `version`
 /// and can be undone ([`Code::undo`]: an edit too), a run of typing or of erasing at once. Spans
 /// color the text they were set for: after an edit, each line keeps its colors while its text is
@@ -238,9 +238,28 @@ impl Code {
     }
 
     /// A press at `(x, y)` (in the frame's coordinates) puts the caret at the
-    /// nearest char boundary, clamped into the text; nothing is selected.
-    pub fn click(&mut self, x: f32, y: f32) {
+    /// nearest char boundary, clamped into the text; nothing is selected. A press on what is
+    /// offered types it instead (a phone has no Tab): whether it did, an edit as any other.
+    pub fn click(&mut self, x: f32, y: f32) -> bool {
+        if self.on_offer(x, y) {
+            let offer = self.offered().map(String::from).unwrap_or_default();
+            return self.edit(0, |ed| ed.insert(&offer));
+        }
         self.point(x, y, false);
+        false
+    }
+
+    /// Whether `(x, y)` is on what is offered, where the last frame drew it.
+    fn on_offer(&self, x: f32, y: f32) -> bool {
+        let (Some(g), Some(offer)) = (self.geo, self.offered()) else { return false };
+        let (line, col) = self.ed.caret();
+        let (Some(row), Some(col)) = (line.checked_sub(self.top), col.checked_sub(self.left))
+        else {
+            return false;
+        };
+        let (x0, y0) = (g.text.x + col as f32 * g.cell, g.text.y + row as f32 * g.row);
+        let wide = offer.chars().count() as f32 * g.cell;
+        x >= x0 && x < x0 + wide && y >= y0 && y < y0 + g.row
     }
 
     /// The pointer, held since a press, is at `(x, y)`: the caret goes there, and what lies

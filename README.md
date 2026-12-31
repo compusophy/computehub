@@ -110,7 +110,7 @@ The code and notes use their own words. What each is, in the field's:
 - **Studio.** Make an app by describing it. A coding agent writes it in applang, a small
   language made for this, then tests and fixes it. Games, boards, drawings, clocks and charts
   draw on a canvas: shapes, and pixels for boards of squares. In its code, the device offers
-  how the line you are writing goes on, from the apps it holds: no model, and Tab takes it.
+  how the line you are writing goes on, from the apps it holds: no model; Tab or a tap takes it.
 - **Assistant.** An AI that uses the desktop as you do: it reads the screen, then clicks, types
   and opens apps, stepping aside for the one you use next (a game it started). It reads and
   writes your files, and with your yes tells compusophy which tool it lacked.
