@@ -66,7 +66,7 @@
 //! the two could reach at most. A text of `HELD/../before` is read
 //! by recall first, as the model was shown it. A model whose lists were made with pages shown
 //! is a model here: its row is what showing does, and its pair's what showing and recall do
-//! together. With `each`, a line a text and model: which lines six of the ways got (`EACH`).
+//! together. With `each`, a line a text and model: which lines eight of the ways got (`EACH`).
 
 #![forbid(unsafe_code)]
 
@@ -861,13 +861,15 @@ type Reading = Option<(Text, Lists, f64)>;
 const LEAST: f64 = 1e-3;
 
 /// The ways `law wrote ... each` tells line by line.
-const EACH: [&str; 6] = [
+const EACH: [&str; 8] = [
     "model",
     "pair, stops too",
     "model, by bytes",
     "the surer one's",
     "the same, runs too",
     "node where it copies",
+    "who was right lately",
+    "a copy, lately right",
 ];
 
 /// `law wrote`: the bytes, tokens and lines each way of writing gets right.

@@ -20,10 +20,11 @@ pub const SURE: [f64; 3] = [0.5, 0.8, 0.95];
 /// ([`SURE`]), and elsewhere the model's, by bytes. Two choose between the node's byte and the
 /// model's where they differ: the surer one's; the one's that was right more often when each
 /// was so sure ([`Chooser`]); the same, told also how long a run the node knows before the
-/// place; and the node's wherever that run is [`COPY`] bytes or more, for then it reads a copy.
-/// The last is no way of writing but their ceiling: whichever is right, which no choosing
-/// between the two byte by byte can pass.
-pub const WAYS: [&str; 14] = [
+/// place; the node's wherever that run is [`COPY`] bytes or more, for then it reads a copy;
+/// the one's that was right at the last places they differed ([`LATELY`]); and the node's where
+/// both hold, a copy and lately right. The last is no way of writing but their ceiling:
+/// whichever is right, which no choosing between the two byte by byte can pass.
+pub const WAYS: [&str; 16] = [
     "model",
     "node",
     "pair",
@@ -37,8 +38,14 @@ pub const WAYS: [&str; 14] = [
     "by who was right",
     "the same, runs too",
     "node where it copies",
+    "who was right lately",
+    "a copy, lately right",
     "whichever is right",
 ];
+
+/// What is kept, at each place the two differ, of the tally of who was right at those before
+/// it: the last ten or so count.
+pub const LATELY: f64 = 0.9;
 
 /// How long a run the node is to know before a place to be taken to be reading a copy.
 pub const COPY: u32 = 32;
@@ -55,12 +62,15 @@ const BANDS: [f64; 6] = [0.3, 0.5, 0.7, 0.85, 0.95, 0.99];
 #[derive(Clone)]
 pub struct Chooser {
     seen: Vec<[u32; 2]>,
+    /// The times the node's byte came less the times the model's did, at the places they
+    /// differed, the later counting more ([`LATELY`]).
+    lately: f64,
 }
 
 impl Default for Chooser {
     fn default() -> Chooser {
         let sure = BANDS.len() + 1;
-        Chooser { seen: vec![[0; 2]; (RUNS.len() + 2) * sure * sure] }
+        Chooser { seen: vec![[0; 2]; (RUNS.len() + 2) * sure * sure], lately: 0.0 }
     }
 }
 
@@ -145,8 +155,15 @@ pub fn hits(pair: &mut Pair, chooser: &mut Chooser, t: &Text, least: f64) -> Hit
                 if differ && chooser.node(run, top, own) { knows } else { by_bytes }
             };
             let (chose, by_runs) = (choose(None), choose(run));
-            let copies = if differ && run.unwrap_or(0) >= COPY { knows } else { by_bytes };
+            let copies = differ && run.unwrap_or(0) >= COPY;
+            let lately = chooser.lately;
+            let recent = differ && (lately > 0.0 || (lately == 0.0 && top > own));
+            let both = if copies && lately >= 0.0 { knows } else { by_bytes };
+            let (copies, recent) =
+                (if copies { knows } else { by_bytes }, if recent { knows } else { by_bytes });
             if differ {
+                let came = f64::from(u8::from(knows)) - f64::from(u8::from(by_bytes));
+                chooser.lately = LATELY * lately + came;
                 chooser.learn(None, top, own, knows, by_bytes);
                 chooser.learn(run, top, own, knows, by_bytes);
             }
@@ -164,6 +181,8 @@ pub fn hits(pair: &mut Pair, chooser: &mut Chooser, t: &Text, least: f64) -> Hit
                 chose,
                 by_runs,
                 copies,
+                recent,
+                both,
                 knows || by_bytes,
             ];
             out.push((hit, j + 1 == s.len));
