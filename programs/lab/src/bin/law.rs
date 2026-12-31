@@ -23,6 +23,12 @@
 //! pages of BYTES bytes or more, spread over its last tenth, are held out; the pages before
 //! that tenth are the library, in the dump's order.
 //!
+//! `law code ROOT OUT TEXTS BYTES [FAR...]`: a project's own code, where a memory is nearest.
+//! TEXTS of the Rust files under ROOT, spread over it, are held out, each from its start to
+//! the end of the line that byte BYTES is on. The library is the project's other files, in no
+//! order (by a hash of their paths), and after them the Rust files under each FAR, others'
+//! code: its first bytes are the project, and `OUT/far.txt` is the others' code alone.
+//!
 //! `law read CORPUS HELD THREADS SIZE... [-- NAME LISTS]...`: for each SIZE (bytes, or with K, M
 //! or G), the library is CORPUS's first SIZE bytes, held by recall in shards sorted on THREADS
 //! threads. Each text of HELD is read by recall alone; and, for each model NAME whose readings
@@ -263,6 +269,74 @@ fn prose(dump: &str, out: &str, texts: usize, bytes: usize) -> Result<(), String
     println!(
         "the library: the {from} pages before them, {} bytes, in the dump's order",
         library.len()
+    );
+    Ok(())
+}
+
+/// Every Rust file under `dir`, but in folders that are builds or hidden: its path from
+/// `root` and its text, onto `out`.
+fn sources(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) -> Result<(), String> {
+    let said = |e: std::io::Error| format!("{}: {e}", dir.display());
+    let mut entries: Vec<_> = std::fs::read_dir(dir).map_err(said)?.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let (path, name) = (entry.path(), entry.file_name().to_string_lossy().into_owned());
+        if path.is_dir() {
+            if !name.starts_with('.') && !["target", "dist", "node_modules"].contains(&&name[..]) {
+                sources(root, &path, out)?;
+            }
+        } else if name.ends_with(".rs") {
+            let from =
+                path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+            out.extend(std::fs::read_to_string(&path).ok().map(|text| (from, text)));
+        }
+    }
+    Ok(())
+}
+
+/// The files in an order that is no one's neighbour: by a hash of each one's path.
+fn mixed(mut files: Vec<(String, String)>) -> Vec<(String, String)> {
+    files.sort_by_cached_key(|f| sha::sha256(f.0.as_bytes()));
+    files
+}
+
+fn code(root: &str, out: &str, texts: usize, bytes: usize, far: &[String]) -> Result<(), String> {
+    let mut own = Vec::new();
+    sources(Path::new(root), Path::new(root), &mut own)?;
+    // Held out: files long enough, spread evenly over the project by their paths.
+    let fitting: Vec<usize> = (0..own.len()).filter(|i| own[*i].1.len() >= bytes).collect();
+    let stride = (fitting.len() / texts.max(1)).max(1);
+    let picked: Vec<usize> =
+        fitting.iter().skip(stride / 2).step_by(stride).take(texts).copied().collect();
+    let held: Vec<(&str, String)> =
+        picked.iter().map(|i| (upto(&own[*i].1, bytes), own[*i].0.clone())).collect();
+    let rest: Vec<(String, String)> = own
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !picked.contains(i))
+        .map(|(_, f)| f.clone())
+        .collect();
+    let (mut library, mut other) = (String::new(), String::new());
+    for file in mixed(rest) {
+        library.push_str(&file.1);
+        library.push('\n');
+    }
+    let near = library.len();
+    // Code that is not the project's: after it in the library, and by itself.
+    let mut others = Vec::new();
+    for dir in far {
+        sources(Path::new(dir), Path::new(dir), &mut others)?;
+    }
+    for file in mixed(others) {
+        other.push_str(&file.1);
+        other.push('\n');
+    }
+    library.push_str(&other);
+    keep(out, &held, &library)?;
+    std::fs::write(Path::new(out).join("far.txt"), &other).map_err(|e| e.to_string())?;
+    println!(
+        "the library: the project's other files first, {near} bytes, then {} bytes of others' code (by itself, far.txt)",
+        other.len()
     );
     Ok(())
 }
@@ -668,11 +742,18 @@ fn main() {
             }
             _ => Err("TEXTS and BYTES are numbers".into()),
         },
-        (Some(how @ ("news" | "prose")), Some(dump), Some(out)) => match (number(3), number(4)) {
-            (Some(texts), Some(bytes)) if how == "news" => news(dump, out, texts, bytes, word(5)),
-            (Some(texts), Some(bytes)) => prose(dump, out, texts, bytes),
-            _ => Err("TEXTS and BYTES are numbers".into()),
-        },
+        (Some(how @ ("news" | "prose" | "code")), Some(dump), Some(out)) => {
+            match (number(3), number(4)) {
+                (Some(texts), Some(bytes)) if how == "news" => {
+                    news(dump, out, texts, bytes, word(5))
+                }
+                (Some(texts), Some(bytes)) if how == "code" => {
+                    code(dump, out, texts, bytes, a.get(5..).unwrap_or_default())
+                }
+                (Some(texts), Some(bytes)) => prose(dump, out, texts, bytes),
+                _ => Err("TEXTS and BYTES are numbers".into()),
+            }
+        }
         (Some(how @ ("read" | "sweep" | "shelve")), Some(from), Some(to)) => {
             let rest = a.get(4..).unwrap_or_default();
             let cut = rest.iter().position(|w| w == "--").unwrap_or(rest.len());
@@ -700,6 +781,7 @@ fn main() {
         _ => Err("usage: law held CORPUS OUT TEXTS BYTES [FROM] | \
                   law news DUMP OUT TEXTS BYTES [YEAR or related] | \
                   law prose DUMP OUT TEXTS BYTES | \
+                  law code ROOT OUT TEXTS BYTES [FAR...] | \
                   law read CORPUS HELD THREADS SIZE... [-- NAME LISTS]... | \
                   law shelve CORPUS DIR THREADS SIZE... | \
                   law sweep DIR HELD THREADS SIZE... [-- NAME LISTS]..."
