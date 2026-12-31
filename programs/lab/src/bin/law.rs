@@ -649,6 +649,13 @@ fn model(name: &str, lists: &str, texts: &[(String, Vec<u8>)]) -> Model {
     Model { name: name.into(), read: texts.iter().map(one).collect() }
 }
 
+/// Why a pair cannot read `text` by `lists`, if it cannot: a place the model was unsure a token
+/// ended at and that `served looks` could not look past (inside a letter of several bytes).
+fn unread(text: &[u8], lists: &Lists) -> Option<String> {
+    let even = |_: usize, row: &mut [f64]| row.fill(1.0);
+    Pair::default().read(text, lists, even).err().map(|e| format!("{e:?}"))
+}
+
 /// The held-out texts of `held`, and each model's reading of them, said in a line a model.
 type Texts = Vec<(String, Vec<u8>)>;
 fn asked(held: &str, lists: &[(String, String)]) -> Result<(Texts, Vec<Model>), String> {
@@ -660,9 +667,22 @@ fn asked(held: &str, lists: &[(String, String)]) -> Result<(Texts, Vec<Model>), 
         .collect();
     files.sort();
     let text = |f: String| std::fs::read(Path::new(held).join(&f)).map(|t| (f, t)).map_err(said);
-    let texts: Texts = files.into_iter().map(text).collect::<Result<_, _>>()?;
+    let mut texts: Texts = files.into_iter().map(text).collect::<Result<_, _>>()?;
+    let mut models: Vec<Model> = lists.iter().map(|(name, dir)| model(name, dir, &texts)).collect();
+    // A text one model's lists cannot be read by is no model's: all are judged on the same.
+    for j in (0..texts.len()).rev() {
+        let fault = |m: &Model| {
+            let (lists, _) = m.read[j].as_ref()?;
+            let why = unread(&texts[j].1, lists)?;
+            Some(format!("{}: {why}", m.name))
+        };
+        if let Some(why) = models.iter().find_map(fault) {
+            println!("{} is left out ({why})", texts[j].0);
+            texts.remove(j);
+            models.iter_mut().for_each(|m| _ = m.read.remove(j));
+        }
+    }
     let bytes: usize = texts.iter().map(|t| t.1.len()).sum();
-    let models: Vec<Model> = lists.iter().map(|(name, dir)| model(name, dir, &texts)).collect();
     println!("{} texts held out, {bytes} bytes", texts.len());
     for m in &models {
         let (n, of) = (m.read.iter().flatten().count(), m.read.iter().flatten());
@@ -858,6 +878,10 @@ fn wrote(
         let records = crossing(text.as_bytes(), &tokens)?;
         let alone = -tokens.iter().map(|t| t.chance.ln()).sum::<f64>() / std::f64::consts::LN_2;
         let lists = Lists::read(&records, text.len()).ok()?;
+        if let Some(why) = unread(text.as_bytes(), &lists) {
+            println!("{file}: not read by {dir}: {why}");
+            return None;
+        }
         let bytes = text.as_bytes().to_vec();
         let (exact, rows, voice) = (Vec::new(), Vec::new(), Vec::new());
         Some((Text { judged: true, bytes, tokens, exact, rows, voice }, lists, alone))
@@ -866,6 +890,13 @@ fn wrote(
         .iter()
         .map(|(name, dir)| (&name[..], texts.iter().map(|t| reading(dir, t)).collect()))
         .collect();
+    // A text that one model has no reading of is no model's: all are judged on the same.
+    for (j, text) in texts.iter().enumerate() {
+        if models.iter().any(|m| m.1[j].is_none()) && models.iter().any(|m| m.1[j].is_some()) {
+            println!("{} is left out: not every model read it", text.0);
+            models.iter_mut().for_each(|m| m.1[j] = None);
+        }
+    }
     let bytes: usize = texts.iter().map(|t| t.1.len()).sum();
     println!("{} texts held out, {bytes} bytes", texts.len());
     for (_, size) in sizes {
