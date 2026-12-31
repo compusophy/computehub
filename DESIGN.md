@@ -2177,7 +2177,13 @@ plan"). One question at a time, each step shown before the next is begun, no dep
       it.
    9. **For people.** The Assistant and Studio answer by a small local model beside the
       colony's memory and say which texts they stood on; the open loom's one figure is the
-      library's.
+      library's. Begun 2026-12-31, with no model at all (`docs/loom.md`, "The keys a memory
+      spares"): Studio's code offers how the line being written goes on, by recall over the
+      apps this device holds, faint after the caret, and Tab types it. Measured on programs
+      it had not seen: a quarter of a person's keys spared and nineteen offers in twenty
+      right holding the tape's programs; a sixth and seven in eight holding three examples.
+      Next for it: the tape and a person's linked devices as what it holds (step 3's ask),
+      the nearest first.
    What a library may hold: text that is free to hold. The public domain, and what people
    gave on purpose (the tape's rule). Never a person's own files.
 

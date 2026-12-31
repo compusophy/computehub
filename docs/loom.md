@@ -2648,3 +2648,65 @@ that may, as before: chances, never text, and only from a part that holds someth
 it. A small store built for each input from what a search finds near it, and read as
 kNN-LM reads its store, is known from translation (Dai et al. 2023). Here it is the form a
 link's question takes, with its figures.
+
+## The keys a memory spares, and Studio's code (2026-12-31)
+
+Lines right asks for a whole line at once. A person writing is helped by less: the rest of a
+word, of a call, of a line they have written before. So the same texts once more, counted in
+keys, and with no model at all.
+
+**The measure** (`law wrote`; `Recall::offer`). A person writes a text a key a byte. Where
+they stand, the node (recall alone) says what it would go on with: its likeliest byte, again
+and again, for as long as each has a chance of 0.95 or more, to the line's end at most. An
+offer of three bytes or more that is right to its end is taken with one key and spares the
+rest. One with a wrong byte in it is passed over, and counted once however long it stays.
+The offers are the node's own going on from where the person stands, not read off the true
+text.
+
+| what the node holds | offers | right | keys spared |
+| :--- | ---: | ---: | ---: |
+| twenty-four Rust files' second halves, 35,927 bytes: | | | |
+| the project's other files, 5.6 MB | 2,504 | 94.6% | 30.0% |
+| its megabyte nearest each file | 2,517 | 93.8% | 29.8% |
+| its 256 KB nearest each | 2,304 | 93.0% | 26.1% |
+| its 64 KB nearest each | 2,093 | 92.0% | 22.2% |
+| 512 KB of it, taken blindly | 2,040 | 95.2% | 22.0% |
+| sixteen files from their start, 24,575 bytes: the project and half a megabyte of others' code | 1,429 | 93.6% | 20.5% |
+| twenty-four applang programs past their first lines, 40,830 bytes: | | | |
+| the tape's other programs, 329 KB | 2,861 | 94.5% | 25.6% |
+| 64 KB of them | 2,443 | 93.5% | 20.6% |
+| the language's three examples, 5 KB | 2,025 | 87.6% | 15.7% |
+
+(The applang rows are every eighth program of `web/tape/seed.txt` held out, on compusophy's
+PC; the rest on the laptop. Offering at 0.8 instead spares 37% of the Rust's keys and is right
+84 times in a hundred.)
+
+**What it says.** A device with no model spares a person three keys in ten of their own
+project's code, and nineteen of twenty things it offers are right. It is the law again, in
+keys: the megabyte nearest the file is worth the whole project, and the nearest 64 KB what
+half a megabyte taken blindly is. And it starts from nothing: holding three small programs,
+it learns the one in front of it as it is written and spares one key in six.
+
+**Built: Studio's code offers how a line goes on.** Where the caret stands at a line's end
+and this device is sure of what comes next, the rest shows faint after the caret, and Tab
+types it (`programs/studio/src/offer.rs`). It reads the language's examples, the apps in
+`/apps` and the person's own, and the program as it is written; no model, no network, and
+nothing leaves the device. In the protocol a Code may now say what it offers
+(`uiwire::Offer`, a kind of its own, 32, so that a Code that offers nothing is still the
+kind every desktop reads); the desktop shows it only for the text the program saw, with the
+caret where it was offered (`ui::Code::set_offer`). Tried in a browser on the built page: a
+line of another app comes back whole after its first eleven keys.
+
+**What it does not say.**
+- Keys are not time: an offer asks a look, and a person does not write a byte at a time in
+  order. No person was timed.
+- What a device holds here is small: the examples and its own apps. The public tape, which
+  every node of the loom holds, is not yet Studio's to read (it is the pool's); with it the
+  figure is the table's 25.6%. Past half a megabyte of apps it should take the nearest, not
+  the first it finds.
+- Rust's rows are one project, applang's one tape.
+- A phone has no Tab: there the offer shows and cannot yet be taken.
+
+**Known before.** Code is repetitive enough for counts to predict (Hindle et al. 2012), and
+most so within a project and a file (Tu, Su and Devanbu 2014): completion from n-grams and
+a cache is as old as that. Here it is the loom's recall, on any device, with its figures.

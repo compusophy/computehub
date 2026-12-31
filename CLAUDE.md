@@ -35,7 +35,8 @@ which every device has; never WebGPU alone). Its direction (DESIGN.md, "What is 
 the model is a memory, not weights. What grows without bound is the library, public text on
 every disk, indexed, whose counts add; small models and a strong one beside are rows of its
 weave. Its law, as measured: a memory pays by what it holds near the text read, not by its
-size. Circle packing is done and was never the goal: the goal is the model.
+size; so a device asks its links for the megabyte near what it reads, once, and counts it,
+and it writes whole lines only where it holds a near copy. Circle packing is done and was never the goal: the goal is the model.
 Experiments run on the weak devices (the laptop, old
 machines); compusophy's PC only verifies, briefly, never the whole card, never overnight.
 Later it boots by itself on x86: an extremely minimal OS that makes old
@@ -121,7 +122,7 @@ crates/      the OS (boot, kernel, worker); talks WASI and uiwire
 programs/    wasm32-wasip1 programs (dist/bin/), app language, dev crates
   fuel/ lang/ forks of litelite (budgets, parse kit)
   applang-lex/ -syntax/ applang/ app language: tokens, parse, run
-  studio/    make apps by describing them; runs `.app` files
+  studio/    make apps by describing them; runs `.app` files; its code offers a line's rest
   coder/     Studio's agent: write, test, fix, keep best
   assistant/ the AI using the desktop; chats/ files/: its chats, files
   tiny/ lab/ a transformer; dev: its corpus, training, measures
