@@ -915,16 +915,17 @@ fn wrote(
         let (exact, rows, voice, known) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         Some((Text { judged: true, bytes, tokens, exact, rows, voice, known }, lists, alone))
     };
-    let mut models: Vec<(&str, Vec<Reading>)> = lists
-        .iter()
-        .map(|(name, dir)| (&name[..], texts.iter().map(|t| reading(dir, t)).collect()))
-        .collect();
-    // A text that one model has no reading of is no model's: all are judged on the same.
-    for (j, text) in texts.iter().enumerate() {
-        if models.iter().any(|m| m.1[j].is_none()) && models.iter().any(|m| m.1[j].is_some()) {
-            println!("{} is left out: not every model read it", text.0);
-            models.iter_mut().for_each(|m| m.1[j] = None);
+    // A text that one model has no reading of is no model's: all are judged on the same. A
+    // model's lists are read one model at a time, here and below: thousands of chances a
+    // token, they are gigabytes in memory, and five models' at once hung the laptop.
+    let mut read = vec![true; texts.len()];
+    for (_, dir) in lists {
+        for (j, text) in texts.iter().enumerate() {
+            read[j] &= reading(dir, text).is_some();
         }
+    }
+    for (text, _) in texts.iter().zip(&read).filter(|t| !lists.is_empty() && !*t.1) {
+        println!("{} is left out: not every model read it", text.0);
     }
     let bytes: usize = texts.iter().map(|t| t.1.len()).sum();
     println!("{} texts held out, {bytes} bytes", texts.len());
@@ -1031,12 +1032,15 @@ fn wrote(
                 println!("      keys {least}{}", by_text[k]);
             }
         }
-        for (name, read) in &mut models {
+        for (name, dir) in lists {
+            let mut kept: Vec<Reading> = (texts.iter().zip(&read))
+                .map(|(t, read)| read.then(|| reading(dir, t)).flatten())
+                .collect();
             let (mut pair, mut chooser) = (Pair::default(), Chooser::default());
             let (mut sum, mut own) = (Bits::default(), 0.0);
             let (mut right, mut of) = ([[0usize; WAYS.len()]; 3], [0usize; 3]);
             let mut said = String::new();
-            for (j, kept) in read.iter_mut().enumerate() {
+            for (j, kept) in kept.iter_mut().enumerate() {
                 let Some((t, lists, model)) = kept else { continue };
                 t.rows.clone_from(&rows[j]);
                 t.known.clone_from(&known[j]);
