@@ -1998,6 +1998,31 @@ plan"). One question at a time, each step shown before the next is begun, no dep
      question is asked anew, by the same measure: whether a device's own small model still
      adds (repair, checks, the node's recall beside its chances) once the strong one is this
      strong. `docs/literature.md` expects the gain to shrink as the strong model grows.
+7. **A GPU on any device** (a plan, 2026-12-30; nothing of it is built). compusophy, bringing
+   old machines online: "it should work on ANY DEVICES".
+   - **What there is.** A device tells the pool whether it has WebGPU, and nothing computes on
+     it. A GPU counts today only through a model server on its own device (llama.cpp on the
+     PC's card), whose predictions the loom mixes. Devices share predictions, never memory or
+     weights, so a GPU is pooled by what it predicts and no model is split across cards.
+   - **Whom that leaves out.** Measured 2026-12-30 on the two laptops in the loom (an Alienware
+     17 of 2014, an M14x of 2011): neither browser has WebGPU. The M14x's GeForce GT 555M
+     (3 GiB) has no Vulkan driver and its generation left CUDA years ago, so llama.cpp has no
+     way onto it (untried). Both browsers have WebGL2, which every device must have to draw the
+     OS at all, and both offer float render targets (textures to 8,192 and 4,096 a side).
+   - **So the common path is WebGL2.** The loom's cards that are arithmetic (the small
+     networks) get a second way to run: their matrices as float textures, a multiply as one
+     draw into a float target, read back once a batch. Shaders of `gfx`'s kind, from Rust,
+     through `platform`. WebGPU stays what principle 7 above calls it, optional: a faster way
+     where a device has it.
+   - **What it must show first.** One card on one device, run both ways: its bits on held-out
+     text the same to the loom's precision, its time lower. On the M14x, on its Intel chip and
+     then on the GeForce (its browser started there). If an old GPU does not beat its own CPU,
+     the step ends and that is written down.
+   - **What it changes.** GPUs round differently, so a GPU's answer is not the bytes another
+     device gives. Such work is judged by its measured bits, as a card already is by the node
+     that keeps it, never by equal bytes, and it earns no receipt of the exact kind.
+   - **Phones.** A phone joins as a tab and works while its screen is on: no wake lock is
+     asked for yet, and none of this has been tried on one.
 
 What was here before the plan, some of it built since:
 
