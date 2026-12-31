@@ -14,7 +14,9 @@
 //! last, so a desktop reads the frames of every program older than it.
 //!
 //! While the user edits an Input, Code or Area the host keeps its text, sending [`Event::Change`]
-//! with its edit count as the version; a Code at that version takes its spans, above it its text.
+//! with its edit count as the version; a Code at that version takes its spans and what it offers
+//! ([`Offer`]), above it its text. A Code that offers something is said as kind 32, so that one
+//! that offers nothing is still the kind 6 every desktop reads.
 //!
 //! The overlay (the Assistant over the desktop) may also act as a person would: [`Request::Act`]
 //! is answered by one [`Event::Acted`] once the screen settles, carrying the [`scene`] as it is
@@ -195,6 +197,27 @@ pub struct Span {
     pub class: Class,
 }
 
+/// What a program would go on with in a [`Node::Code`]: `text` at byte `at` of the Code's text
+/// (no text: nothing). The host shows it faint after the caret while the caret is there and the
+/// text is as the program saw it, and Tab types it. One line, [`MAX_OFFER`] bytes at most.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Offer {
+    pub at: u32,
+    pub text: String,
+}
+
+/// The most bytes of an [`Offer`]'s text.
+pub const MAX_OFFER: usize = 256;
+
+impl Offer {
+    /// Whether it may be made of `text`: at a char boundary of it, short, and of no control
+    /// character.
+    fn fits(&self, text: &str) -> bool {
+        let at = usize::try_from(self.at).is_ok_and(|at| text.is_char_boundary(at));
+        at && self.text.len() <= MAX_OFFER && !self.text.chars().any(char::is_control)
+    }
+}
+
 /// One widget of a window and, for the eight containers, its children. Ids
 /// name the nodes events come from; 0 means none.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -210,8 +233,8 @@ pub enum Node {
     /// A single-line input: [`Event::Change`] per edit, [`Event::Submit`] on Enter.
     Input { id: u32, value: String, placeholder: String },
     /// A multi-line code editor with highlight spans, in ascending order and
-    /// apart, on char boundaries of `text`.
-    Code { id: u32, version: u32, line_numbers: bool, text: String, spans: Vec<Span> },
+    /// apart, on char boundaries of `text`; and what the program would go on with.
+    Code { id: u32, version: u32, line_numbers: bool, text: String, spans: Vec<Span>, offer: Offer },
     /// A thin rule.
     Separator,
     /// Empty space, `px` logical px along the parent's axis.
@@ -724,7 +747,8 @@ impl Node {
     }
 
     /// Whether the tree, at `depth`, decodes as it is: it is no deeper than [`MAX_DEPTH`] and
-    /// each Code's spans are in order, apart and on its text's char boundaries.
+    /// each Code's spans are in order, apart and on its text's char boundaries, and its offer
+    /// fits.
     fn valid(&self, depth: usize) -> bool {
         let spans = match self {
             Self::Grid { cols, cells, texts, .. } => grid(*cols, cells, texts.len()),
@@ -740,15 +764,16 @@ impl Node {
                 let inside = cursor.is_none_or(|(r, c)| r < *rows && c < *cols);
                 n > 0 && n <= SCREEN_CELLS && cells.len() == n * CELL_BYTES && inside
             }
-            Self::Code { text, spans, .. } => {
+            Self::Code { text, spans, offer, .. } => {
                 let mut end = 0;
-                spans.iter().all(|s| {
-                    let start = s.start as usize;
-                    let stop = start.saturating_add(s.len as usize);
-                    let ok = start >= end && text.is_char_boundary(start);
-                    end = stop;
-                    ok && text.is_char_boundary(stop)
-                })
+                offer.fits(text)
+                    && spans.iter().all(|s| {
+                        let start = s.start as usize;
+                        let stop = start.saturating_add(s.len as usize);
+                        let ok = start >= end && text.is_char_boundary(start);
+                        end = stop;
+                        ok && text.is_char_boundary(stop)
+                    })
             }
             _ => true,
         };
@@ -763,10 +788,13 @@ impl Node {
             Self::Text { id, style, text } => o.head(3, *id, n).u8(*style as u8).str(text),
             Self::Button { id, variant, label } => o.head(4, *id, n).u8(*variant as u8).str(label),
             Self::Input { id, value, placeholder } => o.head(5, *id, n).str(value).str(placeholder),
-            Self::Code { id, version, line_numbers, text, spans } => {
-                let o = o.head(6, *id, n).u32(*version).u8((*line_numbers).into());
+            Self::Code { id, version, line_numbers, text, spans, offer } => {
+                // With nothing offered it is the kind every desktop reads; an offer has its own.
+                let kind = if *offer == Offer::default() { 6 } else { 32 };
+                let o = o.head(kind, *id, n).u32(*version).u8((*line_numbers).into());
                 let o = o.str(text).len(spans.len());
-                spans.iter().fold(o, |o, s| o.u32(s.start).u32(s.len).u8(s.class as u8))
+                let o = spans.iter().fold(o, |o, s| o.u32(s.start).u32(s.len).u8(s.class as u8));
+                if kind == 6 { o } else { o.u32(offer.at).str(&offer.text) }
             }
             Self::Separator => o.head(7, 0, n),
             Self::Spacer { px } => o.head(8, 0, n).u16(*px),
@@ -837,7 +865,8 @@ impl Node {
             3 => Self::Text { id, style: Style::from_u8(r.u8()?)?, text: r.str()? },
             4 => Self::Button { id, variant: Variant::from_u8(r.u8()?)?, label: r.str()? },
             5 => Self::Input { id, value: r.str()?, placeholder: r.str()? },
-            6 => Self::read_code(r, id)?,
+            6 => Self::read_code(r, id, false)?,
+            32 => Self::read_code(r, id, true)?,
             7 if id == 0 => Self::Separator,
             8 if id == 0 => Self::Spacer { px: r.u16()? },
             9 => Self::Card { id, children: Vec::new() },
@@ -937,7 +966,7 @@ impl Node {
         canvas(w, h, &draws).then_some(Self::Canvas { id, w, h, draws })
     }
 
-    fn read_code(r: &mut Reader<'_>, id: u32) -> Option<Self> {
+    fn read_code(r: &mut Reader<'_>, id: u32, offered: bool) -> Option<Self> {
         let (version, line_numbers, text) = (r.u32()?, r.bool()?, r.str()?);
         let n = r.count().filter(|n| *n <= r.0.len() / 9)?;
         let mut spans = Vec::with_capacity(n);
@@ -952,7 +981,14 @@ impl Node {
             end = stop;
             spans.push(span);
         }
-        Some(Self::Code { id, version, line_numbers, text, spans })
+        let offer = match offered {
+            // No offer is said by the other kind.
+            true => {
+                Some(Offer { at: r.u32()?, text: r.str()? }).filter(|o| *o != Offer::default())?
+            }
+            false => Offer::default(),
+        };
+        offer.fits(&text).then_some(Self::Code { id, version, line_numbers, text, spans, offer })
     }
 }
 

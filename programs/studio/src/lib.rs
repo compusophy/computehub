@@ -16,6 +16,7 @@
 
 mod edit;
 mod make;
+mod offer;
 mod report;
 mod run;
 mod view;
@@ -51,6 +52,8 @@ pub trait Disk {
     fn append(&mut self, path: &str, text: &str) -> io::Result<()>;
     /// Whether anything is at `path`.
     fn exists(&mut self, path: &str) -> bool;
+    /// The files in the directory `dir`, by their paths, in order (none: nothing).
+    fn list(&mut self, dir: &str) -> Vec<String>;
 }
 
 /// The program's files: `std::fs`, which WASI serves from the desktop's VFS.
@@ -75,6 +78,15 @@ impl Disk for Fs {
 
     fn exists(&mut self, path: &str) -> bool {
         std::fs::metadata(path).is_ok()
+    }
+
+    fn list(&mut self, dir: &str) -> Vec<String> {
+        let Ok(files) = std::fs::read_dir(dir) else { return Vec::new() };
+        let name = |f: std::io::Result<std::fs::DirEntry>| f.ok()?.file_name().into_string().ok();
+        let mut files: Vec<String> =
+            files.filter_map(name).map(|name| [dir, "/", &name].concat()).collect();
+        files.sort();
+        files
     }
 }
 

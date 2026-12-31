@@ -96,7 +96,8 @@ fn input(id: u32, value: &str) -> Node {
 }
 
 fn code(version: u32, text: &str, spans: Vec<Span>) -> Node {
-    Node::Code { id: 4, version, line_numbers: true, text: text.into(), spans }
+    let offer = uiwire::Offer::default();
+    Node::Code { id: 4, version, line_numbers: true, text: text.into(), spans, offer }
 }
 
 fn change(id: u32, version: u32, text: &str) -> Event {

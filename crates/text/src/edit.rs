@@ -53,6 +53,11 @@ impl Editor {
         self.lines().count()
     }
 
+    /// The caret's place in the text, in bytes.
+    pub fn at(&self) -> usize {
+        self.at
+    }
+
     /// The caret as (line, column), both from 0.
     pub fn caret(&self) -> (usize, usize) {
         let mut before = self.halves().0.split('\n');

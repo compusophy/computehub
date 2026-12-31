@@ -213,15 +213,17 @@ impl Texts {
                 self.inputs.push(i);
                 self.said.push((*id, value.clone()));
             }
-            Node::Code { id, version, text, spans, .. } if *id != 0 => {
+            Node::Code { id, version, text, spans, offer, .. } if *id != 0 => {
                 let c = old.codes.iter().position(|c| c.0 == *id).map(|c| old.codes.remove(c).1);
                 let mut c = c.unwrap_or_else(|| Code::new(text, *version));
                 if *version > c.version {
                     c.set_text(text, *version);
                 }
+                // What the program colored and offers is of the text it saw: this one, or not.
                 if *version == c.version {
                     let s: Vec<_> = spans.iter().map(|s| (s.start, s.len, s.class as u8)).collect();
                     c.set_spans(&s);
+                    c.set_offer(offer.at as usize, &offer.text);
                 }
                 self.codes.push((*id, c));
             }

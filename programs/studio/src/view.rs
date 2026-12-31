@@ -8,7 +8,7 @@ use crate::edit::{DRAFT, MAKE, NEW, SEND, STOP, TOGGLE, spans};
 use crate::make::now;
 use crate::{Studio, file_name, text};
 use coder::ai::clip;
-use uiwire::{Frame, Node, Request, Style, Variant};
+use uiwire::{Frame, Node, Offer, Request, Style, Variant};
 
 /// Narrower than this, a make takes the keyboard away.
 const NARROW: u16 = 600;
@@ -99,9 +99,9 @@ impl Studio {
         if !caption.is_empty() {
             nodes.push(text(Style::Small, &caption));
         }
-        let code = |(id, version), numbers, text: &str, spans| {
+        let code = |(id, version), numbers, text: &str, spans, offer| {
             let text = text.to_string();
-            fill(vec![Node::Code { id, version, line_numbers: numbers, text, spans }])
+            fill(vec![Node::Code { id, version, line_numbers: numbers, text, spans, offer }])
         };
         match making {
             Some(m) => {
@@ -126,11 +126,14 @@ impl Studio {
                 let lit =
                     if streaming { tail.rfind('\n').map_or(0, |i| i + 1) } else { tail.len() };
                 let marks = spans(tail.get(..lit).unwrap_or(""), m.mark().filter(|_| !streaming));
-                nodes.push(code((DRAFT, self.drafts), !streaming, tail, marks));
+                nodes.push(code((DRAFT, self.drafts), !streaming, tail, marks, Offer::default()));
             }
             None if self.code => {
                 let marks = spans(&self.text, self.mark);
-                nodes.push(code((self.code_id(), self.version), true, &self.text, marks))
+                // An offer is of one text: the one the desktop has, or it is not said.
+                let offer = Some(&self.offer).filter(|o| o.0 == self.version);
+                let offer = offer.map_or_else(Offer::default, |o| o.1.clone());
+                nodes.push(code((self.code_id(), self.version), true, &self.text, marks, offer))
             }
             None => {
                 if let Some(live) = &self.live {

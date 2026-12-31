@@ -38,7 +38,9 @@ struct Geo {
 /// A multi-line code editor. Arrows, Home, End, Page Up and Down move the caret, and with Shift
 /// select from where it was; Enter keeps the indent, Tab types two spaces; a press places the
 /// caret, a drag selects from there, and the wheel scrolls whole rows, taking the caret along.
-/// What is typed or pasted takes the place of what is selected. Each edit adds one to `version`
+/// Its owner may offer how the text goes on ([`Code::set_offer`]): shown faint after the caret,
+/// and Tab types it. What is typed or pasted takes the place of what is selected. Each edit adds
+/// one to `version`
 /// and can be undone ([`Code::undo`]: an edit too), a run of typing or of erasing at once. Spans
 /// color the text they were set for: after an edit, each line keeps its colors while its text is
 /// unchanged.
@@ -57,6 +59,8 @@ pub struct Code {
     marks: Vec<(String, Vec<Run>)>,
     /// The editor before each of its last edits, and after those undone.
     past: History<Editor>,
+    /// What its owner would go on with, and the byte of the text it is for.
+    offer: (usize, String),
 }
 
 impl Code {
@@ -74,6 +78,24 @@ impl Code {
         }
         (self.ed, self.version) = (Editor::new(text), version);
         self.ed.set_caret(line, col);
+        self.offer.1.clear();
+    }
+
+    /// What the owner would go on with at byte `at` of the text as it stands (nothing: none).
+    /// Any edit withdraws it.
+    pub fn set_offer(&mut self, at: usize, text: &str) {
+        self.offer.0 = at;
+        self.offer.1.clear();
+        self.offer.1.push_str(text);
+    }
+
+    /// The offer, while it shows: the caret is where it is for, at a line's end, and nothing is
+    /// selected.
+    pub fn offered(&self) -> Option<&str> {
+        let (at, text) = (self.offer.0, &self.offer.1);
+        let rest = self.ed.as_str().get(at..).filter(|_| self.ed.at() == at)?;
+        let shows = !text.is_empty() && self.ed.selection().is_none();
+        (shows && (rest.is_empty() || rest.starts_with('\n'))).then_some(text)
     }
 
     /// Colors the current text with `spans`, in order and apart.
@@ -116,6 +138,8 @@ impl Code {
     pub fn key(&mut self, key: Key, shift: bool) -> Option<bool> {
         let (line, page) = (self.ed.caret().0, self.geo.map_or(20, |g| g.rows));
         let last = self.ed.line_count() - 1;
+        // Tab types what is offered, or two spaces.
+        let tab = self.offered().map_or_else(|| String::from("  "), String::from);
         let run = match key {
             Key::Enter | Key::Tab => TYPING,
             Key::Backspace => BACK,
@@ -126,7 +150,7 @@ impl Code {
         };
         let edited = self.edit(run, |ed| match key {
             Key::Enter => ed.newline(),
-            Key::Tab => ed.insert("  "),
+            Key::Tab => ed.insert(&tab),
             Key::Backspace | Key::Delete => ed.delete(key == Key::Backspace),
             Key::Left | Key::Right => ed.arrow(key == Key::Left, shift),
             _ => {
@@ -163,6 +187,7 @@ impl Code {
         self.version = self.version.wrapping_add(u32::from(edited));
         match edited {
             true => {
+                self.offer.1.clear();
                 let bytes = before.len();
                 self.past.edit(run, || (before, bytes));
             }
@@ -194,6 +219,7 @@ impl Code {
         let bytes = self.ed.len();
         let done = self.past.undo(&mut self.ed, bytes);
         self.version = self.version.wrapping_add(u32::from(done));
+        self.offer.1.clear();
         done
     }
 
@@ -202,6 +228,7 @@ impl Code {
         let bytes = self.ed.len();
         let done = self.past.redo(&mut self.ed, bytes);
         self.version = self.version.wrapping_add(u32::from(done));
+        self.offer.1.clear();
         done
     }
 
@@ -332,6 +359,15 @@ impl Code {
                     let style = mono.with_color(*inks.get(usize::from(class)).unwrap_or(&plain));
                     ui.text(x, base, c.encode_utf8(&mut [0; 4]), style);
                 }
+            }
+        }
+        // What is offered, faint, from the caret to its line's end.
+        if let Some(offer) = self.offered().filter(|_| focus) {
+            let base = ui.text_system().snap(text.y + (cl - self.top) as f32 * row + asc);
+            let room = (cols + 1).saturating_sub(cc - self.left);
+            for (k, c) in offer.chars().take(room).enumerate().filter(|c| c.1 != ' ') {
+                let x = text.x + (cc - self.left + k) as f32 * cell;
+                ui.text(x, base, c.encode_utf8(&mut [0; 4]), mono.with_color(t.text_faint));
             }
         }
         // The clamps above keep the caret in view.

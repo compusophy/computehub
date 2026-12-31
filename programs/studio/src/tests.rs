@@ -31,6 +31,12 @@ impl Disk for Mem {
     fn exists(&mut self, path: &str) -> bool {
         self.contains_key(path)
     }
+    fn list(&mut self, dir: &str) -> Vec<String> {
+        let inside = |p: &&String| {
+            p.strip_prefix(dir).and_then(|r| r.strip_prefix('/')).is_some_and(|r| !r.contains('/'))
+        };
+        self.keys().filter(inside).cloned().collect()
+    }
 }
 
 const COUNTER: &str = include_str!("../samples/counter.app");
@@ -207,6 +213,64 @@ fn classes<'t>(text: &'t str, spans: &[uiwire::Span]) -> Vec<(&'t str, Class)> {
 }
 
 const BROKEN: &str = "state n = 0;\nlabel nope;\n";
+
+/// What a frame's Code offers: where, and what.
+fn offered(f: &Frame) -> (u32, &str) {
+    let found = all(&f.nodes).into_iter().find_map(|n| match n {
+        Node::Code { offer, .. } => Some((offer.at, offer.text.as_str())),
+        _ => None,
+    });
+    found.expect("a code editor")
+}
+
+/// The caret is past what was typed, or where something was taken out; and where the text says
+/// it two ways, at the line's end.
+#[test]
+fn the_caret_is_found_from_what_an_edit_changed() {
+    use crate::offer::caret;
+    let cases = [
+        ("ab", "abx", 3),
+        ("aa", "aaa", 3),
+        ("ab\ncd", "abx\ncd", 3),
+        ("ab\ncd", "ab\n\ncd", 3),
+        ("abc", "ab", 2),
+        ("abcd", "abd", 2),
+        ("", "let", 3),
+        ("same", "same", 4),
+    ];
+    for (old, new, at) in cases {
+        assert_eq!(caret(old, new), at, "{old:?} to {new:?}");
+    }
+}
+
+/// The code offers how a line goes on by the apps the device holds, at the caret and only at a
+/// line's end; the person's own app teaches it, and the app being written is not read twice.
+#[test]
+fn the_code_offers_how_a_line_goes_on_by_what_the_device_holds() {
+    let line = "button \"Count the sheep\" { sheep = sheep + 1; }\n";
+    let held = ["state sheep = 0;\n", &line.repeat(30)].concat();
+    let mine = [coder::ai::HOME, "/apps/sheep.app"].concat();
+    let disk = with(&[(&mine, &held), ("/apps/new.app", COUNTER)]);
+    let mut w = Win::new(&["edit", "new.app"], disk);
+    let id = code(&w.last(&[click(TOGGLE)])).0;
+    // Nothing is offered before an edit, nor inside a line.
+    let begun = [COUNTER, "button \"Count the sh"].concat();
+    let f = w.last(&[change(id, 1, &begun)]);
+    assert_eq!(offered(&f), (begun.len() as u32, "eep\" { sheep = sheep + 1; }"));
+    let inside = [COUNTER, "button \"Count the shX\nlabel 1;\n"].concat();
+    let typed = inside.replace('X', "");
+    assert_eq!(offered(&w.last(&[change(id, 2, &typed)])), (0, ""));
+    // Typed on, to a line's end again: the offer is for the text as it is now.
+    let on = [COUNTER, "button \"Count the she"].concat();
+    let f = w.last(&[change(id, 3, &on)]);
+    let (at, offer) = offered(&f);
+    assert!(at == on.len() as u32 && offer.starts_with("ep\" {"), "{at} {offer:?}");
+    // Another program in its place is not offered what the last one was.
+    let mut s = Studio::new("/apps/new.app");
+    s.offer = (1, uiwire::Offer { at: 3, text: "old".into() });
+    s.replace("label 1;\n".into(), &mut with(&[]));
+    assert_eq!((s.version, s.offer.1.text.as_str()), (1, ""));
+}
 
 #[test]
 fn opens_empty_with_only_the_prompt_centered() {

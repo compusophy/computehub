@@ -19,4 +19,5 @@ path = "src/main.rs"
 compusophy-applang.workspace = true
 compusophy-coder.workspace = true
 compusophy-lang.workspace = true
+compusophy-recall.workspace = true
 compusophy-uiwire.workspace = true

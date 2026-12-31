@@ -144,7 +144,8 @@ fn panes_take_their_width_chips_are_small_and_fills_match_a_taller_sibling() {
     let (mut texts, mut view) = (Texts::default(), View::default());
     texts.codes.push((4, Code::new("a", 1)));
     let (spans, text) = (Vec::new(), "a".into());
-    let code = Node::Code { id: 4, version: 1, line_numbers: true, text, spans };
+    let offer = uiwire::Offer::default();
+    let code = Node::Code { id: 4, version: 1, line_numbers: true, text, spans, offer };
     let chip = Node::Button { id: 7, variant: Variant::Chip, label: "a dice roller".into() };
     let pane = Node::Pane { id: 0, w: 200, children: vec![Node::Spacer { px: 300 }, chip] };
     let fill = Node::Fill { id: 0, children: vec![code] };
@@ -877,8 +878,14 @@ fn trees_draw_with_the_toolkit_and_fills_take_the_rest() {
     let row =
         vec![button(1, Variant::Primary), button(2, Variant::Danger), text(Style::Small, "a")];
     let row = Node::Row { id: 0, gap: 8, children: row };
-    let code =
-        Node::Code { id: 4, version: 1, line_numbers: true, text: "a\nb".into(), spans: vec![] };
+    let code = Node::Code {
+        id: 4,
+        version: 1,
+        line_numbers: true,
+        text: "a\nb".into(),
+        spans: vec![],
+        offer: uiwire::Offer::default(),
+    };
     let input = |v: &str| Node::Input { id: 5, value: v.into(), placeholder: "name".into() };
     let card = Node::Card { id: 0, children: vec![input("v"), Node::Separator] };
     let item = Node::Item { id: 9, text: "E1 2:3 bad".into(), detail: "x".into(), selected: true };
@@ -1086,13 +1093,43 @@ fn areas_select_by_keys_and_drags_and_undo_their_edits() {
     texts.press(2, 0.0, 0.0);
     assert!(!texts.drag(0.0, 0.0));
     let text = "let a;\nb".into();
-    let code = [Node::Code { id: 4, version: 1, line_numbers: false, text, spans: vec![] }];
+    let offer = uiwire::Offer::default();
+    let code = [Node::Code { id: 4, version: 1, line_numbers: false, text, spans: vec![], offer }];
     let mut texts = Texts::default();
     texts.adopt(&code, &[]);
     let c = draw(&code, &mut texts, &mut view, None).hit(4).rect;
     assert!(texts.press(4, c.x + 6.0, c.y + 8.0) && texts.drag(c.x + 6.0 + 8.0 * 3.0, c.y + 8.0));
     assert_eq!(texts.codes[0].1.selected(), "let");
     assert!(!texts.drag(c.x + 6.0 + 8.0 * 3.0, c.y + 8.0), "the same char: nothing to redraw");
+}
+
+/// What a program offers for the text as the desktop has it is shown; for a text the person has
+/// since changed, it is not.
+#[test]
+fn a_code_takes_what_is_offered_for_the_text_it_has() {
+    let frame = |version: u32, text: &str, offer: &str| {
+        let offer = uiwire::Offer { at: text.len() as u32, text: offer.into() };
+        let (text, spans) = (text.to_string(), vec![]);
+        [Node::Code { id: 4, version, line_numbers: false, text, spans, offer }]
+    };
+    let mut texts = Texts::default();
+    texts.adopt(&frame(1, "let total = pr", "ice;"), &[]);
+    fn code(texts: &mut Texts) -> &mut Code {
+        &mut texts.codes[0].1
+    }
+    code(&mut texts).ed.set_caret(0, 14);
+    assert_eq!(code(&mut texts).offered(), Some("ice;"));
+    // The person types on: the offer for the older text is gone, and a frame of that older
+    // text does not bring one back.
+    assert!(code(&mut texts).insert("o"));
+    assert_eq!(code(&mut texts).offered(), None);
+    texts.adopt(&frame(1, "let total = pr", "ice;"), &[]);
+    assert_eq!(code(&mut texts).offered(), None);
+    // The frame that answers the edit does.
+    texts.adopt(&frame(2, "let total = pro", "fit;"), &[]);
+    assert_eq!(code(&mut texts).offered(), Some("fit;"));
+    assert_eq!(code(&mut texts).key(Key::Tab, false), Some(true));
+    assert_eq!(code(&mut texts).ed.text(), "let total = profit;");
 }
 
 #[test]

@@ -593,6 +593,52 @@ fn apps_and_their_context() {
     assert_eq!(app.title(), "Echo 1");
 }
 
+/// What the owner offers shows faint after the caret while the caret is where it is for, at a
+/// line's end; Tab types it; any edit, or a caret elsewhere, and it is gone.
+#[test]
+fn code_shows_what_is_offered_and_tab_types_it() {
+    let mut t = ts();
+    let mut c = Code::new("let total = pr\nlabel x;", 1);
+    let rect = RectF::new(10.0, 10.0, 300.0, 120.0);
+    // What is offered, and the faint glyphs drawn.
+    let mut shown = |c: &mut Code| -> (Option<String>, usize) {
+        let (_, list, _) = frame(&mut t, DUSK, rect, state(None, None, true), |ui| {
+            c.draw(ui, WidgetId(4), rect, false, true);
+        });
+        (c.offered().map(String::from), find(&list, 4.0, Some(DUSK.text_faint)).len())
+    };
+    c.ed.set_caret(0, 14);
+    assert_eq!(shown(&mut c), (None, 0));
+    c.set_offer(14, "ice * count;");
+    // Ten glyphs: the blanks draw nothing.
+    assert_eq!(shown(&mut c), (Some("ice * count;".into()), 10));
+    // Not where the caret is elsewhere, nor with text selected, nor inside a line.
+    c.ed.set_caret(1, 0);
+    assert_eq!(shown(&mut c), (None, 0));
+    c.ed.set_caret(0, 14);
+    c.select_all();
+    assert_eq!(c.offered(), None);
+    c.ed.select(false);
+    c.ed.set_caret(0, 14);
+    c.set_offer(4, "x");
+    c.ed.set_caret(0, 4);
+    assert_eq!(c.offered(), None);
+    // Tab types it, as one edit, and it is gone; Tab again is two spaces.
+    c.set_offer(14, "ice * count;");
+    c.ed.set_caret(0, 14);
+    let v = c.version;
+    assert_eq!(c.key(Key::Tab, false), Some(true));
+    assert_eq!((c.ed.text(), c.version), ("let total = price * count;\nlabel x;".into(), v + 1));
+    assert_eq!(c.offered(), None);
+    assert_eq!(c.key(Key::Tab, false), Some(true));
+    assert!(c.ed.text().starts_with("let total = price * count;  \n"));
+    // Typing withdraws an offer, and so does undoing.
+    c.set_offer(c.ed.at(), "more");
+    assert!(c.offered().is_some() && c.insert("x") && c.offered().is_none());
+    c.set_offer(c.ed.at(), "more");
+    assert!(c.undo() && c.offered().is_none());
+}
+
 #[test]
 fn code_edits_scrolls_and_colors_its_spans() {
     let mut t = ts();

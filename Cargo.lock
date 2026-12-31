@@ -417,6 +417,7 @@ dependencies = [
  "compusophy-applang",
  "compusophy-coder",
  "compusophy-lang",
+ "compusophy-recall",
  "compusophy-uiwire",
 ]
 

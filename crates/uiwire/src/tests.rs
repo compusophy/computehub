@@ -14,7 +14,8 @@ fn col(children: Vec<Node>) -> Node {
 
 fn code(text: &str, spans: &[(u32, u32)]) -> Node {
     let spans = spans.iter().map(|&(start, len)| Span { start, len, class: Class::Name });
-    Node::Code { id: 9, version: 1, line_numbers: false, text: text.into(), spans: spans.collect() }
+    let (text, spans, offer) = (text.into(), spans.collect(), Offer::default());
+    Node::Code { id: 9, version: 1, line_numbers: false, text, spans, offer }
 }
 
 /// A frame with every request and node kind, nested.
@@ -27,8 +28,14 @@ fn sample() -> Frame {
     let row = vec![title, Node::Button { id: 3, variant: Variant::Danger, label: "Run".into() }];
     let item = Node::Item { id: 6, text: "a".into(), detail: "b".into(), selected: true };
     let chip = Node::Button { id: 10, variant: Variant::Chip, label: "a dice roller".into() };
-    let code =
-        Node::Code { id: 7, version: 3, line_numbers: true, text: "let é = 1;".into(), spans };
+    let code = Node::Code {
+        id: 7,
+        version: 3,
+        line_numbers: true,
+        text: "let é = 1;".into(),
+        spans,
+        offer: Offer { at: 10, text: "ok".into() },
+    };
     let children = vec![
         Node::Row { id: 0, gap: 4, children: row },
         Node::Input { id: 4, value: "abc".into(), placeholder: "name".into() },
@@ -194,6 +201,41 @@ fn codes_and_layout_are_as_documented() {
     let data = Event::AiData { id: 1, data: vec![0xC3] };
     assert_eq!(data.encode(), [8, 1, 0, 0, 0, 1, 0, 0, 0, 0xC3]);
     assert_eq!(Event::Ask { text: "hi".into() }.encode(), [10, 2, 0, 0, 0, b'h', b'i']);
+}
+
+/// A Code that offers nothing is the kind every desktop reads, to the byte; one that offers is a
+/// kind of its own, read back whole; and a bad offer neither checks nor decodes.
+#[test]
+fn a_code_says_what_it_offers_in_a_kind_of_its_own() {
+    let with = |at: u32, offer: &str| {
+        let (text, offer) = ("let é = 1;\n".to_string(), Offer { at, text: offer.into() });
+        Node::Code { id: 9, version: 2, line_numbers: false, text, spans: vec![], offer }
+    };
+    let plain = with(0, "").encode();
+    assert_eq!(plain[0], 6);
+    let offered = with(11, "label é;");
+    let bytes = offered.encode();
+    assert_eq!((bytes[0], &bytes[1..plain.len()]), (32, &plain[1..]));
+    assert_eq!(
+        bytes[plain.len()..],
+        [&[11, 0, 0, 0, 9, 0, 0, 0][..], "label é;".as_bytes()].concat()
+    );
+    assert_eq!(Node::decode(&bytes), Some(offered));
+    assert_eq!(Node::decode(&plain), Some(with(0, "")));
+    // No offer in the offering kind is not canonical.
+    let mut none = plain.clone();
+    none[0] = 32;
+    none.extend([0; 8]);
+    assert_eq!(Node::decode(&none), None);
+    let frame = |n: Node| Frame { nodes: vec![n], ..Frame::default() };
+    let long = "x".repeat(MAX_OFFER + 1);
+    let bad = [with(5, "x"), with(99, "x"), with(4, "a\nb"), with(4, "a\tb"), with(4, &long)];
+    for node in bad {
+        let f = frame(node);
+        assert!(f.encode_checked().is_none() && Frame::decode(&f.encode()).is_none(), "{f:?}");
+    }
+    let most = frame(with(4, &"x".repeat(MAX_OFFER)));
+    assert!(most.encode_checked().is_some() && Frame::decode(&most.encode()) == Some(most));
 }
 
 #[test]

@@ -2,6 +2,7 @@
 //! make, [`crate::view`] draws it.
 
 use crate::make::Making;
+use crate::offer::{Offers, caret};
 use crate::report::Report;
 use crate::{Disk, Live, View};
 use applang::Span;
@@ -10,7 +11,7 @@ use coder::ai::{DEFAULT_MODEL, about, clip, free_path, problem, shown, slug};
 /// Why a new app was not saved.
 pub(crate) const TAKEN: &str = "not saved: every name for it in ~/apps is taken";
 use std::io::ErrorKind;
-use uiwire::{Event, Frame, Key, Request, Style, mods};
+use uiwire::{Event, Frame, Key, Offer, Request, Style, mods};
 
 /// Studio's own widgets, all below [`crate::APP`], where the app's begin: Make, Stop, the code
 /// view's toggle, Send to compusophy, New app, the prompt, the code and the draft. The overlay
@@ -59,6 +60,10 @@ pub struct Studio {
     lost: bool,
     /// The problem's bytes while the text is still the one it was found in.
     pub(crate) mark: Option<Span>,
+    /// What reads the code as it is written and offers how its line goes on (once the code is
+    /// first edited), and its last offer with the version of the text it is for.
+    offers: Option<Offers>,
+    pub(crate) offer: (u32, Offer),
     /// The prompt being typed, and how many times Studio set it.
     pub(crate) prompt: String,
     pub(crate) set: u32,
@@ -146,6 +151,8 @@ impl Studio {
     pub(crate) fn replace(&mut self, text: String, disk: &mut dyn Disk) {
         self.edits = self.edits.wrapping_add(1);
         (self.version, self.dirty, self.lost, self.mark) = (1, false, false, None);
+        // Another text: what was offered for the last one is not for it.
+        self.offer = (0, Offer::default());
         self.preview(Live::new(&text, &self.path, disk));
         self.caption = about(&text);
         self.text = text;
@@ -225,6 +232,10 @@ impl Studio {
             self.lost = true;
             self.status = (Style::Error, "the code is over 256 KiB; this edit was not kept".into());
         } else {
+            // How the line the caret is on may go on, by what this device has seen.
+            let at = caret(&self.text, text);
+            let offers = self.offers.get_or_insert_with(|| Offers::new(disk, &self.path));
+            self.offer = (*version, offers.at(text, at));
             (self.text, self.version, self.lost, self.dirty) =
                 (text.clone(), *version, false, true);
             self.mark = None;
