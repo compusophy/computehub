@@ -912,6 +912,7 @@ impl Pool {
         let (mut open, mut opened, mut found) = ((0, 0, 0, 0, 0), Vec::new(), Vec::new());
         let mut open_test = (0, 0);
         let mut read = (0, 0);
+        let mut gpu = (0, 0);
         let mut gifts = Vec::new();
         for w in words {
             let Some((kind, rest)) = w.split_at_checked(1) else { continue };
@@ -941,6 +942,11 @@ impl Pool {
                 "r" => {
                     let mut n = || num(part()).0.unwrap_or(0);
                     read = (n(), n());
+                }
+                // Its GPU beside its CPU: how many times faster, and the products it made.
+                "u" => {
+                    let mut n = || num(part()).0.unwrap_or(0);
+                    gpu = (n().min(u32::MAX.into()) as u32, n());
                 }
                 "o" if opened.len() < SHOWN => {
                     opened.push(u64::from_str_radix(part(), 16).unwrap_or(0));
@@ -1008,6 +1014,7 @@ impl Pool {
         let said = pool::Loom { bits, counts, judged, learned, steps, sent, got, cards, ledger,
             wrote: l.wrote.clone(), open_bits, open_judged, open_counts, open_cards, read,
             read_judged, open_read, open_read_judged, open_test, open_tested,
+            gpu: gpu.0, products: gpu.1,
             ..pool::Loom::default() };
         l.said = said;
         // The cards a profile keeps are other ones: its lines are to be kept anew.

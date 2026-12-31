@@ -19,6 +19,8 @@ pub struct Js {
     perf: Performance,
     crypto: Crypto,
     pub mem: Option<WebAssembly::Memory>,
+    /// The worker's GPU: not yet asked for, none, or the one a first request made.
+    gpu: Option<Option<crate::gpu::Gpu>>,
 }
 
 /// Where `len` more bytes go in a ring holding `head - tail`: `(at, first, n)`,
@@ -34,7 +36,7 @@ impl Js {
         let scope = crate::scope();
         let (perf, crypto) = (scope.performance().unwrap_throw(), scope.crypto().unwrap_throw());
         let (words, bytes) = (Int32Array::new(sab), Uint8Array::new(sab));
-        Js { words, bytes, tty: tty.unwrap_or_default(), perf, crypto, mem: None }
+        Js { words, bytes, tty: tty.unwrap_or_default(), perf, crypto, mem: None, gpu: None }
     }
 
     fn load(&self, i: u32) -> i32 {
@@ -136,6 +138,10 @@ impl Host for Js {
             self.sleep(if stdin { INPUT } else { SLEEP }, 0, end - self.perf.now());
         }
         ready()
+    }
+
+    fn gpu(&mut self, request: &[u8]) -> Result<Vec<u8>, u16> {
+        crate::gpu::answer(&mut self.gpu, request)
     }
 
     fn winsize(&self) -> (u16, u16) {

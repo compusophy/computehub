@@ -69,6 +69,13 @@ impl Host for Fake {
     fn winsize(&self) -> (u16, u16) {
         (80, 24)
     }
+    // A GPU that answers a request with its bytes turned round, and has none for an empty one.
+    fn gpu(&mut self, request: &[u8]) -> Result<Vec<u8>, u16> {
+        if request.is_empty() {
+            return Err(ENOSYS);
+        }
+        Ok(request.iter().rev().copied().collect())
+    }
 }
 
 fn start(tty: Option<(u16, u16)>, env: &[&str]) -> Start {
@@ -431,7 +438,7 @@ fn readdir_reads_every_page_cuts_at_the_buffer_and_never_skips_entries_removed_m
 fn dev_holds_null_tty_winsize_draw_and_events() {
     let mut t = T::new(Some((80, 24)), &[]);
     let devs: Vec<_> = t.readdir(7, 1_000, 0).0.into_iter().map(|e| (e.2, e.3)).collect();
-    let names = ["consctl", "draw", "events", "job", "null", "tty", "winsize"];
+    let names = ["consctl", "draw", "events", "gpu", "job", "null", "tty", "winsize"];
     let names = names.map(|n| (2, n.into()));
     assert_eq!(devs, [vec![(3, ".".into()), (3, "..".into())], names.to_vec()].concat());
     let bad = [("nope", 0), ("null", CREAT | EXCL), ("tty", DIR)].map(|(d, o)| t.open(7, d, o, 0));
@@ -456,6 +463,19 @@ fn dev_holds_null_tty_winsize_draw_and_events() {
     t.put(0, &[0, (1 << 20) + 1].map(u32::to_le_bytes).concat());
     assert_eq!(t.ok(FD_WRITE, &[draw, 0, 1, 64]), E2BIG);
     assert_eq!([t.io(FD_READ, draw, 1, &[]).0, t.io(FD_PWRITE, draw, 1, &[0]).0], [EBADF, ESPIPE]);
+    // A write to /dev/gpu is one whole request, answered at once; reads take the answer, as
+    // much as each asks, and a device with no GPU says ENOSYS. None of it is the kernel's.
+    let (gpu, asked) = (t.open(7, "gpu", 0, 0).unwrap(), t.h.ops.len());
+    let _ = (t.put(BUF, b"abc"), t.put(BUF + 100, b"de"));
+    t.put(0, &[BUF as u32, 3, BUF as u32 + 100, 2].map(u32::to_le_bytes).concat());
+    assert_eq!((t.ok(FD_WRITE, &[gpu, 0, 2, 64]), t.num(64, 4)), (0, 5));
+    assert_eq!((t.io(FD_READ, gpu, 2, &[]), t.got(2)), ((0, 2), b"ed".to_vec()));
+    assert_eq!((t.io(FD_READ, gpu, 9, &[]), t.got(3)), ((0, 3), b"cba".to_vec()));
+    assert_eq!(t.io(FD_READ, gpu, 9, &[]), (0, 0));
+    assert_eq!([t.io(FD_WRITE, gpu, 0, &[]).0, t.io(FD_PWRITE, gpu, 1, &[0]).0], [ENOSYS, ESPIPE]);
+    t.put(0, &[0, GPU_MAX as u32 + 1].map(u32::to_le_bytes).concat());
+    assert_eq!(t.ok(FD_WRITE, &[gpu, 0, 1, 64]), E2BIG);
+    assert_eq!(t.h.ops.len(), asked, "the GPU is the worker's own: the kernel is asked nothing");
     // A read takes one event; a part the guest did not take waits in the worker.
     let _ = (t.h.k.post_event(t.h.pid, b"abcdef"), t.h.k.post_event(t.h.pid, b"gh"));
     t.h.ops.clear();

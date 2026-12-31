@@ -29,7 +29,9 @@ never weights; a node keeps a card only if its own mix then reads held-out text 
 bits, and strangers are told only what a second node keeps that is given public text alone
 (the open loom: one figure on every device); a weak device adds by what only it knows (its text, given on purpose to the public
 tape, where a node keeps a text only if it reads like what every device has, and what its
-dice find). Circle packing is done and was never the goal: the goal is the model.
+dice find). The model is device agnostic, learns without end and is scale invariant: any
+number of devices of any kind join, and each gives both its CPU and its GPU (through WebGL2,
+which every device has; never WebGPU alone). Circle packing is done and was never the goal: the goal is the model.
 Experiments run on the weak devices (the laptop, old
 machines); compusophy's PC only verifies, briefly, never the whole card, never overnight.
 Later it boots by itself on x86: an extremely minimal OS that makes old

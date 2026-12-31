@@ -102,6 +102,25 @@ fn verdict(wrote: &str) -> String {
 }
 
 /// A count with its thousands apart.
+/// What this device's GPU does beside its CPU, if a program reaches one.
+fn gpu(l: &pool::Loom) -> Option<String> {
+    let times = format!("{}.{}", l.gpu / 100, l.gpu % 100 / 10);
+    match l.gpu {
+        0 => None,
+        1..=100 => Some(format!(
+            "This device's GPU multiplies {times} times as fast as its CPU: the CPU trains alone"
+        )),
+        _ if l.products == 0 => Some(format!(
+            "Its GPU multiplies {times} times as fast as its CPU: it is given the networks it \
+             trains faster, none yet"
+        )),
+        _ => Some(format!(
+            "Its GPU trains beside its CPU: it multiplies {times} times as fast, {} products so far",
+            count(l.products)
+        )),
+    }
+}
+
 fn count(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
@@ -666,6 +685,7 @@ impl View {
                     _ = write!(does, " \u{b7} sent {} KB, got {} KB", kb(l.sent), kb(l.got));
                 }
                 nodes.push(text(Style::Small, does));
+                nodes.extend(gpu(l).map(|said| text(Style::Small, said)));
                 if l.judged > 0 {
                     nodes.extend(View::beside(&l.pair));
                     nodes.push(text(Style::Body, "What it writes".into()));

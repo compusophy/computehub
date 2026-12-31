@@ -12,10 +12,12 @@
 //! for stdout, nothing; fd 2 is the console. /dev is local: `null`, `tty` (the console: a read
 //! waits for its input), `consctl` (words written set its mode: `rawon`, `rawoff`, `echooff`,
 //! `echoon`, each fd from cooked with echo), `winsize` (`"<cols> <rows>\n"`), `draw` (a write
-//! is one uiwire frame), `events` (a read is one event) and `job` (a write is one
+//! is one uiwire frame), `events` (a read is one event), `job` (a write is one
 //! [`wire::Job`], started as the writer's children; a read waits for it to end and says its
-//! status, `"<n>\n"`, then reads end of file until the next write). Not yet: poll_oneoff,
-//! NONBLOCK.
+//! status, `"<n>\n"`, then reads end of file until the next write) and `gpu` (a write is one
+//! whole request to the worker's GPU, [`GPU_MAX`] bytes at most, answered before it returns;
+//! reads then take the answer: the bytes are the worker's to understand, [`Host::gpu`], and
+//! ENOSYS says this device has none). Not yet: poll_oneoff, NONBLOCK.
 
 #![forbid(unsafe_code)]
 
@@ -107,7 +109,15 @@ pub trait Host {
     fn wait(&mut self, timeout_ns: Option<u64>, stdin: bool) -> bool;
     /// `(cols, rows)` of the console, live.
     fn winsize(&self) -> (u16, u16);
+    /// One request to the worker's GPU and its answer, or an errno: ENOSYS where there is
+    /// none, which is what a host says that does not answer this.
+    fn gpu(&mut self, _request: &[u8]) -> Result<Vec<u8>, u16> {
+        Err(ENOSYS)
+    }
 }
+
+/// The most bytes of one request to /dev/gpu.
+pub const GPU_MAX: usize = 96 << 20;
 
 /// The guest called `proc_exit` or `proc_raise`: its status in 0..=255 (the code & 0xFF,
 /// or 128 + the signal), which the worker posts as EXIT before it stops.
@@ -127,13 +137,16 @@ enum Kind {
     Consctl,
     Pipe,
     Job,
+    Gpu,
 }
 
 /// The devices of /dev, in listing order, and what each is.
-const DEVS: [&str; 7] = ["consctl", "draw", "events", "job", "null", "tty", "winsize"];
+const DEVS: [&str; 8] = ["consctl", "draw", "events", "gpu", "job", "null", "tty", "winsize"];
 #[rustfmt::skip]
-const DEV_KINDS: [Kind; 7] =
-    [Kind::Consctl, Kind::Draw, Kind::Events, Kind::Job, Kind::Null, Kind::Console, Kind::Winsize];
+const DEV_KINDS: [Kind; 8] = [
+    Kind::Consctl, Kind::Draw, Kind::Events, Kind::Gpu, Kind::Job, Kind::Null, Kind::Console,
+    Kind::Winsize,
+];
 /// What /dev/consctl takes: words that set (even) or clear (odd) a mode bit.
 const CTL: [(&str, u8); 4] =
     [("rawon", MODE_RAW), ("rawoff", MODE_RAW), ("echooff", MODE_NOECHO), ("echoon", MODE_NOECHO)];
@@ -148,7 +161,8 @@ struct Fd {
     pre: String,
     pos: u64,
     append: bool,
-    /// /dev/events: the part of an event the guest has not read yet; /dev/job: of the status.
+    /// /dev/events: the part of an event the guest has not read yet; /dev/job: of the status;
+    /// /dev/gpu: of the last request's answer.
     buf: Vec<u8>,
     /// A directory's `(filetype, name)` entries as of fd_readdir at cookie 0, `.` and `..` first.
     list: Vec<(u8, String)>,
@@ -436,6 +450,12 @@ impl Proc {
                 let ((cols, rows), at) = (h.winsize(), f.pos.min(16) as usize);
                 format!("{cols} {rows}\n").into_bytes().get(at..).unwrap_or_default().to_vec()
             }
+            // The last request's answer, as much as the guest takes; the rest waits.
+            (Kind::Gpu, _) => {
+                let n = scatter(m, &list, &f.buf)?;
+                f.buf.drain(..n as usize);
+                return m.write(a[a.len() - 1] as u32, &n.to_le_bytes());
+            }
             // What the guest does not take of an event waits for its next read.
             (Kind::Events, _) => {
                 if f.buf.is_empty() {
@@ -500,6 +520,16 @@ impl Proc {
                     f.pos = if i % 2 == 0 { f.pos | bit } else { f.pos & !bit };
                 }
                 req(h, Msg::ConsMode { bits: f.pos as u8 })?;
+                n
+            }
+            // A whole request in one write, answered here; an answer not read is dropped.
+            (Kind::Gpu, _) if total as usize > GPU_MAX => return Err(E2BIG),
+            (Kind::Gpu, _) => {
+                let mut request = Vec::new();
+                let n = gather(m, &list, total, &mut |b| request.extend_from_slice(b))?;
+                (n == total).then_some(()).ok_or(EFAULT)?;
+                f.buf = Vec::new();
+                f.buf = h.gpu(&request)?;
                 n
             }
             (Kind::Draw, _) if total as usize > kernel::MAX_FRAME => return Err(E2BIG),

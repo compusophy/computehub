@@ -1,10 +1,12 @@
 //! cpu.wasm, the virtual CPU every program Worker (and homed) runs: `web/worker.js` calls
 //! `init()`, the start function posts READY, and main answers with one Start,
 //! `[sab | null, start bytes, program]`. The JIT runs the guest behind the loader in `link`, the
-//! 46 WASI exports in `sys` (each call goes to a [`wasi::Proc`]) and the SAB and ring in `js`.
+//! 46 WASI exports in `sys` (each call goes to a [`wasi::Proc`]), the SAB and ring in `js`, and
+//! the worker's GPU, which a program reaches as `/dev/gpu`, in `gpu`.
 
 #![forbid(unsafe_code)]
 
+mod gpu;
 mod js;
 mod link;
 mod sys;

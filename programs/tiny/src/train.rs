@@ -4,7 +4,7 @@
 
 use std::thread;
 
-use crate::{Acts, Model};
+use crate::{Acts, Model, Mul};
 
 /// AdamW's settings and moments.
 #[derive(Debug, Clone)]
@@ -61,6 +61,8 @@ pub struct Trainer {
     grads: Vec<Vec<f32>>,
     sum: Vec<f32>,
     decays: Vec<bool>,
+    /// A whole batch's activations ([`Trainer::step_by`]), and the sequences they are for.
+    wide: Option<(usize, Acts)>,
 }
 
 impl Trainer {
@@ -81,7 +83,16 @@ impl Trainer {
             grads: Vec::new(),
             sum: vec![0.0; n],
             decays,
+            wide: None,
         }
+    }
+
+    /// A trainer as this one stands (for the tests).
+    #[cfg(test)]
+    pub(crate) fn clone_for_test(&self) -> Trainer {
+        let mut t = Trainer::new(self.model.clone(), self.threads);
+        t.opt = self.opt.clone();
+        t
     }
 
     /// One step on `batch`: each sequence's tokens predict the next (so each holds one more
@@ -125,6 +136,32 @@ impl Trainer {
         self.opt.step(&mut self.model.params, &self.sum, (lr, clipped), &self.decays);
         let loss = losses.iter().zip(batch).map(|(&l, s)| f64::from(l) * positions(s, ctx) as f64);
         Stats { loss: (loss.sum::<f64>() * f64::from(scale)) as f32, norm }
+    }
+
+    /// [`Trainer::step`] with the matrix products `mul`'s, the whole batch read in one pass on
+    /// one thread: for a multiplier worth handing a large product to (a GPU). The sums run in
+    /// another order than [`Trainer::step`]'s, so the weights are as good and not the same
+    /// bits. A batch whose sequences are not all one length is [`Trainer::step`]'s.
+    pub fn step_by(&mut self, batch: &[Vec<u32>], lr: f32, clip: f32, mul: &mut dyn Mul) -> Stats {
+        let ctx = self.model.cfg.ctx;
+        let (n, t) = (batch.len(), batch.first().map_or(0, |s| positions(s, ctx)));
+        if t == 0 || batch.iter().any(|s| positions(s, ctx) != t) {
+            return self.step(batch, lr, clip);
+        }
+        if self.wide.as_ref().is_none_or(|w| w.0 != n) {
+            self.wide = Some((n, Acts::many(&self.model.cfg, n)));
+        }
+        let Some((_, acts)) = self.wide.as_mut() else { return self.step(batch, lr, clip) };
+        let tokens: Vec<u32> = batch.iter().flat_map(|s| &s[..t]).copied().collect();
+        let targets: Vec<u32> = batch.iter().flat_map(|s| &s[1..=t]).copied().collect();
+        self.sum.fill(0.0);
+        let scale = 1.0 / (n * t) as f32;
+        let to = (&mut self.sum[..], mul);
+        let loss = self.model.grad_many(acts, (&tokens, &targets), (n, t), scale, to);
+        let norm = self.sum.iter().map(|&g| f64::from(g) * f64::from(g)).sum::<f64>().sqrt() as f32;
+        let clipped = if clip > 0.0 && norm > clip { clip / norm } else { 1.0 };
+        self.opt.step(&mut self.model.params, &self.sum, (lr, clipped), &self.decays);
+        Stats { loss, norm }
     }
 
     /// The mean loss over `seqs` (each predicting its next tokens), on the trainer's threads.

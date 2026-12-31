@@ -382,3 +382,169 @@ fn par_map_keeps_the_items_order_on_any_threads() {
     }
     assert!(par_map(&[] as &[u64], 4, |&x| x).is_empty());
 }
+
+/// Sequences of `t + 1` tokens below `vocab`, drawn from `seed`.
+fn drawn(n: usize, t: usize, vocab: usize, seed: u64) -> Vec<Vec<u32>> {
+    let mut rng = Rng::new(seed);
+    (0..n).map(|_| (0..=t).map(|_| rng.below(vocab) as u32).collect()).collect()
+}
+
+/// A batch as [`Model::grad_many`] takes it: the tokens, then their targets.
+fn flat(batch: &[Vec<u32>], t: usize) -> (Vec<u32>, Vec<u32>) {
+    let tokens = batch.iter().flat_map(|s| &s[..t]).copied().collect();
+    (tokens, batch.iter().flat_map(|s| &s[1..=t]).copied().collect())
+}
+
+/// How far `a` is from `b`, as a part of `b`'s length.
+fn apart(a: &[f32], b: &[f32]) -> f64 {
+    let sq = |x: f64| x * x;
+    let far: f64 = a.iter().zip(b).map(|(x, y)| sq(f64::from(*x) - f64::from(*y))).sum();
+    let long: f64 = b.iter().map(|y| sq(f64::from(*y))).sum();
+    (far / long.max(1e-30)).sqrt()
+}
+
+/// A multiplier that is this crate's kernel, and counts what it was asked.
+#[derive(Default)]
+struct Here(usize);
+
+impl Product for Here {
+    fn abt(&mut self, out: &mut [f32], a: &[f32], b: &[f32], inner: usize) -> bool {
+        self.0 += 1;
+        abt(out, a, b, inner);
+        true
+    }
+}
+
+#[test]
+fn a_batch_read_at_once_is_the_sum_of_its_sequences() {
+    let c = cfg(23, 12, 16, 2, 4);
+    let m = shaken(c, 5);
+    let (n, t) = (5, 12);
+    let batch = drawn(n, t, c.vocab, 9);
+    let scale = 1.0 / (n * t) as f32;
+    // One at a time, as the trainer sums them.
+    let (mut acts, mut each) = (Acts::new(&c), vec![0f32; c.params()]);
+    let mut loss = 0f64;
+    for s in &batch {
+        loss += f64::from(m.grad(&mut acts, (&s[..t], &s[1..]), scale, &mut each));
+    }
+    // All at once.
+    let (mut wide, mut once) = (Acts::many(&c, n), vec![0f32; c.params()]);
+    let (x, y) = flat(&batch, t);
+    let all = m.grad_many(&mut wide, (&x, &y), (n, t), scale, (&mut once, &mut Plain));
+    assert!((f64::from(all) - loss / n as f64).abs() < 1e-5, "{all} {loss}");
+    for (r, _) in c.tensors() {
+        let far = apart(&once[r.clone()], &each[r.clone()]);
+        assert!(far < 1e-4, "{r:?}: {far}");
+    }
+    // One sequence at once is the plain pass to the bit: the same kernels on the same rows.
+    let (mut one, mut plain) = (vec![0f32; c.params()], vec![0f32; c.params()]);
+    let s = &batch[0];
+    let a = m.grad_many(&mut wide, (&s[..t], &s[1..]), (1, t), 1.0, (&mut one, &mut Plain));
+    let b = m.grad(&mut acts, (&s[..t], &s[1..]), 1.0, &mut plain);
+    assert!(a.to_bits() == b.to_bits() && one == plain);
+}
+
+#[test]
+fn a_multiplier_elsewhere_gives_the_same_gradient() {
+    // Wide enough that every product is past LEAST and goes to the multiplier.
+    let c = cfg(40, 16, 32, 2, 4);
+    let m = shaken(c, 11);
+    let (n, t) = (8, 16);
+    let batch = drawn(n, t, c.vocab, 4);
+    let (x, y) = flat(&batch, t);
+    let scale = 1.0 / (n * t) as f32;
+    let mut acts = Acts::many(&c, n);
+    let (mut here, mut there) = (vec![0f32; c.params()], vec![0f32; c.params()]);
+    let a = m.grad_many(&mut acts, (&x, &y), (n, t), scale, (&mut here, &mut Plain));
+    let mut by = By::new(Here::default());
+    let b = m.grad_many(&mut acts, (&x, &y), (n, t), scale, (&mut there, &mut by));
+    assert!((a - b).abs() < 1e-5, "{a} {b}");
+    for (r, _) in c.tensors() {
+        let far = apart(&there[r.clone()], &here[r.clone()]);
+        assert!(far < 1e-4, "{r:?}: {far}");
+    }
+    // Forward: four a layer and the head. Backward: two for each of those.
+    assert_eq!((by.made, by.refused, by.product.0), (27, 0, 27));
+    // A product too small to hand over is made here, and never asked.
+    let small = cfg(11, 4, 8, 1, 2);
+    let (m, batch) = (shaken(small, 2), drawn(2, 4, 11, 1));
+    let (x, y) = flat(&batch, 4);
+    let mut by = By::new(Here::default());
+    let mut g = vec![0f32; small.params()];
+    m.grad_many(&mut Acts::many(&small, 2), (&x, &y), (2, 4), 1.0, (&mut g, &mut by));
+    assert_eq!((by.made, by.product.0), (0, 0));
+}
+
+#[test]
+fn a_step_by_a_multiplier_trains_as_a_step_does() {
+    let c = cfg(30, 16, 16, 1, 2);
+    let model = Model::new(c, 8).unwrap();
+    let (mut one, mut other) = (Trainer::new(model.clone(), 1), Trainer::new(model, 1));
+    let mut by = By::new(Here::default());
+    for step in 0..6 {
+        let batch = drawn(4, 16, c.vocab, 100 + step);
+        let a = one.step(&batch, 1e-2, 1.0);
+        let b = other.step_by(&batch, 1e-2, 1.0, &mut by);
+        assert!((a.loss - b.loss).abs() < 1e-3 && (a.norm - b.norm).abs() < 1e-3, "{a:?} {b:?}");
+    }
+    let far = apart(&other.model.params, &one.model.params);
+    assert!(far < 1e-3, "{far}");
+    // Sequences of several lengths are the plain step's, to the bit.
+    let ragged = vec![vec![1, 2, 3, 4], vec![5, 6]];
+    let (mut one, mut other) = (one.clone_for_test(), one.clone_for_test());
+    let (a, b) = (one.step(&ragged, 1e-2, 1.0), other.step_by(&ragged, 1e-2, 1.0, &mut by));
+    assert!(a.loss.to_bits() == b.loss.to_bits() && one.model == other.model);
+}
+
+/// A file that answers as a multiplier behind one does, each product made by [`answer`].
+#[derive(Default)]
+struct Device {
+    answer: Vec<u8>,
+    refuse: bool,
+}
+
+impl std::io::Write for Device {
+    fn write(&mut self, request: &[u8]) -> std::io::Result<usize> {
+        let made = answer(request).filter(|_| !self.refuse);
+        self.answer = made.ok_or(std::io::ErrorKind::InvalidInput)?;
+        Ok(request.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl std::io::Read for Device {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = buf.len().min(self.answer.len());
+        buf[..n].copy_from_slice(&self.answer[..n]);
+        self.answer.drain(..n);
+        Ok(n)
+    }
+}
+
+#[test]
+fn a_multiplier_behind_a_file_answers_a_request_with_its_product() {
+    let mut dev = Dev::new(Device::default());
+    assert!(dev.works());
+    let mut rng = Rng::new(3);
+    let (rows, cols, inner) = (7, 5, 13);
+    let mut draw = |n: usize| -> Vec<f32> { (0..n).map(|_| rng.normal() as f32).collect() };
+    let (a, b) = (draw(rows * inner), draw(cols * inner));
+    let (mut out, mut want) = (vec![0f32; rows * cols], vec![0f32; rows * cols]);
+    assert!(dev.abt(&mut out, &a, &b, inner));
+    abt(&mut want, &a, &b, inner);
+    assert_eq!(out, want);
+    // Shapes that do not fit are never sent; a device that refuses is a product not made.
+    assert!(!dev.abt(&mut out[..3], &a, &b, inner) && !dev.abt(&mut out, &a[..5], &b, inner));
+    let mut refusing = Dev::new(Device { refuse: true, ..Device::default() });
+    assert!(!refusing.works() && !refusing.abt(&mut out, &a, &b, inner));
+    // What is no request has no answer: another word, a length that is not its shape's.
+    let request: Vec<u8> = [1u32, 1, 1, 1].iter().flat_map(|n| n.to_le_bytes()).collect();
+    assert!(
+        answer(&request).is_none() && answer(&[request.as_slice(), &[0; 8]].concat()).is_some()
+    );
+    assert!(answer(&[&[9, 0, 0, 0][..], &request[4..], &[0; 8]].concat()).is_none());
+}

@@ -50,7 +50,7 @@ use std::rc::Rc;
 
 use look::Look;
 use recall::{Held, Recall};
-use tiny::{Config, Model, Ngram, Rng, Trainer};
+use tiny::{Config, Model, Mul, Ngram, Rng, Trainer};
 use weave::{Learned, Rows, Weave};
 
 use crate::card::{Body, Card, Table};
@@ -257,14 +257,25 @@ fn fnv(key: u64, n: u64) -> u64 {
 }
 
 /// The line a node is working: the card it goes on from, the training, the card's steps since
-/// nothing, the line's own, and those since anything of it was kept.
+/// nothing, the line's own, and those since anything of it was kept; and, for a node with a
+/// multiplier and a clock, who trains it ([`TRIAL`]): not yet known, the multiplier, or the
+/// node itself, with the steps tried and the time each of the two took over those timed.
 struct Line {
     from: u64,
     trainer: Trainer,
     steps: u64,
     since: usize,
     idle: usize,
+    by: Option<bool>,
+    tried: usize,
+    took: [u64; 2],
 }
+
+/// A line's first steps say who trains it, on a node that has a multiplier and a clock: these
+/// many by the multiplier, the first not timed (a GPU's first makes its textures), then as
+/// many timed by the node itself; whichever took less trains the rest of the line. Every one
+/// of them is a step of the line like any other.
+pub const TRIAL: [usize; 2] = [3, 2];
 
 pub struct Node {
     pub who: String,
@@ -311,6 +322,24 @@ pub struct Node {
     found: usize,
     rng: Rng,
     threads: usize,
+    /// Who makes a network's matrix products as this node trains: none, the node itself, on
+    /// its threads and to the bit; else a multiplier this device has that is faster at them
+    /// (its GPU), a whole batch read in one pass. What is trained so is as good a card and
+    /// other bytes, and is kept by the same rule. With a clock too (any that counts on:
+    /// microseconds, say), a line is trained by whichever of the two is faster on it here
+    /// ([`TRIAL`]): a device's GPU helps on some shapes of network and not on others, and
+    /// only the device can tell.
+    pub mul: Option<Box<dyn Mul>>,
+    pub clock: Option<Box<dyn FnMut() -> u64>>,
+    /// A network of more parameters than `beyond` (0: no such bound) is one this device holds
+    /// only by its multiplier: a line of one goes on past its trial only if the multiplier
+    /// trained it faster than the node itself, in `budget` of the clock's count a step at
+    /// most. One that did not is too heavy here, and no line of its shape begins again. While
+    /// a larger shape is not too heavy, a new line is the largest: what a device with a GPU
+    /// can train and one without cannot is what it has to give.
+    pub beyond: usize,
+    pub budget: u64,
+    heavy: BTreeSet<usize>,
     /// What it learns from, as its recall holds it, by the names of the chunks it holds; and
     /// its last figure, with its recall as the reading left it, made again only when what it
     /// holds changed ([`Node::key`]).
@@ -350,6 +379,11 @@ impl Node {
             found: 0,
             rng: Rng::new(seed),
             threads,
+            mul: None,
+            clock: None,
+            beyond: 0,
+            budget: 0,
+            heavy: BTreeSet::new(),
             recall: None,
             last: None,
         }
@@ -1065,7 +1099,39 @@ impl Node {
             let batch: Vec<Vec<u32>> = (0..BATCH).map(|_| self.window(ctx)).collect();
             let warm = ((line.since + 1) as f32 / WARM as f32).min(1.0);
             let cool = 1.0 / (1.0 + line.steps as f32 / COOL);
-            line.trainer.step(&batch, LR * warm * cool, 1.0);
+            let rate = LR * warm * cool;
+            // Who trains this step: no multiplier, the node; one and no clock, the multiplier;
+            // both, whoever the line's trial chose, and in the trial each in turn.
+            let by = match line.by {
+                _ if self.mul.is_none() => false,
+                Some(by) => by,
+                None => self.clock.is_none() || line.tried < TRIAL[0],
+            };
+            // (The clock is read only while a line's trial lasts.)
+            let began = self.clock.as_mut().filter(|_| line.by.is_none()).map(|now| now());
+            match self.mul.as_deref_mut().filter(|_| by) {
+                Some(mul) => line.trainer.step_by(&batch, rate, 1.0, mul),
+                None => line.trainer.step(&batch, rate, 1.0),
+            };
+            if let (None, Some(began), Some(now)) = (line.by, began, self.clock.as_mut()) {
+                let took = now().saturating_sub(began);
+                if line.tried > 0 {
+                    line.took[usize::from(!by)] += took;
+                }
+                line.tried += 1;
+                if line.tried == TRIAL[0] + TRIAL[1] {
+                    // Two steps each: the multiplier's first was not counted.
+                    let by = line.took[0] < line.took[1];
+                    line.by = Some(by);
+                    let params = line.trainer.model.cfg.params();
+                    let slow = line.took[0] / TRIAL[1] as u64 > self.budget;
+                    if self.beyond > 0 && params > self.beyond && (!by || slow) {
+                        // Too heavy here: the line ends, and its shape begins no more.
+                        self.heavy.insert(params);
+                        return true;
+                    }
+                }
+            }
             (line.since, line.steps) = (line.since + 1, line.steps + 1);
         }
         line.idle += steps;
@@ -1156,6 +1222,12 @@ impl Node {
         self.found = FOUND.len();
     }
 
+    /// The parameters of the network this node's line is training (0: no line), and how many
+    /// shapes it found too heavy for this device ([`Node::beyond`]).
+    pub fn training(&self) -> (usize, usize) {
+        (self.line.as_ref().map_or(0, |l| l.trainer.model.cfg.params()), self.heavy.len())
+    }
+
     /// The steps of the card this node's line is training, since nothing (0: no line).
     pub fn steps(&self) -> u64 {
         self.line.as_ref().map_or(0, |l| l.steps)
@@ -1176,7 +1248,9 @@ impl Node {
     /// else from nothing, in a shape that fits this node (none: no shape does).
     fn start(&mut self) -> Option<Line> {
         let alone = |k: &&Kept| mix::bits(&[&k.judged]);
+        let heavy = &self.heavy;
         let nets = self.kept.iter().filter(|k| k.card.net().is_some());
+        let nets = nets.filter(|k| !heavy.contains(&k.card.params()));
         let best = nets.min_by(|a, b| alone(a).total_cmp(&alone(b)));
         if let Some((k, model)) = best.and_then(|k| Some((k, k.card.net()?))) {
             if self.rng.below(2) == 0 {
@@ -1187,16 +1261,33 @@ impl Node {
                     steps: k.card.steps,
                     since: 0,
                     idle: 0,
+                    by: None,
+                    tried: 0,
+                    took: [0, 0],
                 });
             }
         }
         let most = self.limits.most;
-        let shapes: Vec<Config> =
-            SHAPES.iter().map(|s| shape(*s)).filter(|c| c.params() <= most).collect();
-        let cfg = *shapes.get(self.rng.below(shapes.len().max(1)))?;
+        let fits = |c: &Config| c.params() <= most && !self.heavy.contains(&c.params());
+        let shapes: Vec<Config> = SHAPES.iter().map(|s| shape(*s)).filter(fits).collect();
+        // The largest it holds by its multiplier, if any; else any that fits, by chance.
+        let large = shapes.iter().rev().find(|c| self.beyond > 0 && c.params() > self.beyond);
+        let cfg = match large {
+            Some(cfg) => *cfg,
+            None => *shapes.get(self.rng.below(shapes.len().max(1)))?,
+        };
         let model = Model::new(cfg, self.rng.next_u64()).ok()?;
         let trainer = Trainer::new(model, self.threads);
-        Some(Line { from: 0, trainer, steps: 0, since: 0, idle: 0 })
+        Some(Line {
+            from: 0,
+            trainer,
+            steps: 0,
+            since: 0,
+            idle: 0,
+            by: None,
+            tried: 0,
+            took: [0, 0],
+        })
     }
 
     /// A window of `ctx` tokens and one more, anywhere in a chunk to learn from.

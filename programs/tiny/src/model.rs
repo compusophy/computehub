@@ -7,9 +7,9 @@
 
 use std::ops::Range;
 
+use crate::ops::softmax_ce;
 use crate::ops::{self, attention, attention_back, gelu, gelu_back, layernorm, layernorm_back};
-use crate::ops::{matmul, matmul_back, softmax_ce};
-use crate::{Config, Error, Rng};
+use crate::{Config, Error, Mul, Plain, Rng};
 
 /// A layer's tensors, in order: their index in [`sizes`].
 pub(crate) const LN1_W: usize = 0;
@@ -129,23 +129,42 @@ impl Model {
     /// read: a caller's mistake (the model's own tokenizer makes no such token), refused alike
     /// for both.
     pub fn forward(&self, acts: &mut Acts, tokens: &[u32], targets: Option<&[u32]>) -> f32 {
-        let Config { vocab: v, dim: c, heads, layers, .. } = self.cfg;
-        let (t, p) = (tokens.len().min(self.cfg.ctx), &self.params);
-        let tokens = &tokens[..t];
+        let t = tokens.len().min(self.cfg.ctx);
         let targets = targets.map(|y| y.get(..t).expect("tiny: fewer targets than tokens"));
+        self.pass(acts, &tokens[..t], targets, (1, t), &mut Plain)
+    }
+
+    /// [`Model::forward`] over `n` sequences of `t` tokens each (at most `ctx`), back to back
+    /// in `tokens` as their targets are, every row at once: `acts` must be made for as many
+    /// ([`Acts::many`]). The matrix products are `mul`'s. The loss is the mean over every
+    /// position.
+    fn pass(
+        &self,
+        acts: &mut Acts,
+        tokens: &[u32],
+        targets: Option<&[u32]>,
+        (n, t): (usize, usize),
+        mul: &mut dyn Mul,
+    ) -> f32 {
+        let Config { vocab: v, dim: c, heads, layers, .. } = self.cfg;
+        // Every row of every sequence: what the row-wise kernels are given.
+        let (per, t, p) = (t, n * t, &self.params);
+        assert!(per <= self.cfg.ctx && t <= acts.rows(), "tiny: more rows than the acts hold");
         let known = |s: &[u32]| s.iter().all(|&x| (x as usize) < v);
         assert!(known(tokens) && targets.is_none_or(known), "tiny: a token id past the vocab");
-        acts.t = t;
+        (acts.t, acts.per) = (t, per);
         if t == 0 {
             return 0.0;
         }
         let (wte, wpe) = (&p[self.cfg.wte()], &p[self.cfg.wpe()]);
         for (i, (row, &tok)) in acts.encoded.chunks_exact_mut(c).zip(tokens).enumerate() {
             let e = &wte[tok as usize * c..][..c];
-            for ((o, e), q) in row.iter_mut().zip(e).zip(&wpe[i * c..][..c]) {
+            for ((o, e), q) in row.iter_mut().zip(e).zip(&wpe[(i % per) * c..][..c]) {
                 *o = e + q;
             }
         }
+        // One sequence's rows of a width, and its attention weights, within a layer's.
+        let (sc, hh) = (per * c, heads * per * per);
         for l in 0..layers {
             let a = &mut *acts;
             let (tc, l1) = (t * c, l * t * c);
@@ -156,11 +175,14 @@ impl Model {
             layernorm((ln1, m, r), residual, w, b);
             let qkv = &mut a.qkv[3 * l1..][..3 * tc];
             let (w, b) = pair(&self.cfg, p, l, QKV_W);
-            matmul(qkv, &a.ln1[l1..l1 + tc], w, Some(b), c);
-            let att = &mut a.att[l * heads * t * t..][..heads * t * t];
-            attention(&mut a.atty[l1..l1 + tc], att, &a.qkv[3 * l1..][..3 * tc], t, heads);
+            mul.forward(qkv, &a.ln1[l1..l1 + tc], w, Some(b), c);
+            for s in 0..n {
+                let att = &mut a.att[(l * n + s) * hh..][..hh];
+                let qkv = &a.qkv[3 * (l1 + s * sc)..][..3 * sc];
+                attention(&mut a.atty[l1 + s * sc..][..sc], att, qkv, per, heads);
+            }
             let (w, b) = pair(&self.cfg, p, l, PROJ_W);
-            matmul(&mut a.tmp[..tc], &a.atty[l1..l1 + tc], w, Some(b), c);
+            mul.forward(&mut a.tmp[..tc], &a.atty[l1..l1 + tc], w, Some(b), c);
             let residual = if l == 0 { &a.encoded[..tc] } else { &a.res3[l1 - tc..l1] };
             for ((o, x), y) in a.res2[l1..l1 + tc].iter_mut().zip(residual).zip(&a.tmp[..tc]) {
                 *o = x + y;
@@ -169,10 +191,10 @@ impl Model {
             let (w, b) = pair(&self.cfg, p, l, LN2_W);
             layernorm((&mut a.ln2[l1..l1 + tc], m, r), &a.res2[l1..l1 + tc], w, b);
             let (w, b) = pair(&self.cfg, p, l, FC_W);
-            matmul(&mut a.fch[4 * l1..][..4 * tc], &a.ln2[l1..l1 + tc], w, Some(b), c);
+            mul.forward(&mut a.fch[4 * l1..][..4 * tc], &a.ln2[l1..l1 + tc], w, Some(b), c);
             gelu(&mut a.fch_gelu[4 * l1..][..4 * tc], &a.fch[4 * l1..][..4 * tc]);
             let (w, b) = pair(&self.cfg, p, l, FCP_W);
-            matmul(&mut a.tmp[..tc], &a.fch_gelu[4 * l1..][..4 * tc], w, Some(b), 4 * c);
+            mul.forward(&mut a.tmp[..tc], &a.fch_gelu[4 * l1..][..4 * tc], w, Some(b), 4 * c);
             for ((o, x), y) in a.res3[l1..l1 + tc].iter_mut().zip(&a.res2[l1..l1 + tc]).zip(&a.tmp)
             {
                 *o = x + y;
@@ -184,7 +206,7 @@ impl Model {
         let f = self.cfg.lnf();
         let (w, b) = (&p[f.clone()], &p[f.end..f.end + c]);
         layernorm((&mut a.lnf[..tc], &mut a.lnf_mean[..t], &mut a.lnf_rstd[..t]), last, w, b);
-        matmul(&mut a.probs[..t * v], &a.lnf[..tc], wte, None, c);
+        mul.forward(&mut a.probs[..t * v], &a.lnf[..tc], wte, None, c);
         match targets {
             Some(y) => (softmax_ce(&mut a.probs[..t * v], y, v) / t as f64) as f32,
             None => {
@@ -211,30 +233,51 @@ impl Model {
         grads: &mut [f32],
     ) -> f32 {
         let loss = self.forward(acts, tokens, Some(targets));
-        self.backward(acts, tokens, targets, scale, grads);
+        self.backward(acts, tokens, targets, scale, grads, &mut Plain);
         loss
     }
 
-    fn backward(&self, a: &mut Acts, tokens: &[u32], targets: &[u32], scale: f32, g: &mut [f32]) {
+    /// [`Model::grad`] over `n` sequences of `t` tokens each, back to back, every row at once
+    /// and the matrix products `mul`'s: the mean loss over every position. `acts` must be made
+    /// for as many sequences ([`Acts::many`]). Panics as [`Model::forward`] does, and if the
+    /// tokens or the targets are not `n` times `t`.
+    pub fn grad_many(
+        &self,
+        acts: &mut Acts,
+        (tokens, targets): (&[u32], &[u32]),
+        (n, t): (usize, usize),
+        scale: f32,
+        (grads, mul): (&mut [f32], &mut dyn Mul),
+    ) -> f32 {
+        assert!(tokens.len() == n * t && targets.len() == n * t, "tiny: not n sequences of t");
+        let loss = self.pass(acts, tokens, Some(targets), (n, t), mul);
+        self.backward(acts, tokens, targets, scale, grads, mul);
+        loss
+    }
+
+    fn backward(
+        &self,
+        a: &mut Acts,
+        tokens: &[u32],
+        targets: &[u32],
+        scale: f32,
+        g: &mut [f32],
+        mul: &mut dyn Mul,
+    ) {
         let Config { vocab: v, dim: c, heads, layers, .. } = self.cfg;
-        let (t, p, cfg) = (a.t, &self.params, &self.cfg);
+        let (t, per, p, cfg) = (a.t, a.per, &self.params, &self.cfg);
         if t == 0 {
             return;
         }
         let tc = t * c;
+        let (n, sc, hh) = (t / per, per * c, heads * per * per);
         // The loss to the logits: p - 1 at the target, each times scale.
         for (row, &y) in a.probs[..t * v].chunks_exact_mut(v).zip(targets) {
             row[y as usize] -= 1.0;
             row.iter_mut().for_each(|d| *d *= scale);
         }
         let dwte = &mut g[cfg.wte()];
-        matmul_back(
-            (&mut a.dln[..tc], dwte, None),
-            &a.probs[..t * v],
-            &a.lnf[..tc],
-            &p[cfg.wte()],
-            c,
-        );
+        mul.back((&mut a.dln[..tc], dwte, None), &a.probs[..t * v], &a.lnf[..tc], &p[cfg.wte()], c);
         let f = cfg.lnf();
         let (dw, db) = g[f.start..f.end + c].split_at_mut(c);
         let last = if layers == 0 { &a.encoded[..tc] } else { &a.res3[(layers - 1) * tc..][..tc] };
@@ -246,23 +289,11 @@ impl Model {
             let (dw, db) = pair_mut(cfg, g, l, FCP_W);
             let (w, _) = pair(cfg, p, l, FCP_W);
             let dfc = &mut a.dfc[..4 * tc];
-            matmul_back(
-                (dfc, dw, Some(db)),
-                &a.dres[..tc],
-                &a.fch_gelu[4 * l1..][..4 * tc],
-                w,
-                4 * c,
-            );
+            mul.back((dfc, dw, Some(db)), &a.dres[..tc], &a.fch_gelu[4 * l1..][..4 * tc], w, 4 * c);
             gelu_back(&mut a.dfc[..4 * tc], &a.fch[4 * l1..][..4 * tc]);
             let (dw, db) = pair_mut(cfg, g, l, FC_W);
             let (w, _) = pair(cfg, p, l, FC_W);
-            matmul_back(
-                (&mut a.dln[..tc], dw, Some(db)),
-                &a.dfc[..4 * tc],
-                &a.ln2[l1..][..tc],
-                w,
-                c,
-            );
+            mul.back((&mut a.dln[..tc], dw, Some(db)), &a.dfc[..4 * tc], &a.ln2[l1..][..tc], w, c);
             let (dw, db) = pair_mut(cfg, g, l, LN2_W);
             let (w, _) = pair(cfg, p, l, LN2_W);
             let stats = (&a.ln2_mean[l * t..][..t], &a.ln2_rstd[l * t..][..t]);
@@ -275,26 +306,16 @@ impl Model {
             );
             let (dw, db) = pair_mut(cfg, g, l, PROJ_W);
             let (w, _) = pair(cfg, p, l, PROJ_W);
-            matmul_back(
-                (&mut a.datty[..tc], dw, Some(db)),
-                &a.dres[..tc],
-                &a.atty[l1..][..tc],
-                w,
-                c,
-            );
-            let att = &a.att[l * heads * t * t..][..heads * t * t];
-            let qkv = &a.qkv[3 * l1..][..3 * tc];
-            let dqkv = (&mut a.dqkv[..3 * tc], &mut a.datt[..t]);
-            attention_back(dqkv, &a.datty[..tc], qkv, att, (t, heads));
+            mul.back((&mut a.datty[..tc], dw, Some(db)), &a.dres[..tc], &a.atty[l1..][..tc], w, c);
+            for s in 0..n {
+                let att = &a.att[(l * n + s) * hh..][..hh];
+                let qkv = &a.qkv[3 * (l1 + s * sc)..][..3 * sc];
+                let dqkv = (&mut a.dqkv[3 * s * sc..][..3 * sc], &mut a.datt[..per]);
+                attention_back(dqkv, &a.datty[s * sc..][..sc], qkv, att, (per, heads));
+            }
             let (dw, db) = pair_mut(cfg, g, l, QKV_W);
             let (w, _) = pair(cfg, p, l, QKV_W);
-            matmul_back(
-                (&mut a.dln[..tc], dw, Some(db)),
-                &a.dqkv[..3 * tc],
-                &a.ln1[l1..][..tc],
-                w,
-                c,
-            );
+            mul.back((&mut a.dln[..tc], dw, Some(db)), &a.dqkv[..3 * tc], &a.ln1[l1..][..tc], w, c);
             let (dw, db) = pair_mut(cfg, g, l, LN1_W);
             let (w, _) = pair(cfg, p, l, LN1_W);
             let residual = if l == 0 { &a.encoded[..tc] } else { &a.res3[l1 - tc..l1] };
@@ -304,7 +325,7 @@ impl Model {
         let (dwte, dwpe) = g[..cfg.wpe().end].split_at_mut(cfg.wte().end);
         for (i, (d, &tok)) in a.dres[..tc].chunks_exact(c).zip(tokens).enumerate() {
             ops::axpy(&mut dwte[tok as usize * c..][..c], 1.0, d);
-            ops::axpy(&mut dwpe[i * c..][..c], 1.0, d);
+            ops::axpy(&mut dwpe[(i % per) * c..][..c], 1.0, d);
         }
     }
 }
@@ -313,7 +334,9 @@ impl Model {
 /// `ctx` tokens: one per thread, reused.
 #[derive(Debug, Clone)]
 pub struct Acts {
+    /// The rows of the last pass, and of each of its sequences.
     t: usize,
+    per: usize,
     encoded: Vec<f32>,
     ln1: Vec<f32>,
     ln1_mean: Vec<f32>,
@@ -343,16 +366,24 @@ pub struct Acts {
 
 impl Acts {
     pub fn new(cfg: &Config) -> Acts {
-        let Config { vocab: v, ctx: t, dim: c, layers: l, heads: h } = *cfg;
+        Acts::many(cfg, 1)
+    }
+
+    /// For `n` sequences of up to `ctx` tokens each, read in one pass ([`Model::grad_many`]).
+    pub fn many(cfg: &Config, n: usize) -> Acts {
+        let Config { vocab: v, ctx, dim: c, layers: l, heads: h } = *cfg;
+        // Every buffer is by the row but the attention weights, a square a sequence.
+        let (n, t) = (n.max(1), n.max(1) * ctx);
         let z = |n: usize| vec![0f32; n];
         Acts {
             t: 0,
+            per: 0,
             encoded: z(t * c),
             ln1: z(l * t * c),
             ln1_mean: z(l * t),
             ln1_rstd: z(l * t),
             qkv: z(3 * l * t * c),
-            att: z(l * h * t * t),
+            att: z(l * n * h * ctx * ctx),
             atty: z(l * t * c),
             res2: z(l * t * c),
             ln2: z(l * t * c),
@@ -371,8 +402,13 @@ impl Acts {
             dfc: z(4 * t * c),
             datty: z(t * c),
             dqkv: z(3 * t * c),
-            datt: z(t),
+            datt: z(ctx),
         }
+    }
+
+    /// The rows these hold: its sequences times a context.
+    fn rows(&self) -> usize {
+        self.lnf_mean.len()
     }
 
     /// The last forward pass's next-token probabilities, a row of `vocab` per position.

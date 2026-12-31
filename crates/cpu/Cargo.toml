@@ -32,4 +32,12 @@ web-sys = { workspace = true, features = [
     "IdbTransactionMode",
     "IdbObjectStore",
     "Event",
+    "OffscreenCanvas",
+    "WebGl2RenderingContext",
+    "WebGlFramebuffer",
+    "WebGlProgram",
+    "WebGlShader",
+    "WebGlTexture",
+    "WebGlUniformLocation",
+    "WebGlVertexArrayObject",
 ] }

@@ -1998,29 +1998,58 @@ plan"). One question at a time, each step shown before the next is begun, no dep
      question is asked anew, by the same measure: whether a device's own small model still
      adds (repair, checks, the node's recall beside its chances) once the strong one is this
      strong. `docs/literature.md` expects the gain to shrink as the strong model grows.
-7. **A GPU on any device** (a plan, 2026-12-30; nothing of it is built). compusophy, bringing
-   old machines online: "it should work on ANY DEVICES".
-   - **What there is.** A device tells the pool whether it has WebGPU, and nothing computes on
-     it. A GPU counts today only through a model server on its own device (llama.cpp on the
-     PC's card), whose predictions the loom mixes. Devices share predictions, never memory or
-     weights, so a GPU is pooled by what it predicts and no model is split across cards.
-   - **Whom that leaves out.** Measured 2026-12-30 on the two laptops in the loom (an Alienware
-     17 of 2014, an M14x of 2011): neither browser has WebGPU. The M14x's GeForce GT 555M
-     (3 GiB) has no Vulkan driver and its generation left CUDA years ago, so llama.cpp has no
-     way onto it (untried). Both browsers have WebGL2, which every device must have to draw the
-     OS at all, and both offer float render targets (textures to 8,192 and 4,096 a side).
-   - **So the common path is WebGL2.** The loom's cards that are arithmetic (the small
-     networks) get a second way to run: their matrices as float textures, a multiply as one
-     draw into a float target, read back once a batch. Shaders of `gfx`'s kind, from Rust,
-     through `platform`. WebGPU stays what principle 7 above calls it, optional: a faster way
-     where a device has it.
-   - **What it must show first.** One card on one device, run both ways: its bits on held-out
-     text the same to the loom's precision, its time lower. On the M14x, on its Intel chip and
-     then on the GeForce (its browser started there). If an old GPU does not beat its own CPU,
-     the step ends and that is written down.
-   - **What it changes.** GPUs round differently, so a GPU's answer is not the bytes another
-     device gives. Such work is judged by its measured bits, as a card already is by the node
-     that keeps it, never by equal bytes, and it earns no receipt of the exact kind.
+7. **A GPU on any device** (begun 2026-12-30; its first step is built). compusophy, bringing
+   old machines online: "i want all the gpus to contribute, and the cpus both ... a device
+   agnostic model, continuous learning and scale invariant: any amount of devices and any type
+   can join".
+   - **What was there.** A device told the pool whether it has WebGPU, and nothing computed on
+     it. Neither laptop in the loom has WebGPU (an Alienware 17 of 2014, an M14x of 2011), and
+     the M14x's GeForce GT 555M has no way into llama.cpp. Both browsers have WebGL2, which
+     every device must have to draw the OS at all, with float render targets.
+   - **What is built.** `/dev/gpu`: a device any program opens. One write is one request, a
+     matrix product (`a` times `b` transposed), answered before the write returns by WebGL2 on
+     a canvas in the program's own worker (`cpu::gpu`): two float textures, one draw, one read.
+     A network's products go through `tiny::Mul`: the crate's own kernels, to the bit, or a
+     multiplier elsewhere with a whole batch read in one pass (`Trainer::step_by`). The loom's
+     node is given the device's GPU so (`loom::member::work`).
+   - **The rule is each device's own.** A node times its GPU against its CPU on two products
+     when it starts. Where the GPU wins, each line the node trains is trained by whichever of
+     the two is faster on that line, timed on the line's own first five steps (`node::TRIAL`);
+     the CPU does all else of every step. A GPU twice as fast at the larger product lets the
+     node try the networks larger than a tab's, the largest first: it holds a shape of those
+     only if its GPU trains it faster than its CPU and within 600 ms a step, and then trains
+     that, which a device without a GPU cannot (`Node::beyond`); a shape too heavy for the
+     device is tried once and begun no more. So no device trains slower for having a GPU,
+     none is asked what it is, and the division of labor is nobody's to assign: a device with
+     a strong GPU trains the largest networks, the others what they always did. The Loom
+     window says what the GPU does; `loom bench` in a Terminal prints a device's own figures.
+   - **Measured** (2026-12-30, each device's own browser, a training step of 8 windows):
+
+     | device, GPU | a product | 23k weights | 75k | 125k | 373k |
+     | --- | --- | --- | --- | --- | --- |
+     | desktop, RTX 3090 | 1.5 to 2.9 | 22, 62 ms | 157, 153 | 213, 242 | 604, 408 |
+     | Alienware 17, Intel HD 4600 | 1.5 to 2.1 | 44, 68 | 232, 284 | 370, 385 | 995, 790 |
+     | M14x, Intel HD 3000 | 2.4 to 3.3 | 63, 164 | 426, 539 | 730, 644 | 1890, 1343 |
+
+     A product: how many times as fast as the CPU the GPU makes it, the smaller and the larger
+     timed. Each shape: a step by the CPU, then with the GPU. On every device the largest
+     network trains 1.3 to 1.5 times as fast with its GPU, the middle ones about as fast, the
+     smallest slower; and the loss after the same steps is the same to three places, three
+     ways, on all three. The laptops were measured with their node at work beside. By the
+     rule above only the desktop holds the largest network (408 ms a step): in its Loom
+     window, 220 steps of one in 100 seconds, 8,112 products the GPU's.
+   - **What that says.** A GPU of 2011 helps as much as one of 2020 here, because the time is
+     not the multiplying: each product is a round trip (numbers out of the program, into
+     textures, read back), 15 to 39 of them a step, and attention, the norms and the rest stay
+     on the CPU. Today a GPU is what makes the largest network worth holding, and little more.
+   - **Next.** The whole pass on the GPU: weights and activations kept in textures from step
+     to step, attention and the norms as draws, only the loss read back. That is where the
+     table says the time is, and where a strong GPU would pull away from a weak one. Then the
+     same for a card's reading of the judged text.
+   - **What it changes.** GPUs round differently, so what a GPU trains is as good a card and
+     other bytes than the CPU's: such work is judged by its measured bits, as a card already
+     is by the node that keeps it, never by equal bytes, and earns no receipt of the exact
+     kind.
    - **Phones.** A phone joins as a tab and works while its screen is on: no wake lock is
      asked for yet, and none of this has been tried on one.
 

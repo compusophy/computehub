@@ -49,6 +49,13 @@ at a time.
   yet over days, nor from a phone's carrier network, where a relay is likeliest to be missed.
   The tape (`web/tape/`) is text given on purpose, which every node starts from, so
   what a node keeps can be checked by anyone.
+- **A device gives its GPU as well as its CPU, whatever it is.** A program opens `/dev/gpu` and
+  asks it for a matrix product; the worker answers by WebGL2, which every device that draws
+  the OS has, so no device is left out for want of WebGPU. A node times its GPU against its
+  CPU on its own work and uses it where it wins. Measured 2026-12-30 on a desktop of 2020 and
+  laptops of 2014 and 2011: the largest network a node trains goes 1.3 to 1.5 times as fast
+  with the GPU, the small ones no faster, since each product is still a round trip. Type
+  `loom bench` in the Terminal for your own device's figures.
 - **The seed** (`programs/seed`, [`docs/seed.md`](docs/seed.md)). A language of compusophy's
   own, small enough to read whole. Its compiler is written in itself and builds itself to the
   same bytes on every device, and its machine counts every instruction and the bytes it moves,

@@ -1911,3 +1911,193 @@ fn the_tape_teaches_no_other_telling_of_a_text_it_holds_out() {
         title(worst.2)
     );
 }
+
+#[test]
+fn a_node_trains_by_whatever_multiplies_and_keeps_by_the_same_rule() {
+    use tiny::{By, Plain};
+    // A multiplier that is the crate's own kernel behind the door a GPU comes through: every
+    // product of a batch read at once goes to it.
+    let mut a = Node::new("a", LIMITS, 1, 1);
+    a.mul = Some(Box::new(By::new(Plain)));
+    for t in texts(160) {
+        a.learn(t.as_bytes());
+    }
+    let mut last = a.bits().0;
+    let mut kept_any = false;
+    for _ in 0..6 {
+        let kept = a.work(30);
+        let now = a.bits().0;
+        assert!(if kept { now < last } else { now == last }, "{kept}: {last} to {now}");
+        (last, kept_any) = (now, kept_any || kept);
+    }
+    assert!(kept_any, "a card trained so is kept where it helps");
+    let made = a.mul.as_ref().map_or(0, |m| m.made());
+    assert!(made > 1000, "{made} products were its multiplier's");
+    assert_eq!(a.steps() > 0, a.kept.len() <= LIMITS.keep);
+}
+
+#[test]
+fn a_gpu_is_timed_against_this_crate_and_said_in_the_window() {
+    use crate::member::faster;
+    use tiny::{Plain, Product};
+    // A clock that says a product elsewhere takes 2 ticks and one here 7: three of each.
+    struct There<'a>(&'a std::cell::Cell<u64>);
+    impl Product for There<'_> {
+        fn abt(&mut self, out: &mut [f32], a: &[f32], b: &[f32], inner: usize) -> bool {
+            self.0.set(self.0.get() + 2);
+            Plain.abt(out, a, b, inner);
+            // (The crate's own product, timed after, adds its 7 below.)
+            true
+        }
+    }
+    let ticks = std::cell::Cell::new(0u64);
+    let mut calls = 0;
+    // The clock is read four times: around the three there, then around the three here.
+    let now = || {
+        calls += 1;
+        match calls {
+            1 => ticks.get(),
+            2 => ticks.get(),
+            3 => 100,
+            _ => 121,
+        }
+    };
+    // The first product is not timed (2 ticks), the next three are (6): 21 here by 6 there.
+    assert_eq!(faster(&mut There(&ticks), (8, 4, 4), now), 350);
+    // A multiplier that cannot multiply is no faster than anything.
+    struct Never;
+    impl Product for Never {
+        fn abt(&mut self, _: &mut [f32], _: &[f32], _: &[f32], _: usize) -> bool {
+            false
+        }
+    }
+    assert_eq!(faster(&mut Never, (8, 4, 4), || 0), 0);
+
+    use crate::view::View;
+    use uiwire::pool::{Loom, Snap};
+    use uiwire::{Event, Node};
+    fn texts(nodes: &[Node], out: &mut Vec<String>) {
+        for n in nodes {
+            match n {
+                Node::Scroll { children, .. }
+                | Node::Col { children, .. }
+                | Node::Row { children, .. } => texts(children, out),
+                Node::Text { text, .. } => out.push(text.clone()),
+                _ => {}
+            }
+        }
+    }
+    let shown = |loom: Loom| {
+        let mut v = View::default();
+        let loom = Loom { on: true, judged: 100, bits: 150, counts: 200, learned: 9, ..loom };
+        let snap = Snap { at: 7, loom: Some(loom), ..Snap::default() };
+        assert!(v.event(&Event::Pool { data: snap.encode() }));
+        let mut out = Vec::new();
+        texts(&v.frame().nodes, &mut out);
+        out
+    };
+    let has = |seen: &[String], what: &str| seen.iter().any(|t| t.contains(what));
+    // No GPU a program reaches: nothing is said of one.
+    assert!(!has(&shown(Loom::default()), "GPU"));
+    // One that is faster trains beside the CPU, and its products are counted.
+    let seen = shown(Loom { gpu: 345, products: 12_345, ..Loom::default() });
+    let said = "Its GPU trains beside its CPU: it multiplies 3.4 times as fast, 12,345 products";
+    assert!(has(&seen, said), "{seen:?}");
+    // One that is faster and has been given no network yet (its node's lines so far were
+    // trained faster by the CPU).
+    let seen = shown(Loom { gpu: 150, ..Loom::default() });
+    assert!(
+        has(&seen, "multiplies 1.5 times as fast as its CPU: it is given the networks"),
+        "{seen:?}"
+    );
+    // One that is slower is said, and left alone.
+    let seen = shown(Loom { gpu: 60, ..Loom::default() });
+    assert!(
+        has(&seen, "multiplies 0.6 times as fast as its CPU: the CPU trains alone"),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn a_line_is_trained_by_whichever_is_faster_on_it_here() {
+    use tiny::{By, Plain};
+    // A clock that a step by the multiplier moves `there` on and a step by the node `here`.
+    // It is read before and after each step of a line's trial, whose order is fixed: three by
+    // the multiplier, then two by the node.
+    let run = |there: u64, here: u64| {
+        let mut a = Node::new("a", LIMITS, 1, 1);
+        for t in texts(160) {
+            a.learn(t.as_bytes());
+        }
+        a.mul = Some(Box::new(By::new(Plain)));
+        let reads = std::rc::Rc::new(std::cell::Cell::new(0u64));
+        let seen = reads.clone();
+        a.clock = Some(Box::new(move || {
+            let read = seen.get();
+            seen.set(read + 1);
+            let took = |step: u64| if step < 3 { there } else { here };
+            // The steps done, and this one too if it is read after it.
+            (0..read / 2 + read % 2).map(took).sum()
+        }));
+        assert!(a.train(12));
+        (a.mul.as_ref().map_or(0, |m| m.made()), reads.get())
+    };
+    // The multiplier is faster: after its three steps and the node's two, the rest are its.
+    let (fast, reads) = run(10, 50);
+    // (The clock is read around each of the five steps of the trial, and never after.)
+    assert_eq!(reads, 10);
+    // The multiplier is slower: only the trial's three steps were its.
+    let (slow, _) = run(50, 10);
+    assert!(slow > 0 && fast == slow * 10 / 3, "{fast} {slow}");
+    // With no clock the multiplier trains every step, as it was given.
+    let mut a = Node::new("a", LIMITS, 1, 1);
+    for t in texts(160) {
+        a.learn(t.as_bytes());
+    }
+    a.mul = Some(Box::new(By::new(Plain)));
+    assert!(a.train(12));
+    assert_eq!(a.mul.as_ref().map_or(0, |m| m.made()), slow * 4);
+}
+
+#[test]
+fn a_device_holds_a_larger_network_only_if_its_multiplier_trains_it_well() {
+    use tiny::{By, Plain};
+    // A node that may hold every shape, those past the smallest only by its multiplier, each
+    // step in a budget of 100. Its clock: the multiplier's steps take `there`, its own `here`.
+    let node = |there: u64, here: u64| {
+        let all = Limits { most: 400_000, ..LIMITS };
+        let mut a = Node::new("a", all, 1, 1);
+        for t in texts(160) {
+            a.learn(t.as_bytes());
+        }
+        a.mul = Some(Box::new(By::new(Plain)));
+        (a.beyond, a.budget) = (shape(SHAPES[0]).params(), 100);
+        let reads = std::rc::Rc::new(std::cell::Cell::new(0u64));
+        a.clock = Some(Box::new(move || {
+            let read = reads.get();
+            reads.set(read + 1);
+            // Each line's trial is five steps, each read before and after.
+            let took = |step: u64| if step % 5 < 3 { there } else { here };
+            (0..read / 2 + read % 2).map(took).sum()
+        }));
+        a
+    };
+    let (largest, tab) = (shape(SHAPES[3]).params(), shape(SHAPES[0]).params());
+    // The multiplier is faster and in the budget: the largest shape, begun first, is held.
+    let mut a = node(50, 90);
+    assert!(a.train(8));
+    assert_eq!(a.training(), (largest, 0));
+    // Faster, but a step is past the budget: each larger shape is tried once, the largest
+    // first, found too heavy and begun no more; the node trains what a tab trains.
+    let mut a = node(150, 300);
+    for _ in 0..4 {
+        assert!(a.train(8));
+    }
+    assert_eq!(a.training(), (tab, 3));
+    // In the budget, but the node itself is faster: no gain from the multiplier, the same.
+    let mut a = node(90, 50);
+    for _ in 0..4 {
+        assert!(a.train(8));
+    }
+    assert_eq!(a.training(), (tab, 3));
+}

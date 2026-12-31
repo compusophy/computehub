@@ -821,6 +821,8 @@ fn the_meshs_snapshots_and_frames_come_back_whole() {
         open_read_judged: 5471,
         open_test: 7420,
         open_tested: 5063,
+        gpu: 340,
+        products: 2700,
         pair: crate::pool::Pair {
             by: "a model on b".into(),
             why: "Its server is gone".into(),

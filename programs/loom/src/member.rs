@@ -40,6 +40,8 @@
 
 use std::fmt::Write;
 
+use tiny::{By, Dev, Plain, Product};
+
 use crate::node::{Reading, Taken};
 use crate::{Beside, Card, Gift, Limits, Node};
 
@@ -57,6 +59,18 @@ pub const WRITE: usize = 480;
 pub const HEAT: f32 = 0.75;
 /// The bytes written past which a text held to the language ends where it first parses whole.
 pub const WHOLE: usize = 200;
+
+/// A device whose GPU multiplies the larger of [`TIMED`] at least [`TWICE`] as fast as its
+/// CPU (in hundredths) may hold a network this many times larger, the largest shape there
+/// is: if its GPU then trains one faster than its CPU does, in [`STEP`] microseconds a step
+/// at most (the node's own trial of each shape says: `Node::beyond`).
+pub const LARGER: usize = 5;
+pub const TWICE: u32 = 200;
+pub const STEP: u64 = 600_000;
+/// The products a multiplier is timed on, of the sizes a training step's are, for the
+/// shapes a tab's node trains and for the largest: rows, columns, and the numbers of each that
+/// are multiplied.
+pub const TIMED: [(usize, usize, usize); 2] = [(512, 256, 64), (1024, 384, 96)];
 
 /// What the open node can hold: as many cards, judged on as much, and no network (a network
 /// is trained on a device's own text, and is no stranger's to have).
@@ -174,7 +188,8 @@ pub fn answer(line: &str, member: &mut Option<Member>) -> String {
     // (Only a card as it writes itself: the pool names a card by the bytes that came, and
     // one a node kept under another name the pool could neither offer nor keep.)
     let whole = |b: Vec<u8>, most: usize| Card::read(&b, most).filter(|c| c.bytes() == b);
-    let cards = said('c').filter_map(|b| whole(b, LIMITS.most));
+    let most = m.node.limits.most;
+    let cards = said('c').filter_map(|b| whole(b, most));
     for card in cards.filter(|c| c.lent().is_none()) {
         m.node.hear(card);
     }
@@ -381,7 +396,139 @@ pub fn written(node: &mut Node, reading: &Reading, begin: &[u8], seed: u64) -> V
     text[..whole.unwrap_or(line.map_or(text.len(), |at| at + 1))].to_vec()
 }
 
+/// How many times faster than this crate `product` multiplies here, in hundredths: each makes
+/// a product of `size` (rows, columns, the numbers of each multiplied) three times, after one
+/// that is not timed (a GPU's first makes its program). 0 if it could not multiply.
+pub fn faster(
+    product: &mut dyn Product,
+    (rows, cols, inner): (usize, usize, usize),
+    mut now: impl FnMut() -> u64,
+) -> u32 {
+    let number = |i: usize| ((i * 2_654_435_761) % 1000) as f32 / 500.0 - 1.0;
+    let (a, b): (Vec<f32>, Vec<f32>) =
+        ((0..rows * inner).map(number).collect(), (0..cols * inner).map(number).collect());
+    let mut out = vec![0f32; rows * cols];
+    if !product.abt(&mut out, &a, &b, inner) {
+        return 0;
+    }
+    let mut timed = |product: &mut dyn Product| {
+        let began = now();
+        let made = (0..3).all(|_| product.abt(&mut out, &a, &b, inner));
+        made.then(|| now().saturating_sub(began).max(1))
+    };
+    let (Some(there), Some(here)) = (timed(product), timed(&mut Plain)) else { return 0 };
+    (here.saturating_mul(100) / there).min(100_000) as u32
+}
+
+/// This device's GPU, as a program reaches it, if it answers and answers rightly; and how
+/// many times faster than this crate it multiplies each of [`TIMED`], in hundredths.
+fn gpu() -> Option<(Dev<std::fs::File>, [u32; 2])> {
+    let file = std::fs::OpenOptions::new().read(true).write(true).open("/dev/gpu").ok()?;
+    let mut dev = Dev::new(file);
+    if !dev.works() {
+        return None;
+    }
+    let began = std::time::Instant::now();
+    let speeds = TIMED.map(|size| faster(&mut dev, size, || began.elapsed().as_micros() as u64));
+    Some((dev, speeds))
+}
+
+/// The program's `bench`: what this device's GPU is worth to a node here, said in lines. First
+/// how many times faster than this crate it multiplies each of [`TIMED`]; then, for each
+/// shape a network may have, the time of a training step three ways: as a node without a GPU
+/// trains (each sequence in turn, to the bit), a whole batch in one pass with this crate
+/// multiplying, and that pass with the GPU multiplying; and the loss each ends at after the
+/// same steps, which says the three learn alike.
+pub fn bench() -> std::io::Result<()> {
+    use crate::node::{BATCH, SHAPES, shape};
+    use std::io::Write;
+    use tiny::{Model, Rng, Trainer};
+    let mut out = std::io::stdout().lock();
+    let mut found = gpu();
+    match &found {
+        None => writeln!(out, "gpu: none that a program reaches here (/dev/gpu)")?,
+        Some((_, [small, large])) => {
+            let x = |s: &u32| format!("{}.{:02}", s / 100, s % 100);
+            writeln!(
+                out,
+                "gpu: multiplies {}x as fast as the cpu (small), {}x (large)",
+                x(small),
+                x(large)
+            )?;
+        }
+    }
+    let mut by = found.take().map(|(dev, _)| By::new(dev));
+    for s in SHAPES {
+        let cfg = shape(s);
+        let Ok(model) = Model::new(cfg, 7) else { continue };
+        // Text of a kind: bytes that repeat with a little noise, the same for all three.
+        let mut rng = Rng::new(11);
+        let mut batch = || -> Vec<Vec<u32>> {
+            let seq =
+                |_| (0..=cfg.ctx).map(|i| ((i * 7 + rng.below(3)) % 97 + 32) as u32).collect();
+            (0..BATCH).map(seq).collect()
+        };
+        let batches: Vec<_> = (0..4).map(|_| batch()).collect();
+        // Each way: a step that is not timed, then three that are.
+        let time = |mul: Option<&mut dyn tiny::Mul>| {
+            let mut t = Trainer::new(model.clone(), 1);
+            let (mut mul, mut loss, mut began) = (mul, 0.0, std::time::Instant::now());
+            for (i, b) in batches.iter().enumerate() {
+                if i == 1 {
+                    began = std::time::Instant::now();
+                }
+                loss = match mul.as_deref_mut() {
+                    Some(mul) => t.step_by(b, 2e-3, 1.0, mul).loss,
+                    None => t.step(b, 2e-3, 1.0).loss,
+                };
+            }
+            (began.elapsed().as_micros() as f64 / 3000.0, loss)
+        };
+        let (each, once) = (time(None), time(Some(&mut By::new(Plain))));
+        write!(
+            out,
+            "{}x{}x{} ({} weights): a step {:.0} ms each sequence in turn, {:.0} ms a batch at once",
+            s.0,
+            s.1,
+            s.2,
+            cfg.params(),
+            each.0,
+            once.0
+        )?;
+        match by.as_mut() {
+            Some(by) => {
+                let (before, gpu) = (by.made, time(Some(by)));
+                let made = (by.made - before) / 4;
+                writeln!(
+                    out,
+                    ", {:.0} ms with the gpu ({made} products a step): {:.1}x; loss {:.3} {:.3} {:.3}",
+                    gpu.0,
+                    each.0 / gpu.0.max(0.001),
+                    each.1,
+                    once.1,
+                    gpu.1
+                )?;
+            }
+            None => writeln!(out, "; loss {:.3} {:.3}", each.1, once.1)?,
+        }
+        out.flush()?;
+    }
+    Ok(())
+}
+
 /// The program's `work`: echo off, `ready`, then each line answered, until the console ends.
+///
+/// A device gives its GPU as well as its CPU. Where the GPU multiplies the larger of
+/// [`TIMED`] faster than this crate does here ([`faster`]), the node is given it and a clock:
+/// each line it trains is then trained by whichever of the two is faster on that line, timed
+/// on the line's own first steps (`node::TRIAL`), so the GPU makes the matrix products of the
+/// networks it helps with and the CPU the rest, and all else of every step. A GPU at least
+/// [`TWICE`] as fast lets the node try the networks larger than a tab's, the largest first:
+/// it holds a shape of those only if the GPU trains it faster than the CPU and within
+/// [`STEP`] a step, and then trains that, which a device without a GPU cannot. Each answer
+/// then ends in a word of it, `u`: how many times faster the larger product, in hundredths,
+/// the products the GPU has made, and its figure on the smaller. A GPU that is slower is
+/// said and not used.
 pub fn work() -> std::io::Result<()> {
     use std::io::{BufRead, BufReader, Write};
     let ctl = std::fs::OpenOptions::new().write(true).open("/dev/consctl");
@@ -390,9 +537,28 @@ pub fn work() -> std::io::Result<()> {
     writeln!(out, "ready")?;
     out.flush()?;
     let mut member = None;
+    let (mut found, mut speeds) = (gpu(), [0, 0]);
     // A line may carry a card: read in the console's largest pieces.
     for line in BufReader::with_capacity(64 << 10, std::io::stdin().lock()).lines() {
-        writeln!(out, "{}", answer(&line?, &mut member))?;
+        let mut said = answer(&line?, &mut member);
+        if let (Some(m), Some((dev, [small, large]))) = (member.as_mut(), found.take()) {
+            speeds = [small, large];
+            if large > 100 {
+                if large >= TWICE {
+                    m.node.limits.most = LIMITS.most * LARGER;
+                    (m.node.beyond, m.node.budget) = (LIMITS.most, STEP);
+                }
+                let began = std::time::Instant::now();
+                m.node.mul = Some(Box::new(By::new(dev)));
+                m.node.clock = Some(Box::new(move || began.elapsed().as_micros() as u64));
+            }
+        }
+        // (And, last, its figure on the smaller product: what the choice above went by.)
+        if let (Some(m), [small, 1..=u32::MAX]) = (member.as_ref(), speeds) {
+            let made = m.node.mul.as_ref().map_or(0, |mul| mul.made());
+            _ = write!(said, " u{},{made},{small}", speeds[1]);
+        }
+        writeln!(out, "{said}")?;
         out.flush()?;
     }
     Ok(())

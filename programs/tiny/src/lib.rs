@@ -8,6 +8,7 @@
 //! - [`Model`]: seeded init, [`Model::loss`] and [`Model::grad`], whose backward pass is written
 //!   by hand (tested against finite differences);
 //! - [`Trainer`]: AdamW with gradient clipping, the batch's sequences spread over threads;
+//! - [`Mul`]: who makes the matrix products, this crate ([`Plain`]) or a device's GPU ([`By`]);
 //! - [`Session`] and [`generate`]: sampling (temperature, top-k) with a KV cache;
 //! - [`save`] and [`load`]: one weights file with its tokenizer and a note, ending in its
 //!   FNV-1a hash ([`fnv`]);
@@ -36,6 +37,7 @@ mod bpe;
 mod file;
 mod infer;
 mod model;
+pub mod mul;
 mod ngram;
 mod ops;
 #[cfg(test)]
@@ -46,6 +48,7 @@ pub use bpe::{EOS, PIECE, Tokenizer};
 pub use file::{fnv, load, save};
 pub use infer::{Session, generate, sample};
 pub use model::{Acts, Model};
+pub use mul::{By, Dev, Mul, Plain, Product, abt, answer};
 pub use ngram::Ngram;
 pub use train::{AdamW, Stats, Trainer};
 
