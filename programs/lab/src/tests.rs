@@ -596,7 +596,11 @@ fn a_line_is_right_when_every_token_of_it_is() {
     assert_eq!(right(even, "pair"), [true, false]);
     assert_eq!(right(sure.clone(), "model"), [true, false]);
     assert_eq!(right(sure.clone(), "node"), [true, true]);
-    assert_eq!(right(sure, "pair"), [true, true]);
+    assert_eq!(right(sure.clone(), "pair"), [true, true]);
+    // The node writes where it is sure, the model elsewhere: a node sure and right mends the
+    // line, and one that knows nothing leaves it the model's.
+    assert_eq!(right(sure, "node if 0.95 sure"), [true, true]);
+    assert_eq!(right(vec![1.0 / 256.0; 256 * 6], "node if 0.5 sure"), [true, false]);
 }
 
 fn said_again(s: &crate::model::Said) -> crate::model::Said {

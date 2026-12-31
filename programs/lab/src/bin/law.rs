@@ -76,7 +76,7 @@ use std::rc::Rc;
 use std::sync::{Mutex, mpsc};
 use std::time::Instant;
 
-use lab::lines::{WAYS, hits, pieces, stretches};
+use lab::lines::{SURE, WAYS, hits, pieces, stretches};
 use lab::model::{Text, crossing, said};
 use lab::news::Article;
 use loom::pages::{fit, nearest};
@@ -877,6 +877,8 @@ fn wrote(
         // before a text, then the text.
         let (mut recall, mut alone) = (Recall::new(held.clone()), 0.0);
         let mut rows: Vec<Vec<f64>> = Vec::new();
+        // Of the bytes whose likeliest it gives each of [`SURE`] or more, how many, and right.
+        let mut sure = [[0usize; 2]; SURE.len()];
         for (name, text) in &texts {
             for &b in before(name).as_bytes() {
                 recall.chances();
@@ -886,6 +888,13 @@ fn wrote(
             for &b in text.as_bytes() {
                 let chances = recall.chances();
                 alone -= chances[usize::from(b)].log2();
+                let top =
+                    (0..recall::BYTES).fold(0, |m, i| if chances[i] > chances[m] { i } else { m });
+                for (s, least) in sure.iter_mut().zip(SURE) {
+                    if chances[top] >= least {
+                        *s = [s[0] + 1, s[1] + usize::from(top == usize::from(b))];
+                    }
+                }
                 row.extend_from_slice(chances);
                 recall.came(b);
             }
@@ -893,6 +902,13 @@ fn wrote(
             rows.push(row);
         }
         println!("{size:.1} MB: recall alone {:.4} bits a byte", alone / bytes.max(1) as f64);
+        for (s, least) in sure.iter().zip(SURE) {
+            println!(
+                "  the node is {least} sure of {:.1}% of the bytes, and right of {:.1}% of those",
+                100.0 * s[0] as f64 / bytes.max(1) as f64,
+                100.0 * s[1] as f64 / s[0].max(1) as f64
+            );
+        }
         for (name, read) in &mut models {
             let mut pair = Pair::default();
             let (mut sum, mut own) = (Bits::default(), 0.0);

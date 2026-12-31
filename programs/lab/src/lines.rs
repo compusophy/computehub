@@ -12,9 +12,23 @@ use crate::model::{Text, first};
 
 const BYTES: usize = 256;
 
-/// The ways of writing compared.
-pub const WAYS: [&str; 6] =
-    ["model", "node", "pair", "pair, stops too", "model, by bytes", "the same, stops too"];
+/// How sure of a byte the node is to be to write it by itself, in the ways that let it: its
+/// likeliest byte's chance.
+pub const SURE: [f64; 3] = [0.5, 0.8, 0.95];
+
+/// The ways of writing compared. The last three: the node's byte where it is so sure
+/// ([`SURE`]), and elsewhere the model's, by bytes.
+pub const WAYS: [&str; 9] = [
+    "model",
+    "node",
+    "pair",
+    "pair, stops too",
+    "model, by bytes",
+    "the same, stops too",
+    "node if 0.5 sure",
+    "node if 0.8 sure",
+    "node if 0.95 sure",
+];
 
 /// For each byte of a text, whether each way would have written it; and whether a token of the
 /// model's own cut ends after it.
@@ -59,13 +73,19 @@ pub fn hits(pair: &mut Pair, t: &Text, least: f64) -> Hits {
                 let own = list.iter().filter(|x| x.0 == word).map(|x| x.1).sum::<f64>();
                 own / on.map(|x| x.1).sum::<f64>().max(1e-300)
             };
+            let by_bytes = best(&model) == byte && model[byte] > 0.0;
+            let (knows, top) = (best(node) == byte, node[best(node)]);
+            let sure = |least: f64| if top >= least { knows } else { by_bytes };
             let hit = [
                 likeliest == came,
-                best(node) == byte,
+                knows,
                 pair_,
                 pair_ && (j == 0 || stop <= 0.5),
-                best(&model) == byte && model[byte] > 0.0,
-                best(&model) == byte && model[byte] > 0.0 && (j == 0 || ends(&came[..j]) <= 0.5),
+                by_bytes,
+                by_bytes && (j == 0 || ends(&came[..j]) <= 0.5),
+                sure(SURE[0]),
+                sure(SURE[1]),
+                sure(SURE[2]),
             ];
             out.push((hit, j + 1 == s.len));
         }
