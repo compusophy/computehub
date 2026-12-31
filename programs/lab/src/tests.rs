@@ -606,27 +606,23 @@ fn a_line_is_right_when_every_token_of_it_is() {
     assert_eq!(right(vec![1.0 / 256.0; 256 * 6], "whichever is right"), [true, false]);
 }
 
-/// A node sure of what comes spares all but a key a line; one sure and wrong spares nothing,
-/// and its one wrong offer is counted once; one that is unsure offers nothing.
+/// An offer that is right to its end is taken and spares all but a key; a short one is not
+/// shown; one with a wrong byte is passed over, and counted once while it stays.
 #[test]
 fn an_offer_taken_spares_the_keys_after_its_first() {
-    use crate::lines::{Keys, keys};
+    use crate::lines::Keys;
     let text = b"let a = 1;\nlet b = 2;\n";
-    let rows = |sure: f64, wrong: Option<usize>| -> Vec<f64> {
-        let mut rows = vec![(1.0 - sure) / 255.0; 256 * text.len()];
-        for (at, b) in text.iter().enumerate() {
-            let b = if wrong == Some(at) { b'#' } else { *b };
-            rows[256 * at + usize::from(b)] = sure;
-        }
-        rows
-    };
-    let all = keys(text, &rows(0.99, None), 0.95);
-    assert_eq!(all, Keys { offers: 2, right: 2, spared: 20, bytes: 22 });
-    assert_eq!(keys(text, &rows(0.5, None), 0.95).offers, 0);
-    // A wrong byte in the first line: every offer before it holds it and is the one offer; past
-    // it the line's rest is offered, and the second line.
-    let one = keys(text, &rows(0.99, Some(4)), 0.95);
-    assert_eq!(one, Keys { offers: 3, right: 2, spared: 15, bytes: 22 });
+    let (mut keys, mut missed) = (Keys::default(), usize::MAX);
+    assert_eq!(keys.take(text, 0, b"let a = 1;\n", &mut missed), 11);
+    assert_eq!(keys.take(text, 11, b"le", &mut missed), 0);
+    assert_eq!(keys, Keys { offers: 1, right: 1, spared: 10, bytes: 0 });
+    // The same wrong offer, as the person writes on through its right part: one offer.
+    assert_eq!(keys.take(text, 11, b"let c = 3;\n", &mut missed), 0);
+    assert_eq!(keys.take(text, 12, b"et c = 3;\n", &mut missed), 0);
+    assert_eq!(keys.take(text, 15, b"b = 2;\n", &mut missed), 7);
+    assert_eq!(keys, Keys { offers: 3, right: 2, spared: 16, bytes: 0 });
+    // One that runs past the text's end is not right.
+    assert_eq!(keys.take(text, 19, b"2;\nlet", &mut missed), 0);
 }
 
 /// Where the two differ, the one that was right more often when each was so sure writes; and

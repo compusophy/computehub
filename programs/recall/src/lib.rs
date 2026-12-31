@@ -74,6 +74,36 @@ impl Recall {
         self.reader.longest(&self.held)
     }
 
+    /// What it would go on with, where the text stands: its likeliest byte and that byte's
+    /// chance, again and again, for as long as the chance is `least` or more; `most` bytes at
+    /// most, and to a line's end at most. It is what a person writing beside it is offered.
+    /// Nothing is learned by it, and the reading stands where it stood.
+    pub fn offer(&mut self, least: f64, most: usize) -> Vec<(u8, f64)> {
+        let top = |chances: &[f64; BYTES]| {
+            (0..BYTES).fold(0, |m, i| if chances[i] > chances[m] { i } else { m })
+        };
+        let mut out = Vec::new();
+        // Most places it is not so sure: then nothing is copied to look ahead with.
+        let chances = self.chances();
+        if most == 0 || chances[top(chances)] < least {
+            return out;
+        }
+        let mut ahead = self.clone();
+        while out.len() < most {
+            let chances = ahead.chances();
+            let byte = top(chances);
+            if chances[byte] < least {
+                break;
+            }
+            out.push((byte as u8, chances[byte]));
+            ahead.wrote(byte as u8);
+            if byte == usize::from(b'\n') {
+                break;
+            }
+        }
+        out
+    }
+
     /// The text about to be read is the `j`th of those its [`Held`] was told of
     /// ([`Held::beside`]): what the library said of it is counted with what is held, until the
     /// text ends.

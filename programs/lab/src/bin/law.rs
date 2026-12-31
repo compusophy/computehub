@@ -64,7 +64,7 @@
 //! of writing gets right, the text before given ([`lab::lines`]): the model by its likeliest
 //! token, the node by its likeliest byte, the two by their product's, and what choosing between
 //! the two could reach at most. And of the node alone: the keys it spares a person who writes
-//! the texts, offering what comes next where it is sure ([`lab::lines::keys`]). A text of `HELD/../before` is read
+//! the texts, offering what it would go on with where it is sure ([`recall::Recall::offer`]). A text of `HELD/../before` is read
 //! by recall first, as the model was shown it. A model whose lists were made with pages shown
 //! is a model here: its row is what showing does, and its pair's what showing and recall do
 //! together. With `each`, a line a text and model: which lines eight of the ways got (`EACH`).
@@ -81,7 +81,7 @@ use std::rc::Rc;
 use std::sync::{Mutex, mpsc};
 use std::time::Instant;
 
-use lab::lines::{Chooser, Keys, SURE, WAYS, hits, keys, stretches};
+use lab::lines::{Chooser, Keys, OFFERED, SURE, WAYS, hits, stretches};
 use lab::model::{Text, crossing, said};
 use lab::news::Article;
 use loom::pages::{PIECE, fit, near, nearest, pieces};
@@ -946,6 +946,9 @@ fn wrote(
         let mut known: Vec<Vec<u32>> = Vec::new();
         // Of the bytes whose likeliest it gives each of [`SURE`] or more, how many, and right.
         let mut sure = [[0usize; 2]; SURE.len()];
+        // What its offers spare a person who writes the texts, so sure; and text by text.
+        let mut spared = [Keys::default(); SURE.len()];
+        let mut by_text = vec![String::new(); SURE.len()];
         for (name, text) in &texts {
             let mut own;
             let recall = match one.as_mut() {
@@ -967,7 +970,17 @@ fn wrote(
             }
             let mut row = Vec::with_capacity(text.len() * recall::BYTES);
             let mut runs = Vec::with_capacity(text.len());
-            for &b in text.as_bytes() {
+            // Where the person stands next, a wrong offer's wrong byte, and the text's tally.
+            let mut next = [(0usize, usize::MAX, Keys::default()); SURE.len()];
+            for (at, &b) in text.as_bytes().iter().enumerate() {
+                if next.iter().any(|n| n.0 <= at) {
+                    let offer = recall.offer(SURE[0], OFFERED);
+                    for (n, least) in next.iter_mut().zip(SURE).filter(|n| n.0.0 <= at) {
+                        let so: Vec<u8> =
+                            offer.iter().take_while(|o| o.1 >= least).map(|o| o.0).collect();
+                        n.0 = at + n.2.take(text.as_bytes(), at, &so, &mut n.1).max(1);
+                    }
+                }
                 runs.push(recall.longest() as u32);
                 let chances = recall.chances();
                 alone -= chances[usize::from(b)].log2();
@@ -984,6 +997,11 @@ fn wrote(
             recall.end();
             rows.push(row);
             known.push(runs);
+            for (k, n) in next.iter_mut().enumerate() {
+                n.2.bytes = text.len();
+                by_text[k].push_str(&format!(" {}/{}", n.2.spared, n.2.bytes));
+                spared[k] += n.2;
+            }
         }
         println!(
             "{:.1} KB{}: recall alone {:.4} bits a byte",
@@ -1000,14 +1018,8 @@ fn wrote(
         }
         // What the node alone spares a person who writes these texts, and how often what it
         // offers is right.
-        for least in SURE {
-            let mut all = Keys::default();
-            let mut said = String::new();
-            for (j, text) in texts.iter().enumerate() {
-                let k = keys(text.1.as_bytes(), &rows[j], least);
-                said.push_str(&format!(" {}/{}", k.spared, k.bytes));
-                all += k;
-            }
+        for (k, least) in SURE.iter().enumerate() {
+            let all = spared[k];
             println!(
                 "  the node offers where it is {least} sure: {} offers, {:.1}% right, {:.1}% of \
                  the keys spared",
@@ -1016,7 +1028,7 @@ fn wrote(
                 100.0 * all.spared as f64 / all.bytes.max(1) as f64
             );
             if each {
-                println!("      keys {least}{said}");
+                println!("      keys {least}{}", by_text[k]);
             }
         }
         for (name, read) in &mut models {

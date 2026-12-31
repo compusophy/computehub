@@ -202,7 +202,7 @@ pub fn hits(pair: &mut Pair, chooser: &mut Chooser, t: &Text, least: f64) -> Hit
 
 /// The fewest bytes of an offer, and the most.
 pub const OFFER: usize = 3;
-const OFFERED: usize = 120;
+pub const OFFERED: usize = 120;
 
 /// What a person writing a text is spared by a node that offers what comes next: the offers it
 /// made, those that were right, the keys they spared, and the bytes of the text.
@@ -223,47 +223,26 @@ impl std::ops::AddAssign for Keys {
     }
 }
 
-/// A person writes `text` a key a byte, beside a node whose rows are `rows` (256 chances before
-/// each byte). Where they stand the node offers its likeliest bytes for as long as each has
-/// `least` or more, to the line's end at most. An offer of [`OFFER`] bytes or more that is right
-/// to its end is taken with one key and spares the rest; one with a wrong byte in it is passed
-/// over, and counted once however long it stays and however short it may have been (so the
-/// share of offers that are right is no less than said). The node's rows are those along the
-/// true text, which is what it sees as the person goes on.
-pub fn keys(text: &[u8], rows: &[f64], least: f64) -> Keys {
-    let mut keys = Keys { bytes: text.len(), ..Keys::default() };
-    let (mut at, mut missed) = (0, usize::MAX);
-    while at < text.len() {
-        let (mut to, mut wrong) = (at, false);
-        while to < text.len() && to - at < OFFERED {
-            let row = &rows[to * BYTES..][..BYTES];
-            let top = best(row);
-            if row[top] < least {
-                break;
-            }
-            if top != usize::from(text[to]) {
-                wrong = true;
-                break;
-            }
-            to += 1;
-            if text[to - 1] == b'\n' {
-                break;
-            }
+impl Keys {
+    /// A person writing `text` stands at `at` and is offered `offer`. One of [`OFFER`] bytes or
+    /// more that is right to its end is taken with one key and spares the rest: how many bytes
+    /// on they then stand. A shorter one is not shown. One with a wrong byte in it is passed
+    /// over (0), and counted once however long it stays (`missed`: where the last was wrong).
+    pub fn take(&mut self, text: &[u8], at: usize, offer: &[u8], missed: &mut usize) -> usize {
+        if offer.len() < OFFER {
+            return 0;
         }
-        if wrong {
-            keys.offers += usize::from(missed != to);
-            missed = to;
-            at += 1;
-        } else if to - at >= OFFER {
-            keys.offers += 1;
-            keys.right += 1;
-            keys.spared += to - at - 1;
-            at = to;
-        } else {
-            at += 1;
+        let same = offer.iter().zip(&text[at..]).take_while(|(a, b)| a == b).count();
+        if same == offer.len() {
+            self.offers += 1;
+            self.right += 1;
+            self.spared += same - 1;
+            return same;
         }
+        self.offers += usize::from(*missed != at + same);
+        *missed = at + same;
+        0
     }
-    keys
 }
 
 /// The runs of bytes of `text` that `part` keeps together, none of only blanks: its lines, by

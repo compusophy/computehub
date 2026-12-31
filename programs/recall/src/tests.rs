@@ -264,6 +264,26 @@ fn the_longest_run_known_grows_as_a_copy_is_read() {
     assert_eq!(r.longest(), 0);
 }
 
+/// What it has seen it offers to the line's end, the reading left where it stood; what it has
+/// not, it offers nothing of.
+#[test]
+fn it_offers_what_it_is_sure_comes_next() {
+    let line = b"let total = price * count;\n";
+    let chunk = line.repeat(40);
+    let held = Rc::new(Held::new(&[&chunk]));
+    let mut r = Recall::new(held);
+    b"let total = pr".iter().for_each(|b| r.came(*b));
+    let before = *r.chances();
+    let offer = r.offer(0.5, 64);
+    let bytes: Vec<u8> = offer.iter().map(|o| o.0).collect();
+    assert_eq!(bytes, b"ice * count;\n");
+    assert!(offer.iter().all(|o| o.1 >= 0.5));
+    assert_eq!(*r.chances(), before, "the reading stands where it stood");
+    assert_eq!(r.text(), b"let total = pr");
+    assert_eq!(r.offer(0.5, 3).len(), 3);
+    assert!(r.offer(1.1, 64).is_empty() && r.offer(0.5, 0).is_empty());
+}
+
 #[test]
 fn nothing_held_still_reads() {
     let held = Rc::new(Held::new(&[]));
