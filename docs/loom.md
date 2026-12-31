@@ -2309,8 +2309,9 @@ match.
 being read: the same story, the same project, the same page. A device's own programs beside
 a 7B model: 19.1% from a quarter of a megabyte. A project's Rust beside the rest of it: 13 to
 16% from 5.8 MB, and nothing from 16 MB of others'. The first half of the page being read:
-35%. A dump's scaffolding beside more of it: 20 to 30%. Wikipedia's prose beside half a
-gigabyte of Wikipedia: 1 to 4%. Old news beside new news: nothing. Size counts only as the chance that something near is held. This
+35%; a second copy of the page: 45%. A dump's scaffolding beside more of it: 20 to 30%.
+Wikipedia's prose beside a quarter of a gigabyte of Wikipedia's prose: nothing. Old news
+beside new news: nothing. Size counts only as the chance that something near is held. This
 is what the literature says of every memory beside a model (`docs/literature.md`: kNN-LM's
 gains sit in names, facts and near-copies; SILO's are largest where the datastore is of the
 text's own kind), and it was the hope here that plain size would do more. It does not.
@@ -2366,12 +2367,30 @@ texts' windows of 40 bytes the library holds 5.6%, and the three files it holds 
 10%, 15% and 20%. What a project's other files hold is its own names and its own ways, which
 no model has and no other code does.
 
+**Wikipedia as prose** (`law prose`): the hard half again without what a program wrote. The
+same dump's pages as prose (no links, templates, tables or XML): sixteen pages of its last
+tenth held out, 27,213 bytes, beside the pages before that tenth, 586 MB of prose, shelved
+and swept.
+
+| library | recall alone | 0.5B: 1.0066 alone | fewer | 3B: 0.6998 alone | fewer |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 MB | 1.8791 | 1.0140 | -0.74% | 0.7052 | -0.77% |
+| 8 MB | 1.6895 | 1.0076 | -0.10% | 0.7039 | -0.59% |
+| 64 MB | 1.5445 | 0.9969 | 0.97% | 0.7016 | -0.26% |
+| 256 MB | 1.4687 | 0.9913 | 1.52% | 0.7014 | -0.23% |
+| 512 MB | 1.3981 | 0.9598 | 4.65% | 0.6822 | 2.51% |
+
+A quarter of a gigabyte of an encyclopedia's prose is worth nothing beside a 3B reading
+another page of it, and a point and a half beside a 0.5B. The last row is one page again: the
+library holds 53% of one text's windows of 40 bytes word for word (a second page of the same
+words under another title, which the last doubling brings in), and that text gains 46% and
+44%; the other fifteen come to nothing beside the 3B. So the 9% to 14% of "The law" was the
+dump's markup and scaffolding, and what a library of prose adds to a model that reads prose is
+a copy, when it holds one.
+
 **What it does not say.**
 - That others' code is never near. This project uses none of those crates; a file that calls
   a crate may well gain from the crate's own source. Not measured.
-- How much a library of prose is worth on prose of its own kind at this size. On the hard
-  half's three plain texts it was 1 to 4% beside a 3B; being measured on sixteen: the same
-  pages as prose, without links, templates or XML (`law prose`).
 - Sixteen texts, each read once.
 
 **Tried, and no better.** The pair losing a point or two where the library knows nothing

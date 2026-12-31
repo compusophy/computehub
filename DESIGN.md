@@ -2098,15 +2098,17 @@ plan"). One question at a time, each step shown before the next is begun, no dep
       plain prose 1 to 4% beside a 3B or a 4B. **So the law is nearness, not size.** A memory
       pays by what it holds near the text read (a device's own project, 19.1% from a quarter
       megabyte; the same page, 35%; what a program wrote, 20 to 30%; Wikipedia's prose beside
-      Wikipedia, 1 to 4%; other days' news, nothing), and size is only the chance of that.
+      Wikipedia's prose and other days' news, nothing), and size is only the chance of that.
       Its home is text that is a project's own or a machine's making (code, formats,
       records), far more than what people write about the world. Even a story's last article
       beside a library holding the story so far gains 2.0% and 0.7%: news is written anew
       each time, and a memory of exact runs finds its names and little else. And code says
       it most plainly (`law code`): sixteen files of this repository beside its other files
       gain 15.8% beside a 0.5B and 12.7% beside a 3B, three points for every doubling of how
-      much of the project is held; beside 16 MB of others' Rust, less than nothing. Being
-      measured: Wikipedia as prose; a 4B and a 9B on these.
+      much of the project is held; beside 16 MB of others' Rust, less than nothing. And
+      Wikipedia as prose, its markup gone: a quarter of a gigabyte of it is worth nothing
+      beside a 3B reading another page (-0.2%), so the hard half's curve was the dump's
+      markup and one page's other half. Being measured: a 4B and a 9B on these.
       **What that changes below.** The library is not one pile whose worth is its size, and
       it is not the world's text. It is a project's: what a device should hold is what its
       owner works on, all of it, and what the people working on the same thing hold is the
