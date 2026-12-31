@@ -1,8 +1,9 @@
-//! News from a wiki's dump (MediaWiki's XML, `pages-articles`), for the law's other half: what
-//! a library is worth on text newer than a model. An [`Article`] is a page of the main
-//! namespace that is no redirect and carries a `{{date|...}}`. Pages are numbered as they are
-//! made, so "before" is a lower number, whatever was edited since. [`prose`] is an article as a
-//! person reads it: no markup, no list of sources, no links to what was written after it.
+//! A wiki's dump (MediaWiki's XML, `pages-articles`) as text to read, for the law: what a
+//! library is worth on text newer than a model, and on prose without its markup. An
+//! [`Article`] is a page of news: of the main namespace, no redirect, carrying a
+//! `{{date|...}}`; [`pages`] are an encyclopedia's. Pages are numbered as they are made, so
+//! "before" is a lower number, whatever was edited since. [`prose`] is a page as a person
+//! reads it: no markup, no list of sources, no links to what was written after it.
 
 /// An article of a dump.
 pub struct Article {
@@ -16,6 +17,15 @@ pub struct Article {
     pub year: u32,
     /// Its headline, a blank line, and its [`prose`].
     pub text: String,
+    /// The headlines it names as related news: earlier articles on the same story.
+    pub related: Vec<String>,
+}
+
+/// A title as a wiki tells titles apart: spaces for underscores, its first letter a capital.
+pub fn name(title: &str) -> String {
+    let title = title.replace('_', " ");
+    let mut letters = title.trim().chars();
+    letters.next().map_or(String::new(), |c| c.to_ascii_uppercase().to_string() + letters.as_str())
 }
 
 /// What lies in `s` between the first `open` and the `close` after it.
@@ -41,33 +51,107 @@ fn year(date: &str) -> u32 {
     words.filter_map(|w| w.parse().ok()).next_back().unwrap_or(0)
 }
 
-/// The articles of `xml`, in its order.
-pub fn articles(xml: &str) -> Vec<Article> {
-    let (mut out, mut rest) = (Vec::new(), xml);
+/// The namespaces a dump older than the `<ns>` tag names in its titles.
+const SPACES: [&str; 12] = [
+    "talk",
+    "user",
+    "user talk",
+    "wikipedia",
+    "wikipedia talk",
+    "image",
+    "image talk",
+    "mediawiki",
+    "template",
+    "help",
+    "category",
+    "portal",
+];
+
+/// The pages of `xml` that are articles (the main namespace, no redirects), in its order: each
+/// one's number, title and wikitext.
+fn each(xml: &str, mut f: impl FnMut(u64, String, String)) {
+    let mut rest = xml;
     while let Some(a) = rest.find("<page>") {
         let Some(len) = rest[a..].find("</page>") else { break };
-        out.extend(article(&rest[a..a + len]));
+        if let Some((id, title, wiki)) = page(&rest[a..a + len]) {
+            f(id, title, wiki);
+        }
         rest = &rest[a + len..];
     }
-    out
 }
 
-fn article(page: &str) -> Option<Article> {
-    if between(page, "<ns>", "</ns>")? != "0" || page.contains("<redirect ") {
+fn page(page: &str) -> Option<(u64, String, String)> {
+    let title = unescape(between(page, "<title>", "</title>")?);
+    let main = match between(page, "<ns>", "</ns>") {
+        Some(ns) => ns == "0",
+        None => !title
+            .split_once(':')
+            .is_some_and(|(space, _)| SPACES.contains(&space.to_ascii_lowercase().as_str())),
+    };
+    if !main || page.contains("<redirect ") {
         return None;
     }
     let id = between(page, "<id>", "</id>")?.parse().ok()?;
-    let title = unescape(between(page, "<title>", "</title>")?);
     let tag = &page[page.find("<text ")?..];
     let open = tag.find('>')?;
     if tag[..open].ends_with('/') {
         return None;
     }
     let wiki = unescape(between(&tag[open..], ">", "</text>")?);
-    let at = find(&wiki, "{{date|")? + "{{date|".len();
-    let date = wiki[at..at + wiki[at..].find("}}")?].trim().to_string();
-    let text = format!("{title}\n\n{}", prose(&wiki));
-    Some(Article { id, title, year: year(&date), date, text })
+    let redirect = wiki.trim_start().get(..9).is_some_and(|w| w.eq_ignore_ascii_case("#redirect"));
+    (!redirect).then_some((id, title, wiki))
+}
+
+/// The articles of `xml`, a dump of news, in its order: its pages that carry a date.
+pub fn articles(xml: &str) -> Vec<Article> {
+    let mut out = Vec::new();
+    each(xml, |id, title, wiki| {
+        let Some(at) = find(&wiki, "{{date|").map(|at| at + "{{date|".len()) else { return };
+        let Some(end) = wiki[at..].find("}}") else { return };
+        let date = wiki[at..at + end].trim().to_string();
+        let text = format!("{title}\n\n{}", prose(&wiki));
+        out.push(Article { id, title, year: year(&date), date, text, related: related(&wiki) });
+    });
+    out
+}
+
+/// The pages of `xml`, a dump of an encyclopedia, in its order: each one's number, and its
+/// title, a blank line and its [`prose`].
+pub fn pages(xml: &str) -> Vec<(u64, String)> {
+    let mut out = Vec::new();
+    each(xml, |id, title, wiki| out.push((id, format!("{title}\n\n{}", prose(&wiki)))));
+    out
+}
+
+/// A heading's words, in small letters.
+fn heading(line: &str) -> String {
+    line.trim().trim_matches('=').trim().to_ascii_lowercase()
+}
+
+/// The headlines `wiki` names under "Related news": `{{wikinews|headline|date}}`, or a link.
+fn related(wiki: &str) -> Vec<String> {
+    let (mut out, mut inside) = (Vec::new(), false);
+    for line in wiki.lines() {
+        if line.starts_with("==") {
+            inside = heading(line) == "related news";
+            continue;
+        }
+        let mut rest = if inside { line } else { "" };
+        while let Some(a) = find(rest, "{{wikinews|") {
+            let after = &rest[a + "{{wikinews|".len()..];
+            let end = after.find("}}").unwrap_or(after.len());
+            let said = parts(&after[..end]);
+            let title = said.iter().find_map(|p| p.trim().strip_prefix("title="));
+            out.extend(title.or(said.first().copied()).map(|t| t.trim().to_string()));
+            rest = &after[end..];
+        }
+        let mut rest = if inside { line } else { "" };
+        while let Some(link) = between(rest, "[[", "]]") {
+            out.extend(link.split('|').next().map(|t| t.trim().to_string()));
+            rest = &rest[rest.find("]]").map_or(rest.len(), |e| e + 2)..];
+        }
+    }
+    out
 }
 
 /// The headings an article's prose ends at: its sources, and what points to later pages.
@@ -88,8 +172,7 @@ const ENDS: [&str; 10] = [
 fn ended(wiki: &str) -> &str {
     let mut at = 0;
     for line in wiki.split_inclusive('\n') {
-        let name = line.trim().trim_matches('=').trim().to_ascii_lowercase();
-        if line.starts_with("==") && ENDS.contains(&name.as_str()) {
+        if line.starts_with("==") && ENDS.contains(&heading(line).as_str()) {
             return &wiki[..at];
         }
         at += line.len();

@@ -9,18 +9,25 @@
 //! to a line's end, and writes them as `OUT/judge-NN.txt`, as `served lists` reads them. A
 //! library is only ever what lies before FROM.
 //!
-//! `law news DUMP OUT TEXTS BYTES [YEAR]`: the other half, text newer than a model. DUMP is a
-//! wiki's dump of news ([`lab::news`]). The last TEXTS articles of BYTES bytes or more (dated in
-//! YEAR or before, when said) are held out, each from its headline to the end of the line that
+//! `law news DUMP OUT TEXTS BYTES [WHICH]`: the other half, text newer than a model. DUMP is a
+//! wiki's dump of news ([`lab::news`]). The last TEXTS articles of BYTES bytes or more are
+//! held out, each from its headline to the end of the line that
 //! byte BYTES is on (`OUT/held/judge-NN.txt`), and every article made before the first of them
 //! is the library, the newest first (`OUT/library.txt`): its first bytes are the latest news.
+//! WHICH may be a year (only articles dated in it or before are held out) or `related`: only
+//! articles that name an earlier article of their story, one the library holds.
+//!
+//! `law prose DUMP OUT TEXTS BYTES`: an encyclopedia's dump as prose, without its markup. TEXTS
+//! pages of BYTES bytes or more, spread over its last tenth, are held out; the pages before
+//! that tenth are the library, in the dump's order.
 //!
 //! `law read CORPUS HELD THREADS SIZE... [-- NAME LISTS]...`: for each SIZE (bytes, or with K, M
 //! or G), the library is CORPUS's first SIZE bytes, held by recall in shards sorted on THREADS
 //! threads. Each text of HELD is read by recall alone; and, for each model NAME whose readings
 //! `served lists` (and `looks`) left in LISTS, by the model alone and by the pair, as a tab
 //! reads beside a model ([`loom::pair`]). A line a size: what recall spends, and for each model
-//! what it spends alone, what the two spend, and how many fewer bits that is.
+//! what it spends alone, what the two spend, and how many fewer bits that is. With `each` among
+//! the sizes, the same for each text by itself, under each size's line.
 //!
 //! `law shelve CORPUS DIR THREADS SIZE...`: the same libraries as a shelf on disk
 //! (DESIGN.md, "The shelf"): each shard sorted once and kept as a file named by its text, so
@@ -35,7 +42,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::rc::Rc;
@@ -43,6 +50,7 @@ use std::sync::{Mutex, mpsc};
 use std::time::Instant;
 
 use lab::model::{crossing, said};
+use lab::news::Article;
 use loom::pair::{Bits, Lists, Pair};
 use recall::index::{Index, Shard};
 use recall::{Ask, Held, Recall, Told, tell};
@@ -126,22 +134,77 @@ fn copied(texts: &[&str], library: &[u8], k: usize) -> Vec<f64> {
 /// A window this long, found word for word, is a copy and no turn of phrase.
 const COPY: usize = 40;
 
+/// `text` from its start to the end of the line that byte `bytes` is on.
+fn upto(text: &str, bytes: usize) -> &str {
+    let at = (0..=bytes.min(text.len())).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
+    &text[..text[at..].find('\n').map_or(text.len(), |p| at + p + 1)]
+}
+
+/// Writes the held-out texts (`OUT/held/judge-NN.txt`; each is said with what it is) and the
+/// library (`OUT/library.txt`), and says how much of the texts the library holds word for word.
+fn keep(out: &str, held: &[(&str, String)], library: &str) -> Result<(), String> {
+    let said = |e: std::io::Error| e.to_string();
+    let texts: Vec<&str> = held.iter().map(|h| h.0).collect();
+    let shares = copied(&texts, library.as_bytes(), COPY);
+    let dir = Path::new(out).join("held");
+    std::fs::create_dir_all(&dir).map_err(said)?;
+    for (i, ((text, what), share)) in held.iter().zip(&shares).enumerate() {
+        std::fs::write(dir.join(format!("judge-{i:02}.txt")), text).map_err(said)?;
+        println!("judge-{i:02}.txt: {} bytes, {share:.1}% copied, {what}", text.len());
+    }
+    std::fs::write(Path::new(out).join("library.txt"), library).map_err(said)?;
+    let sum: usize = texts.iter().map(|t| t.len()).sum();
+    println!(
+        "{} texts held out, {sum} bytes; of their windows of {COPY} bytes the library",
+        texts.len()
+    );
+    println!("holds {:.1}% word for word", shares.iter().sum::<f64>() / shares.len().max(1) as f64);
+    Ok(())
+}
+
 fn news(
     dump: &str,
     out: &str,
     texts: usize,
     bytes: usize,
-    year: Option<u32>,
+    which: Option<&str>,
 ) -> Result<(), String> {
     let said = |e: std::io::Error| e.to_string();
+    let (year, related) = (which.and_then(|w| w.parse::<u32>().ok()), which == Some("related"));
+    if which.is_some() && year.is_none() && !related {
+        return Err("WHICH is a year, or `related`".into());
+    }
     let xml = std::fs::read(dump).map_err(said)?;
     let mut all = lab::news::articles(&String::from_utf8_lossy(&xml));
     drop(xml);
     all.sort_by_key(|a| a.id);
-    let fits = |a: &&lab::news::Article| a.text.len() >= bytes && year.is_none_or(|y| a.year <= y);
-    let mut held: Vec<&lab::news::Article> = all.iter().rev().filter(fits).take(texts).collect();
+    // An article's story: the earlier articles it names as related news, by their numbers.
+    let ids: BTreeMap<String, u64> =
+        all.iter().map(|a| (lab::news::name(&a.title), a.id)).collect();
+    let story = |a: &Article| -> Vec<u64> {
+        let named = a.related.iter().filter_map(|t| ids.get(&lab::news::name(t)).copied());
+        named.filter(|id| *id < a.id).collect()
+    };
+    let fits = |a: &&Article| {
+        let dated = year.is_none_or(|y| a.year <= y);
+        a.text.len() >= bytes && dated && (!related || !story(a).is_empty())
+    };
+    // The newest that fit. Of a story, one is held out only if the library will hold an
+    // earlier article of it (one made before every text held out), so more are looked at
+    // until enough are.
+    let fitting: Vec<&Article> = all.iter().rev().filter(fits).collect();
+    let mut held: Vec<&Article> = Vec::new();
+    for k in texts..=fitting.len().max(texts) {
+        let some = &fitting[..k.min(fitting.len())];
+        let Some(first) = some.last().map(|a| a.id) else { break };
+        let before = |a: &&Article| !related || story(a).iter().any(|id| *id < first);
+        held = some.iter().copied().filter(before).collect();
+        if held.len() >= texts || k >= fitting.len() {
+            break;
+        }
+    }
     held.reverse();
-    let first = held.first().ok_or("no article is that long")?.id;
+    let first = held.first().ok_or("no article fits")?.id;
     let mut library = String::new();
     let mut reach = Vec::new();
     for a in all.iter().rev().filter(|a| a.id < first) {
@@ -149,34 +212,12 @@ fn news(
         library.push_str(&a.text);
         library.push('\n');
     }
-    // From its headline to the end of the line that byte `bytes` is on.
-    let cut = |text: &'_ str| -> usize {
-        let at = (0..=bytes.min(text.len())).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);
-        text[at..].find('\n').map_or(text.len(), |p| at + p + 1)
-    };
-    let cuts: Vec<&str> = held.iter().map(|a| &a.text[..cut(&a.text)]).collect();
-    let shares = copied(&cuts, library.as_bytes(), COPY);
-    let dir = Path::new(out).join("held");
-    std::fs::create_dir_all(&dir).map_err(said)?;
-    for (i, ((a, text), share)) in held.iter().zip(&cuts).zip(&shares).enumerate() {
-        std::fs::write(dir.join(format!("judge-{i:02}.txt")), text).map_err(said)?;
-        println!(
-            "judge-{i:02}.txt: {} bytes, {share:.1}% copied, page {}, {}: {}",
-            text.len(),
-            a.id,
-            a.date,
-            a.title
-        );
-    }
-    std::fs::write(Path::new(out).join("library.txt"), &library).map_err(said)?;
-    let (sum, n) = (cuts.iter().map(|t| t.len()).sum::<usize>(), reach.len());
+    let what = |a: &Article| format!("page {}, {}: {}", a.id, a.date, a.title);
+    let cuts: Vec<(&str, String)> = held.iter().map(|a| (upto(&a.text, bytes), what(a))).collect();
+    keep(out, &cuts, &library)?;
     println!(
-        "{} texts held out, {sum} bytes; of their windows of {COPY} bytes the library",
-        cuts.len()
-    );
-    println!("holds {:.1}% word for word", shares.iter().sum::<f64>() / shares.len().max(1) as f64);
-    println!(
-        "the library: {n} articles made before them, {} bytes, the newest first",
+        "the library: {} articles made before them, {} bytes, the newest first",
+        reach.len(),
         library.len()
     );
     let mut size = 1 << 18;
@@ -190,6 +231,34 @@ fn news(
         );
         size *= 2;
     }
+    Ok(())
+}
+
+fn prose(dump: &str, out: &str, texts: usize, bytes: usize) -> Result<(), String> {
+    let xml = std::fs::read(dump).map_err(|e| e.to_string())?;
+    let pages = lab::news::pages(&String::from_utf8_lossy(&xml));
+    drop(xml);
+    // Held out: pages long enough, spread over the dump's last tenth.
+    let from = pages.len() - pages.len() / 10;
+    let stride = ((pages.len() - from) / texts.max(1)).max(1);
+    let (mut held, mut next) = (Vec::new(), from);
+    for i in 0..texts {
+        let begin = next.max(from + i * stride);
+        let Some(at) = (begin..pages.len()).find(|j| pages[*j].1.len() >= bytes) else { break };
+        let title = pages[at].1.lines().next().unwrap_or_default();
+        held.push((upto(&pages[at].1, bytes), format!("page {}: {title}", pages[at].0)));
+        next = at + 1;
+    }
+    let mut library = String::new();
+    for page in &pages[..from] {
+        library.push_str(&page.1);
+        library.push('\n');
+    }
+    keep(out, &held, &library)?;
+    println!(
+        "the library: the {from} pages before them, {} bytes, in the dump's order",
+        library.len()
+    );
     Ok(())
 }
 
@@ -382,6 +451,7 @@ fn sweep(
     threads: usize,
     sizes: &[(String, usize)],
     lists: &[(String, String)],
+    each: bool,
 ) -> Result<(), String> {
     let (texts, models) = asked(held, lists)?;
     println!(
@@ -415,7 +485,7 @@ fn sweep(
             swept,
             held.bytes() as f64 / (1 << 20) as f64
         );
-        let read = measured(&held, warm.len(), &texts, &models)?;
+        let read = measured(&held, warm.len(), &texts, &models, each)?;
         println!("{line}{read} ({:.0} s)", began.elapsed().as_secs_f64());
     }
     Ok(())
@@ -489,17 +559,22 @@ fn measured(
     base: usize,
     texts: &[(String, Vec<u8>)],
     models: &[Model],
+    each: bool,
 ) -> Result<String, String> {
     let bytes: usize = texts.iter().map(|t| t.1.len()).sum();
     let mut recall = Recall::new(held.clone());
     let mut alone = 0.0;
+    let row = |t: &(String, Vec<u8>)| format!("    {} {:>5} bytes |", t.0, t.1.len());
+    let mut rows: Vec<String> = texts.iter().map(row).collect();
     for (j, (_, text)) in texts.iter().enumerate() {
         recall.of(base + j);
+        let before = alone;
         for &b in text {
             alone -= recall.chances()[usize::from(b)].log2();
             recall.came(b);
         }
         recall.end();
+        rows[j].push_str(&format!(" {:.3} |", (alone - before) / text.len().max(1) as f64));
     }
     let mut line = format!(" {:.4} |", alone / bytes.max(1) as f64);
     for m in models {
@@ -520,6 +595,14 @@ fn measured(
                 recall.came(last);
             }
             recall.end();
+            let n = bits.bytes.max(1) as f64;
+            rows[j].push_str(&format!(
+                " {} {:.3} {:.3} {:.1}% |",
+                m.name,
+                own / n,
+                bits.multiplied / n,
+                100.0 * (1.0 - bits.multiplied / own.max(1e-9))
+            ));
             sum += bits;
             model += own;
         }
@@ -532,6 +615,9 @@ fn measured(
             100.0 * (1.0 - sum.multiplied / model.max(1e-9))
         ));
     }
+    if each {
+        line.push_str(&format!("\n{}", rows.join("\n")));
+    }
     Ok(line)
 }
 
@@ -541,6 +627,7 @@ fn read(
     threads: usize,
     sizes: &[(String, usize)],
     lists: &[(String, String)],
+    each: bool,
 ) -> Result<(), String> {
     let (texts, models) = asked(held, lists)?;
     println!(
@@ -559,7 +646,7 @@ fn read(
             held.bytes() as f64 / (1 << 20) as f64
         );
         drop(library);
-        let read = measured(&held, 0, &texts, &models)?;
+        let read = measured(&held, 0, &texts, &models, each)?;
         println!("{line}{read} ({:.0} s)", began.elapsed().as_secs_f64());
     }
     Ok(())
@@ -576,27 +663,28 @@ fn main() {
             }
             _ => Err("TEXTS and BYTES are numbers".into()),
         },
-        (Some("news"), Some(dump), Some(out)) => match (number(3), number(4)) {
-            (Some(texts), Some(bytes)) => {
-                news(dump, out, texts, bytes, word(5).and_then(|w| w.parse().ok()))
-            }
+        (Some(how @ ("news" | "prose")), Some(dump), Some(out)) => match (number(3), number(4)) {
+            (Some(texts), Some(bytes)) if how == "news" => news(dump, out, texts, bytes, word(5)),
+            (Some(texts), Some(bytes)) => prose(dump, out, texts, bytes),
             _ => Err("TEXTS and BYTES are numbers".into()),
         },
         (Some(how @ ("read" | "sweep" | "shelve")), Some(from), Some(to)) => {
             let rest = a.get(4..).unwrap_or_default();
             let cut = rest.iter().position(|w| w == "--").unwrap_or(rest.len());
+            let each = rest[..cut].iter().any(|w| w == "each");
+            let said = rest[..cut].iter().filter(|w| *w != "each");
             let sizes: Option<Vec<(String, usize)>> =
-                rest[..cut].iter().map(|w| Some((w.clone(), size(w)?))).collect();
+                said.map(|w| Some((w.clone(), size(w)?))).collect();
             let lists: Vec<(String, String)> = rest[cut..]
                 .chunks(3)
                 .filter_map(|m| Some((m.get(1)?.clone(), m.get(2)?.clone())))
                 .collect();
             match (how, number(3), sizes) {
                 ("read", Some(threads), Some(sizes)) if !sizes.is_empty() => {
-                    read(from, to, threads, &sizes, &lists)
+                    read(from, to, threads, &sizes, &lists, each)
                 }
                 ("sweep", Some(threads), Some(sizes)) if !sizes.is_empty() => {
-                    sweep(from, to, threads, &sizes, &lists)
+                    sweep(from, to, threads, &sizes, &lists, each)
                 }
                 (_, Some(threads), Some(sizes)) if !sizes.is_empty() => {
                     shelve(from, to, threads, &sizes)
@@ -605,7 +693,8 @@ fn main() {
             }
         }
         _ => Err("usage: law held CORPUS OUT TEXTS BYTES [FROM] | \
-                  law news DUMP OUT TEXTS BYTES [YEAR] | \
+                  law news DUMP OUT TEXTS BYTES [YEAR or related] | \
+                  law prose DUMP OUT TEXTS BYTES | \
                   law read CORPUS HELD THREADS SIZE... [-- NAME LISTS]... | \
                   law shelve CORPUS DIR THREADS SIZE... | \
                   law sweep DIR HELD THREADS SIZE... [-- NAME LISTS]..."

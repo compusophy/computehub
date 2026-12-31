@@ -522,4 +522,31 @@ fn news_is_the_dated_articles_of_a_dump() {
     assert_eq!(all.iter().map(|a| (a.id, a.year)).collect::<Vec<_>>(), [(1, 2005), (5, 2026)]);
     assert_eq!(all[0].text, "One\n\nMay 3, 2005\nA & B\nsaid.\n");
     assert_eq!((all[1].title.as_str(), all[1].date.as_str()), ("Two", "June 1, 2026"));
+    // An encyclopedia's pages need no date; an old dump names its namespaces in its titles.
+    let old = |title: &str, text: &str| {
+        format!(
+            "<page><title>{title}</title><id>7</id><revision><text x=\"1\">{text}</text></revision></page>"
+        )
+    };
+    let xml =
+        [old("Rome", "A ''city''."), old("Talk:Rome", "Chat."), old("Roma", "#redirect [[Rome]]")];
+    let pages = crate::news::pages(&xml.concat());
+    assert_eq!(pages, [(7, "Rome\n\nA city.\n".to_string())]);
+}
+
+#[test]
+fn news_names_the_earlier_articles_of_its_story() {
+    let wiki = concat!(
+        "{{date|March 11, 2026}}\nA [[link]] in the story.\n\n== Related news ==\n",
+        "* {{Wikinews|An earlier headline|March 3, 2026}}\n",
+        "* {{wikinews|title=one_named so|date=March 1, 2026}}\n",
+        "* \"[[The oldest way|shown so]]\" &mdash; Wikinews, 2006\n\n",
+        "== Sources ==\n* {{wikinews|Not this}}\n",
+    );
+    let xml = format!(
+        "<page><title>T</title><ns>0</ns><id>9</id><revision><text x=\"1\">{wiki}</text></revision></page>"
+    );
+    let all = crate::news::articles(&xml);
+    assert_eq!(all[0].related, ["An earlier headline", "one_named so", "The oldest way"]);
+    assert_eq!(crate::news::name(&all[0].related[1]), "One named so");
 }
