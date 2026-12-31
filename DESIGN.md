@@ -2056,7 +2056,8 @@ plan"). One question at a time, each step shown before the next is begun, no dep
    - **Phones.** A phone joins as a tab and works while its screen is on: no wake lock is
      asked for yet, and none of this has been tried on one.
 
-8. **The library: the model is a memory** (the direction, 2026-12-30; step 1 is next).
+8. **The library: the model is a memory** (the direction, 2026-12-30; step 1 measured and
+   step 2 built on 2026-12-31, and the law is not the one hoped for: see step 1).
    compusophy, after the GPU's first step: "classic io bottlenecks ... not creative enough ...
    our vision is the utmost importance, not the next small win - direction is very important".
    Training weights needs what a swarm lacks: fast links, one large memory, every device in
@@ -2086,15 +2087,43 @@ plan"). One question at a time, each step shown before the next is begun, no dep
       a 0.5B model the pair spends 4.4% fewer bits than the model with 1 MB and 13.9% with
       512; beside a 3B, 2.9% and 8.9%. A point a doubling for the smaller model, two thirds
       for the larger, and the last doublings pay as well as the first: the line does not go
-      flat. Both models were trained on this text. Still to measure: stronger models (running),
-      and text newer than the models, where a memory should be worth most.
-   2. **The shelf.** One device holding a library: recall's index held 15 MB, in memory.
-      Begun 2026-12-30 for step 1's sake: the index is now as many shards as the text takes,
-      each sorted by itself, and what followed a run is each shard's count, summed
-      (`recall::index`): cut into 4 or 14 shards, on one thread or four, a reading is the
-      same to the last bit as one index gives (its tests). Still to do: shards on disk (in a
-      tab, the browser's own store), each named by its bytes, and the side tables, which grow
-      with the text (ten bytes of memory a byte held, all told).
+      flat. Both models were trained on this text.
+      The other half, 2026-12-31 ("The law's other half"): the newest news of a wiki, as
+      prose, beside all its older news. 1.5% fewer bits beside the 0.5B and none beside the
+      3B, flat from 1 MB to 44; text by text, the one clear gain is the one subject the
+      library had written of before. And the hard half's own last step, 512 MB to 858, gave
+      five points at once (18.9%, 14.1%, 14.4% beside a 0.5B, a 3B, a 4B), all from one text
+      of the eight: the library had reached the first half of the page it is cut from (35%
+      on that text). Text by text at 512 MB, the dump's scaffolding gains 20 to 30% and its
+      plain prose 1 to 4% beside a 3B or a 4B. **So the law is nearness, not size.** A memory
+      pays by what it holds near the text read (a device's own project, 19.1% from a quarter
+      megabyte; the same page, 35%; what a program wrote, 20 to 30%; Wikipedia's prose beside
+      Wikipedia, 1 to 4%; other days' news, nothing), and size is only the chance of that.
+      Its home is text that is a project's own or a machine's making (code, formats,
+      records), far more than what people write about the world. Being measured: a story's last article beside a library holding the
+      story so far; Wikipedia as prose, without the markup a library predicts and a model
+      does not; a 9B.
+      **What that changes below.** The library is not one pile whose worth is its size. What
+      a device should hold is what is near what is read around it: its owner's projects and
+      fields, and what is new. The swarm's worth is that some device holds text near any
+      question, so "which shards hold anything near this text" (step 6, before the vectors:
+      by the long runs a shard holds) is asked before "what followed", and comes before the
+      spread (step 4). And what is new this week must reach a shelf this week: who fetches
+      public text, and from where, is a question outside the code.
+   2. **The shelf.** One device holding a library larger than its memory. Built 2026-12-31
+      (`docs/loom.md`, "The shelf"). A shard is a file: its text and its places sorted, five
+      bytes a byte held, named by its text's hash, sorted once (`Shard::save`, `open`). A
+      text is asked of a part of the library all at once, and the part tells what a reading
+      will look up, place by place (`recall::tell`); what parts tell adds in any order
+      (`Told`), and `Held::beside` reads beside the sum as beside the whole library held at
+      once, to the bit (its tests; `law sweep` against `law read`). So memory is a few
+      shards' whatever the library's size, a spinning disk is read from end to end, and what
+      a part tells is both the answer that will cross a link (step 3) and what a second
+      holder gives again to the bit (step 5). On the laptop of 2014, beside its models'
+      reading: 858 MB shelved on one thread in 24 minutes, and the law's curve swept from the
+      disk the same to the last digit as read in memory. Still to do: what is told is 280
+      bytes a byte asked, too much for a link; a device's shards in memory beside those it
+      sweeps; a tab's shelf in the browser's own store.
    3. **The ask.** A device asks a linked device what followed, and mixes the answer by a
       weight it learns, as it does its own rows. By the batch when it reads; several steps
       deep when it writes, so that a slow link is not asked once a byte. Two laptops first.

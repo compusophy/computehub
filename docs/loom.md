@@ -2200,36 +2200,180 @@ each token that came, through a llama-server (`served lists`, `served looks`). A
 as they read, as a tab reads beside a model. `lab`'s `law` does all three. On a laptop of 2014
 (four cores, 16 GB), on its CPU.
 
-| library | recall alone | Qwen2.5-Coder 0.5B: 1.1222 alone | fewer | Qwen2.5 3B: 0.7949 alone | fewer |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 MB | 1.7509 | 1.0730 | 4.39% | 0.7718 | 2.90% |
-| 2 MB | 1.6709 | 1.0638 | 5.20% | 0.7677 | 3.42% |
-| 4 MB | 1.6009 | 1.0539 | 6.09% | 0.7602 | 4.37% |
-| 8 MB | 1.5278 | 1.0365 | 7.63% | 0.7509 | 5.53% |
-| 16 MB | 1.4784 | 1.0280 | 8.39% | 0.7479 | 5.91% |
-| 32 MB | 1.4277 | 1.0169 | 9.38% | 0.7436 | 6.45% |
-| 64 MB | 1.3754 | 1.0054 | 10.40% | 0.7393 | 6.99% |
-| 128 MB | 1.3455 | 0.9983 | 11.04% | 0.7362 | 7.38% |
-| 256 MB | 1.2860 | 0.9821 | 12.48% | 0.7299 | 8.18% |
-| 512 MB | 1.2374 | 0.9659 | 13.93% | 0.7239 | 8.93% |
+| library | recall alone | Qwen2.5-Coder 0.5B: 1.1222 alone | fewer | Qwen2.5 3B: 0.7949 alone | fewer | Qwen3.5 4B: 0.8027 alone | fewer |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 MB | 1.7509 | 1.0730 | 4.39% | 0.7718 | 2.90% | 0.7732 | 3.68% |
+| 2 MB | 1.6709 | 1.0638 | 5.20% | 0.7677 | 3.42% | 0.7690 | 4.20% |
+| 4 MB | 1.6009 | 1.0539 | 6.09% | 0.7602 | 4.37% | 0.7631 | 4.93% |
+| 8 MB | 1.5278 | 1.0365 | 7.63% | 0.7509 | 5.53% | 0.7536 | 6.11% |
+| 16 MB | 1.4784 | 1.0280 | 8.39% | 0.7479 | 5.91% | 0.7502 | 6.54% |
+| 32 MB | 1.4277 | 1.0169 | 9.38% | 0.7436 | 6.45% | 0.7451 | 7.17% |
+| 64 MB | 1.3754 | 1.0054 | 10.40% | 0.7393 | 6.99% | 0.7427 | 7.47% |
+| 128 MB | 1.3455 | 0.9983 | 11.04% | 0.7362 | 7.38% | 0.7396 | 7.86% |
+| 256 MB | 1.2860 | 0.9821 | 12.48% | 0.7299 | 8.18% | 0.7340 | 8.56% |
+| 512 MB | 1.2374 | 0.9659 | 13.93% | 0.7239 | 8.93% | 0.7278 | 9.33% |
+| 858 MB | 1.1161 | 0.9106 | 18.85% | 0.6832 | 14.06% | 0.6868 | 14.44% |
 
-Bits a byte; "fewer" is how many fewer bits the pair spends than the model alone.
+Bits a byte; "fewer" is how many fewer bits the pair spends than the model alone. The 4B's
+column and the last row were read on 2026-12-31 from a shelf on the laptop's disk ("The
+shelf", below), which gave every other figure here again to the last digit; 858 MB is all of
+the text that lies before the held-out tenth.
 
 **What it says.** The line does not go flat. Over nine doublings recall alone loses 0.057 bits
 a byte a doubling, and 0.049 at the last. Beside the smaller model each doubling is worth one
 point more (1.06 on average, 1.45 at the last); beside the larger, two thirds of a point
 (0.67, and 0.75 at the last). The last doublings pay as well as the first.
 
+**The last row says something else.** From 512 MB to 858 is three quarters of a doubling, and
+it is worth five points to every model: as much as the five doublings before it. Text by text
+(`law sweep ... each`), it is one text of the eight. The first held-out text begins in the
+middle of a page, and at 858 MB the library holds that page's first half: beside the 3B it
+goes from 8.3% fewer bits to 34.6%, and recall alone on it from 1.60 bits a byte to 0.95. The
+other seven move by a point or less for 346 MB more of Wikipedia.
+
+**Text by text, at 512 MB**, the gain is where the text is a machine's and not a person's:
+
+| the text | 0.5B | 3B | 4B |
+| --- | ---: | ---: | ---: |
+| the dump's own scaffolding: pages that are redirects, titles, numbers, dates | 26.6% | 21.8% | 19.9% |
+| titles and scaffolding, then prose | 23.9% | 19.6% | 30.5% |
+| a list of outside links | 15.0% | 10.0% | 8.9% |
+| a list of names, each a link | 12.0% | 8.3% | 6.9% |
+| prose with a page's title in it | 14.8% | 7.3% | 7.4% |
+| prose, many links | 11.7% | 4.0% | 2.6% |
+| prose (a life) | 6.0% | 2.7% | 1.3% |
+| prose (an industry) | 4.1% | 1.3% | 1.6% |
+
+Half a gigabyte of Wikipedia is worth 1 to 4% on a page of Wikipedia's prose beside a 3B or a
+4B, and 20 to 30% on what a program wrote. So the table above is mostly the second, and a
+library pays by what it holds near the text read: the same page, the same scaffolding. A
+larger one pays more only as far as it holds more of that ("The law's other half", below,
+found the same from the other side).
+
 **What it does not say.**
 - This is the hard case, and it shows: both models were trained on Wikipedia. Beside a 7B
   model that had seen nothing of the text, a node holding a quarter of a megabyte saved 19.1%
-  ("Recall", above); here half a gigabyte saves 8.9% beside a 3B. Text newer than the models,
-  or that only a device holds, is not measured here yet.
-- A stronger model takes less from the library. What a 4B and a 9B take is being measured.
+  ("Recall", above); here half a gigabyte saves 8.9% beside a 3B. Text newer than the models
+  is measured below.
+- A stronger model takes less from the library, but strength is not a model's size: the 4B
+  reads this text no better alone than the 3B does (0.803 bits a byte against 0.795) and
+  takes as much. What a 9B takes is being measured.
 - A small model with the library is not the larger model: 0.966 bits a byte against the 3B's
   0.795 alone. At the last doubling's rate it would take about ten more, most of a terabyte,
   and nothing here says the rate holds that far.
 - Eight texts are few. Each figure is one reading of the same 17,655 bytes: the trend over
   ten sizes is the finding, not any one size's second decimal.
 - Recall takes about ten bytes of memory a byte held, so 512 MB is what this laptop's memory
-  holds: past it a library must be on disk, and on more than one device.
+  holds. Past it a library is on disk ("The shelf", below), and in time on more than one
+  device.
+
+## The law's other half: news newer than the models (2026-12-31)
+
+The other half of the question: text the models cannot have seen, where a memory was expected
+to be worth most. It is worth least.
+
+**The text.** English Wikinews, the dump of 2026-12-01 (the project closed that May): 21,315
+dated articles, each as prose (`lab::news`: no markup, no list of sources, no links to later
+articles; its headline and dateline kept). The sixteen newest of 1,500 bytes or more are held
+out, 27,091 bytes, dated January 7 to May 3, 2026. The library is every article made before
+the first of them, 45.7 MB, the newest first: its first half megabyte reaches back to June
+2024, which no Qwen2.5 has seen, and all of it back to 2004. Of the held-out texts' windows of
+40 bytes, the library holds 0.6% word for word. Same laptop, same readers.
+
+| library, newest first | recall alone | 0.5B: 1.0614 alone | fewer | 3B: 0.7823 alone | fewer |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 KB | 2.0793 | 1.0726 | -1.06% | 0.7895 | -0.92% |
+| 256 KB | 1.9514 | 1.0673 | -0.56% | 0.7868 | -0.57% |
+| 512 KB | 1.8364 | 1.0579 | 0.33% | 0.7826 | -0.04% |
+| 1 MB | 1.7541 | 1.0526 | 0.83% | 0.7805 | 0.23% |
+| 2 MB | 1.7115 | 1.0495 | 1.11% | 0.7811 | 0.16% |
+| 4 MB | 1.6653 | 1.0472 | 1.34% | 0.7813 | 0.13% |
+| 8 MB | 1.6135 | 1.0467 | 1.39% | 0.7814 | 0.12% |
+| 16 MB | 1.5803 | 1.0458 | 1.47% | 0.7811 | 0.16% |
+| 32 MB | 1.5561 | 1.0451 | 1.53% | 0.7809 | 0.18% |
+| 43.6 MB (all) | 1.5437 | 1.0457 | 1.48% | 0.7819 | 0.05% |
+
+**What it says.** Beside twenty years of older news, the smaller model reads this year's news
+1.5% better and the larger not at all; a small library costs both a little (the pair learns
+what the node's row is worth as it reads, and pays while it learns). Recall alone still
+gains with every doubling, 0.04 bits a byte, and none of that reaches a model: what older
+news teaches about news, a model has. Wikipedia at 32 MB gave 9.4% and 6.5%.
+
+**Text by text**, beside all of it: from 2.1% worse to 4.3% better for the smaller model,
+from 2.1% worse to 3.7% better for the larger. The one clear gain is an obituary of a
+musician, 5.7% of whose windows of 40 bytes the library holds (it has written of him
+before). The rest are events the library has never heard of: an election, a court ruling, a
+match.
+
+**So the law is nearness, not size.** A memory pays by what it holds that is near the text
+being read: the same story, the same project, the same page. A device's own programs beside
+a 7B model: 19.1% from a quarter of a megabyte. The first half of the page being read: 35%.
+A dump's scaffolding beside more of it: 20 to 30%. Wikipedia's prose beside half a gigabyte
+of Wikipedia: 1 to 4%. Old news beside new news: nothing. Size counts only as the chance that something near is held. This
+is what the literature says of every memory beside a model (`docs/literature.md`: kNN-LM's
+gains sit in names, facts and near-copies; SILO's are largest where the datastore is of the
+text's own kind), and it was the hope here that plain size would do more. It does not.
+
+**What it does not say.**
+- That a memory is worth nothing on new text. The library here ended months before the texts
+  and held nothing of their stories. Being measured: the last article of a running story,
+  beside a library that holds the story so far (`law news ... related`).
+- How much a library of prose is worth on prose of its own kind at this size. On the hard
+  half's three plain texts it was 1 to 4% beside a 3B; being measured on sixteen: the same
+  pages as prose, without links, templates or XML (`law prose`).
+- Sixteen texts, each read once.
+
+**Tried, and no better.** The pair losing a point or two where the library knows nothing
+looked like a fault to mend: the product's weights were given a set for each of six bands of
+how sure the node's row is, so that an unsure row could weigh nothing. It read worse
+everywhere (news 1.28% and -0.19% for 1.48% and 0.05%; Wikipedia at 38 MB 9.29% and 6.15% for
+9.54% and 6.52%; the kept 7B records 18.5% for 19.07%), and where the node's weight starts
+changes nothing past the second decimal. One weight for the node's row stays.
+
+## The shelf: a library on disk, asked part by part (2026-12-31)
+
+Recall held what fit in memory: ten bytes a byte, half a gigabyte of text on a 16 GB laptop.
+A library is to be larger than any memory, and on more than one device. So what is held is
+no longer asked a byte at a time: a text to be read is asked of a part of the library all at
+once, and the part tells.
+
+**A shard is a file.** `recall::index::Shard::save` writes a shard's text and its places
+sorted, five bytes for each byte held; `Shard::open` makes the rest from them in a pass and
+checks a sum over the bytes (a disk's faults, not a stranger's intent: a device opens only
+what it saved). Sorting is done once. `law shelve` names each file by the SHA-256 of its
+text, so libraries that begin alike share files, and reads the corpus as it goes: a library
+larger than memory is shelved as a small one is.
+
+**What a part tells** (`recall::tell`). Given texts, a part (one shard, or as many as are in
+memory) says for each place of each text how long the longest run it holds is, and what
+followed each run and each sight of the tables that a reading looks at there. The runs'
+lengths are the text's own doing (the last 4, 6, 12, 24, 48 bytes, the word, the line, the
+bracket), but for the longest, which is the part's. Once, it says what followed each run of
+one and two signs, and how often it holds each byte. Nothing of the texts is counted. A text
+that is one of the part's own chunks is left out of all it tells (`Here::without`), which is
+how the weights are learned on a chunk "as if never seen". Each list of what followed is said
+once, however many places it followed at.
+
+**What parts tell adds** (`Told::add`): counts sum and the longest run is the longer, in any
+order. `Held::beside` then reads beside the sum as `Held::with` of the whole library reads,
+to the bit. The test cuts a library into several shards, saves and opens each, asks each by
+itself, adds what they tell in both orders, and compares every chance of every byte of three
+texts with the library held at once, the weights' warm-up included. Four faults put in on
+purpose (the tables left untold, a warm chunk's bytes left in, a chunk apart counting itself,
+the shortest runs left untold) each fail it.
+
+**Measured.** On the desktop, 38 MB of enwik9 in three shards: `law read` (sort and hold: 26
+seconds on four threads, 370 MB) and `law sweep` (open, tell, let go: 9 seconds on two) give
+the same figures. On the laptop of 2014, beside its models' reading and on one thread at the
+lowest priority: 858 MB shelved as 58 shards in 24 minutes (25 seconds a shard), 3.5 GB on its
+spinning disk; the law's whole curve swept from it gave the ten figures of the night
+before, read in memory, to the last digit, and an eleventh at 858 MB that memory could not
+hold. Sweeping 858 MB for 82 KB of text asked took 11 minutes on that one thread.
+
+**What it costs.** What three shards tell of 82 KB of text takes 23 MB (a seventh of what it
+took before each list was said once): 280 bytes for a byte asked, more than a link should
+carry and the next thing to shrink. A sweep reads every shard from end to end. That is what a
+spinning disk does well and why an old machine with a large disk can be a shelf; it is no
+way to answer one byte's question, which is what the shards a device keeps in memory are
+for. And after the law's other half, the question a shelf must answer first is not "what
+followed this" of every shard, but which shards hold anything near the text at all.
