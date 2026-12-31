@@ -2108,7 +2108,10 @@ plan"). One question at a time, each step shown before the next is begun, no dep
       much of the project is held; beside 16 MB of others' Rust, less than nothing. And
       Wikipedia as prose, its markup gone: a quarter of a gigabyte of it is worth nothing
       beside a 3B reading another page (-0.2%), so the hard half's curve was the dump's
-      markup and one page's other half. Being measured: a 4B and a 9B on these.
+      markup and one page's other half. A 4B says the same (half a percent on news, 12.0%
+      on the project's code, nothing on prose); a 9B is being read. And news of 2019, which
+      every model here may have read, gains what this year's does (2.1% and 0.4%): it was
+      never newness.
       **What that changes below.** The library is not one pile whose worth is its size, and
       it is not the world's text. It is a project's: what a device should hold is what its
       owner works on, all of it, and what the people working on the same thing hold is the
@@ -2118,8 +2121,20 @@ plan"). One question at a time, each step shown before the next is begun, no dep
       follows projects, not the world: the people of an open project hold it for each
       other. And "which shards hold anything near this text" (step 6, before the vectors: by
       the long runs a shard holds) is asked before "what followed", and comes before the
-      spread (step 4). Bits are not yet use: what the pair writes of a project's code beside
-      the project, line by line, against the model alone, is the next thing to measure.
+      spread (step 4).
+      **Bits are not use** (`docs/loom.md`, "Use, not bits", 2026-12-31): what each way of
+      writing gets right of the second halves of twenty-four of this project's files, beside
+      a 0.5B. The pair's product spends 14% fewer bits than the model and writes no more
+      whole lines. The node knows seven bytes in a hundred that the model does not; letting
+      the surer of the two write mends a fifth of the wrong bytes (beside a 3B and a 4B
+      too) and still adds no lines. Lines come only where the library holds a near copy:
+      there the node writes two and a half times the model's, and the rule that finds it
+      (the node writes where it knows the last 32 bytes and has been right lately) costs
+      nothing elsewhere. Showing the model the project's nearest 4 KB saves 3.4% of its bits
+      where counting the project saves 14.1%, and writes no lines. So the pair that reads
+      multiplies and the pair that writes chooses who writes (beside a person who writes:
+      "right lately" needs the truth as it comes); and what crosses a link is what followed
+      and how long a run was known, not text to show a model that knows the language.
    2. **The shelf.** One device holding a library larger than its memory. Built 2026-12-31
       (`docs/loom.md`, "The shelf"). A shard is a file: its text and its places sorted, five
       bytes a byte held, named by its text's hash, sorted once (`Shard::save`, `open`). A
@@ -2136,7 +2151,10 @@ plan"). One question at a time, each step shown before the next is begun, no dep
       sweeps; a tab's shelf in the browser's own store.
    3. **The ask.** A device asks a linked device what followed, and mixes the answer by a
       weight it learns, as it does its own rows. By the batch when it reads; several steps
-      deep when it writes, so that a slow link is not asked once a byte. Two laptops first.
+      deep when it writes, so that a slow link is not asked once a byte. With what followed
+      the answer says how long a run the holder knew at each place (a shelf's part tells it
+      already): when the asker writes, a holder's byte stands where the holder is copying
+      and has been right ("Use, not bits"). Two laptops first.
    4. **The spread.** Shards cross links rarest first, into the room each owner gives. No
       device is told what to hold; the library outlives any of them.
    5. **The receipt.** An answer is checked by another holder of the same shard, and a

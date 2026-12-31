@@ -2305,6 +2305,31 @@ musician, 5.7% of whose windows of 40 bytes the library holds (it has written of
 before). The rest are events the library has never heard of: an election, a court ruling, a
 match.
 
+**A control: news the models have read** (`law news ... 2019`). Was this year's news worth
+little because it is new? The same cut made at the end of 2019, years before any model here
+stopped learning: the sixteen newest articles of 1,500 bytes or more (October 28 to December
+30, 2019), beside every article before them, 42.9 MB back to 2004, which holds 0.5% of their
+windows of 40 bytes word for word. One text is left out (a token of the model's ends inside
+a letter of it, where no chances can be asked; `law` leaves such a text out for every model
+and says so): fifteen, 25,780 bytes.
+
+| library, newest first | recall alone | 0.5B: 1.0280 alone | fewer | 3B: 0.7155 alone | fewer |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 KB | 1.9688 | 1.0272 | 0.08% | 0.7158 | -0.05% |
+| 256 KB | 1.8515 | 1.0246 | 0.33% | 0.7158 | -0.04% |
+| 512 KB | 1.7601 | 1.0199 | 0.79% | 0.7143 | 0.17% |
+| 1 MB | 1.7115 | 1.0183 | 0.95% | 0.7137 | 0.25% |
+| 2 MB | 1.6470 | 1.0159 | 1.18% | 0.7130 | 0.35% |
+| 4 MB | 1.5981 | 1.0143 | 1.34% | 0.7127 | 0.39% |
+| 8 MB | 1.5613 | 1.0137 | 1.39% | 0.7126 | 0.40% |
+| 16 MB | 1.5231 | 1.0100 | 1.75% | 0.7129 | 0.36% |
+| 32 MB | 1.4959 | 1.0081 | 1.94% | 0.7123 | 0.43% |
+| 40.9 MB (all) | 1.4809 | 1.0068 | 2.06% | 0.7124 | 0.43% |
+
+The same, within half a point: 2.1% and 0.4% beside news the models may have read, for 1.5%
+and 0.1% beside news they cannot have. So it was never newness. What a library of old news
+lacks is nearness to the next article, whenever that was written.
+
 **So the law is nearness, not size.** A memory pays by what it holds that is near the text
 being read: the same story, the same project, the same page. A device's own programs beside
 a 7B model: 19.1% from a quarter of a megabyte. A project's Rust beside the rest of it: 12 to
@@ -2353,7 +2378,7 @@ repository is of 2026: no model here was trained on it.
 | 1 MB | 1.7228 | 1.1382 | 8.65% | 1.0285 | 6.41% | 1.0195 | 5.72% |
 | 2 MB | 1.5720 | 1.0978 | 11.90% | 0.9971 | 9.26% | 0.9890 | 8.54% |
 | 4 MB | 1.4266 | 1.0582 | 15.07% | 0.9672 | 11.98% | 0.9597 | 11.26% |
-| 5.5 MB, the whole project | 1.3996 | 1.0491 | 15.80% | 0.9596 | 12.67% | 0.9520 | 11.97% |
+| 6 MB: the whole project (5.5 MB) and half a megabyte of others' code | 1.3996 | 1.0491 | 15.80% | 0.9596 | 12.67% | 0.9520 | 11.97% |
 | the project and 10 MB of others' code | 1.4212 | 1.0633 | 14.67% | 0.9718 | 11.56% | 0.9642 | 10.83% |
 | the project and all 16.7 MB of it | 1.4434 | 1.0699 | 14.13% | 0.9764 | 11.14% | 0.9687 | 10.42% |
 | others' code alone, 16 MB | 2.4027 | 1.2532 | -0.58% | 1.1177 | -1.72% | | |
@@ -2447,3 +2472,125 @@ spinning disk does well and why an old machine with a large disk can be a shelf;
 way to answer one byte's question, which is what the shards a device keeps in memory are
 for. And after the law's other half, the question a shelf must answer first is not "what
 followed this" of every shard, but which shards hold anything near the text at all.
+
+## Use, not bits: who writes (2026-12-31)
+
+The law is in bits: how surely a reader held what came. A person who asks for the rest of a
+line gets what the writer thought likeliest, and the line is right only if every token of it
+is. So the code test again, counted as use (`law rest`, `law pages`, `law wrote`;
+`lab::lines`): of the bytes, the tokens and the lines of a text, how many each way of writing
+would have written, the text before given. A line right is what going on from the line's
+start by the likeliest each time would write. It needs no pass of a model beyond its lists.
+
+**The text.** Twenty-four Rust files of this repository, spread over it by their paths; of
+each, what follows its first 1,500 bytes up to 3,000: 35,927 bytes, 817 lines. The model is
+shown the file's first half and recall reads it, so both go on from the same place. The
+library is the project's other files, 5.7 MB. It holds 10.3% of the texts' windows of 40
+bytes word for word, and three files are near copies of others (84%, 52% and 37% of their
+windows). Recall alone reads the texts in 1.188 bits a byte; it gives 0.95 or more to its
+likeliest byte at 52.2% of the places, and is right at 98.7% of those. Same laptop.
+
+**The ways of writing, beside a 0.5B coder shown the file's first half** (0.8282 bits a byte
+alone, 0.7116 as a pair: 14.1% fewer).
+
+| who writes | bytes right | tokens | lines |
+| :--- | ---: | ---: | ---: |
+| the model, by its likeliest token | | 61.6% | 22.2% |
+| the model, a byte at a time | 82.3% | 63.7% | 23.7% |
+| the node alone | 76.8% | 48.2% | 13.2% |
+| the pair's product | 83.7% | 65.7% | 23.4% |
+| the node where it is 0.95 sure, else the model | 84.7% | 65.6% | 23.3% |
+| the surer of the two | 86.2% | 66.6% | 24.6% |
+| who was right more often when each was so sure | 86.0% | 66.5% | 24.5% |
+| the same, told how long a run the node knows | 85.9% | 66.3% | 25.5% |
+| the node where it knows the last 32 bytes | 83.3% | 65.9% | 25.5% |
+| who was right at the last places they differed | 83.4% | 64.3% | 26.7% |
+| the node where it knows 32 bytes and was right lately | 83.3% | 66.0% | 27.2% |
+| whichever is right (no way of writing: their ceiling) | 89.3% | 72.9% | 31.0% |
+
+"A byte at a time" is the model alone walked as the pair walks it: given a token's bytes so
+far, its likeliest next. It is the fair row to set the others against, and an easier count
+than whole tokens. Every way below it writes the model's byte unless it says otherwise, and
+each learns only from bytes already read.
+
+**What it says.**
+
+- **The product reads; it does not write.** It spends 14% fewer bits than the model, and
+  writes one byte in a hundred more and no more lines (line by line against the model's own
+  tokens, stops counted: 19 lines gained, 22 lost). What a project's other files give a
+  model in bits is spread thin: it is a little surer nearly everywhere, and that seldom
+  changes which byte is likeliest.
+- **The node knows what the model does not, and the product does not find it.** Either one
+  is right at 89.3% of the bytes, the model at 82.3%: seven bytes in a hundred are the
+  node's alone (and twelve the model's alone). Letting the surer one write finds over half
+  of them: 86.2%, a fifth fewer wrong bytes than the model's 17.7 in a hundred. On the
+  sixteen file heads of "The law", which none of this was made on, the same rule takes
+  wrong bytes from 27.1 to 20.1 in a hundred beside the 0.5B, 23.8 to 18.6 beside the 3B
+  and 23.8 to 18.7 beside the 4B. A fifth to a quarter fewer, beside every model.
+- **Whole lines come from copies, and only from copies.** Fewer wrong bytes are not more
+  lines right: the surer one mends a byte in lines that are wrong elsewhere, and spoils a
+  few the model had. By files:
+
+  | lines right | lines | the model, a byte at a time | the surer | the node where it knows 32 bytes | and was right lately |
+  | :--- | ---: | ---: | ---: | ---: | ---: |
+  | the three near-copy files | 96 | 19.8% | 43.8% | 52.1% | 49.0% |
+  | the other twenty-one | 721 | 24.3% | 22.1% | 21.9% | 24.3% |
+
+  Where the library holds a near copy the node writes two and a half times the lines the
+  model does. Elsewhere every rule that lets the node write on its own word costs lines:
+  a run of 32 bytes known is often a line that begins as another did and ends otherwise.
+  The one rule that costs nothing is to let the node write where it knows the run *and*
+  has been right at the last places the two differed: it earns the pen. 27.2% of all lines
+  for 23.7% (31 gained, 3 lost), all of it in the copies. On the file heads, which hold no
+  near copy, the same rule changes nothing (11.3% to 11.5%, 14.3% to 13.9%, 14.8% to
+  14.6% beside the three models), as it should.
+- **Showing a small model the nearest text is worth less than counting it.**
+
+  | the 0.5B is shown, before the file's first half | alone | the pair | lines, its tokens | a byte at a time | the node where it copies, lately right |
+  | :--- | ---: | ---: | ---: | ---: | ---: |
+  | nothing | 0.8282 | 0.7116 | 22.2% | 23.7% | 27.2% |
+  | 4 KB: the project's nearest pieces | 0.7999 | 0.7028 | 22.4% | 24.0% | 26.9% |
+  | 4 KB of its pieces, drawn blindly | 0.8279 | 0.7151 | 20.1% | 21.9% | 25.2% |
+
+  The nearest pieces (1 KB each, by the rare runs of 6 bytes they share with the first
+  half: `loom::pages`) save the model 3.4% of its bits and write no more lines (21 gained,
+  19 lost). The node's counts of the same project save 14.1% with nothing shown, 15.1%
+  with both, and use none of the model's window. Blind pieces cost lines (4 gained, 21
+  lost): what is shown and is not near is in the way.
+
+**So use obeys the law, more sharply than bits do.** A project's own names and ways lower
+the bits by 12 to 16% and write nothing. A near copy writes lines. What a memory is for,
+when it writes, is what it has seen before nearly word for word; and it can tell when that
+is: by how long a run it knows, and by having been right.
+
+**What this changes.** The pair that reads should stay the product. The pair that writes
+should choose: the node's byte where it is copying and has earned it, the model's
+elsewhere. And what crosses a link (DESIGN.md, the ask) is what followed, with how long a
+run was known at each place, which a shelf's part already tells (`recall::tell`). Text to
+show is not worth the link where the model knows the language and has the file before it.
+(Pages that teach a model a language it has never seen are another matter: applang's, in
+"The two write together".)
+
+**What it does not say.**
+- One project, twenty-four files, 817 lines, and on these so far one model. The 3B and the
+  4B are being read.
+- The rules that choose were made on the 0.5B's reading of these files. The file heads are
+  the only check so far and hold no near copy: they show that the last rule does no harm
+  and that the surer one mends bytes, not that the lines repeat.
+- Every count is of the next byte or token with the true text before it. What a writer left
+  alone for a whole function does is not measured. And "right lately" needs the truth as it
+  comes: it is a rule for going on beside a person who writes, each line they keep or mend
+  telling who was right, not for a writer left alone.
+- Three near-copy files of twenty-four is this repository's share, not a law.
+- Not what a better choice of text to show would do (the nearest to what was just written,
+  asked again as the writing goes), nor a larger model's use of it.
+- Not speed. The node is 0.95 sure of half the bytes and right of 98.7% of those; a model
+  that only checked those runs would make fewer passes. Not measured.
+
+**Known before.** Text of the same repository shown to a large model raises its exact
+lines (RepoCoder, RepoBench and CrossCodeEval, 2023). A gate that chooses between copying
+and the model is the pointer sentinel (Merity et al. 2016), and a memory trusted by how
+good its match is, is kNN-LM made adaptive (Drozdov et al. 2022). Runs drafted from text
+already seen and checked by the model are prompt lookup decoding (llama.cpp's `lookup`).
+None of it is new; it is measured here for a node of the loom beside small models, on a
+project no model has seen.
