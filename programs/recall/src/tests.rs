@@ -4,9 +4,9 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use crate::index::{Here, Index, MOST, Src};
+use crate::index::{Here, Index, MOST, Shard, Src};
 use crate::store::Store;
-use crate::{Held, Recall};
+use crate::{Ask, Held, Recall, Told, tell};
 
 struct Rng(u64);
 
@@ -252,4 +252,88 @@ fn nothing_held_still_reads() {
     let mut r = Recall::new(held);
     let spent = bits(&mut r, b"abc abc abc");
     assert!(spent.is_finite() && spent > 0.0);
+}
+
+/// Texts with words, lines, brackets, strings and comments, so that every sight sees something.
+fn wordy_text(rng: &mut Rng, words: usize) -> Vec<u8> {
+    const WORDS: [&str; 14] = [
+        "fn ", "let ", "x", "y1", " = ", "(", ")", ";\n", "    ", "foo", "bar(", ", ", "// a\n",
+        "\"s\"",
+    ];
+    (0..words).flat_map(|_| WORDS[(rng.next() % 14) as usize].bytes()).collect()
+}
+
+/// A shard kept as bytes opens as it was, says the same of any text, and is not opened when a
+/// byte of it changed or is missing.
+#[test]
+fn a_shard_kept_as_bytes_opens_the_same() {
+    let mut rng = Rng(5);
+    let chunks: Vec<Vec<u8>> = (0..5).map(|i| wordy_text(&mut rng, 30 + 9 * i)).collect();
+    let refs: Vec<&[u8]> = chunks.iter().map(|c| &c[..]).collect();
+    let new = wordy_text(&mut rng, 50);
+    let shard = Shard::new(&refs);
+    let bytes = shard.save();
+    let again = Shard::open(&bytes).expect("a shard saved opens");
+    assert_eq!(again.save(), bytes);
+    let asks = [Ask { text: &new, own: None }, Ask { text: refs[1], own: Some(1) }];
+    let (a, b) = (tell(&Index::of(vec![shard]), &asks), tell(&Index::of(vec![again]), &asks));
+    assert!(a == b, "a shard opened says what the shard saved says");
+    for at in [0, 9, 17, 30, bytes.len() / 2, bytes.len() - 1] {
+        let mut bad = bytes.clone();
+        bad[at] ^= 1;
+        assert!(Shard::open(&bad).is_none(), "byte {at} changed");
+    }
+    assert!(Shard::open(&bytes[..bytes.len() - 1]).is_none());
+    assert!(Shard::open(&[]).is_none());
+    assert!(Shard::open(&Shard::new(&[]).save()).is_some(), "a shard of nothing");
+}
+
+/// A library asked part by part, each shard by itself and never two in memory, reads a text to
+/// the bit as the whole library held at once does: what the parts say adds, in any order, and
+/// the weights are learned on the same chunks, each left out by the part that holds it.
+#[test]
+fn a_library_asked_part_by_part_reads_as_one_held() {
+    let mut rng = Rng(11);
+    let chunks: Vec<Vec<u8>> = (0..9).map(|i| wordy_text(&mut rng, 40 + 7 * i)).collect();
+    let refs: Vec<&[u8]> = chunks.iter().map(|c| &c[..]).collect();
+    let new: Vec<Vec<u8>> = (0..3).map(|_| wordy_text(&mut rng, 60)).collect();
+    for most in [MOST, 700, 300] {
+        let whole = Rc::new(Held::with(&refs, most, 1));
+        let groups = Index::cut(&refs, most);
+        let flat: Vec<&[u8]> = groups.iter().flatten().copied().collect();
+        let all: usize = flat.iter().map(|c| c.len()).sum();
+        let warm: Vec<usize> = Held::warms(flat.len(), all).collect();
+        let warm_texts: Vec<&[u8]> = warm.iter().map(|i| flat[*i]).collect();
+        let (mut parts, mut before) = (Vec::new(), 0);
+        for group in &groups {
+            // A warm chunk is this part's own if it is one of its chunks.
+            let own = |i: usize| i.checked_sub(before).filter(|local| *local < group.len());
+            let mut asks: Vec<Ask> =
+                warm.iter().map(|&i| Ask { text: flat[i], own: own(i) }).collect();
+            asks.extend(new.iter().map(|t| Ask { text: t, own: None }));
+            // Each part from its bytes, as a shelf keeps it.
+            let shard = Shard::open(&Shard::new(group).save()).expect("opens");
+            parts.push(tell(&Index::of(vec![shard]), &asks));
+            before += group.len();
+        }
+        assert!(most == MOST || parts.len() > 1, "cut into several shards");
+        let (mut told, mut back) = (Told::default(), Told::default());
+        parts.iter().for_each(|p| told.add(p));
+        parts.iter().rev().for_each(|p| back.add(p));
+        assert!(told == back, "what the parts say adds in any order");
+        let beside = Rc::new(Held::beside(told, &warm_texts));
+        let (mut a, mut b) = (Recall::new(whole), Recall::new(beside));
+        for (j, text) in new.iter().enumerate() {
+            b.of(warm.len() + j);
+            for (at, &byte) in text.iter().enumerate() {
+                let (x, y) = (*a.chances(), *b.chances());
+                let same = x.iter().zip(&y).all(|(x, y)| x.to_bits() == y.to_bits());
+                assert!(same, "shards of {most}: text {j}, place {at}");
+                a.came(byte);
+                b.came(byte);
+            }
+            a.end();
+            b.end();
+        }
+    }
 }

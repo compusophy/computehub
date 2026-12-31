@@ -16,7 +16,7 @@
 
 use weave::fx;
 
-use crate::index::{Here, Index, Src};
+use crate::index::{Here, Index, Low, Src};
 use crate::scan::{NONE, Scan, mix, wordy};
 use crate::store::{Store, key};
 
@@ -283,7 +283,7 @@ impl Weights {
 pub struct Held {
     ix: Index,
     tape: Store,
-    c0: [u32; BYTES],
+    c0: [u64; BYTES],
     chunks: u32,
     /// The counts' logarithms (each byte one half more); the blend's shortest order, and its
     /// logarithms.
@@ -293,6 +293,296 @@ pub struct Held {
     /// The logarithms of 0 to 4095 (that of 0 is 1's).
     lnint: Vec<f64>,
     start: Weights,
+    /// What the rest of a library said of the texts to be read beside it ([`Held::beside`]).
+    told: Option<Told>,
+}
+
+/// A text asked of: to be read beside what a part of a library holds.
+#[derive(Clone, Copy, Debug)]
+pub struct Ask<'a> {
+    /// The text.
+    pub text: &'a [u8],
+    /// The chunk of the part asked that this text is, if it is one: it is left out of every
+    /// count, as a chunk read again as if never seen is.
+    pub own: Option<usize>,
+}
+
+/// In what was told, a table's sight: this and the sight's number (a run's entry is its
+/// length, which is less).
+const TABLE: u16 = 1024;
+
+/// What was told of one text: at each place, how long the longest run held is, and what
+/// followed each run of three bytes or more and each sight of the tables looked at there.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Leaf {
+    deep: Vec<u16>,
+    /// Where each place's entries end in `what`; an entry is a run's length (or [`TABLE`] and a
+    /// sight's number) and where what followed it ends in `pairs`.
+    ends: Vec<u32>,
+    what: Vec<(u16, u32)>,
+    pairs: Vec<(u8, u32)>,
+}
+
+impl Leaf {
+    /// Where the entries of place `at` lie in `what`.
+    fn span(&self, at: usize) -> (usize, usize) {
+        let from = at.checked_sub(1).map_or(Some(0), |p| self.ends.get(p).map(|e| *e as usize));
+        match (from, self.ends.get(at)) {
+            (Some(from), Some(to)) => (from, *to as usize),
+            _ => (0, 0),
+        }
+    }
+
+    /// What followed entry `e`.
+    fn of(&self, e: usize) -> &[(u8, u32)] {
+        let from = e.checked_sub(1).and_then(|p| self.what.get(p)).map_or(0, |w| w.1 as usize);
+        let to = self.what.get(e).map_or(from, |w| w.1 as usize);
+        self.pairs.get(from..to).unwrap_or_default()
+    }
+
+    /// What followed `what` at place `at`.
+    fn pairs(&self, at: usize, what: u16) -> &[(u8, u32)] {
+        let (from, to) = self.span(at);
+        let found = (from..to).find(|e| self.what.get(*e).is_some_and(|w| w.0 == what));
+        found.map_or(&[], |e| self.of(e))
+    }
+
+    /// With what `other` says of the same text.
+    fn with(&self, other: &Leaf) -> Leaf {
+        let (mut out, mut room) = (Leaf::default(), Vec::new());
+        for at in 0..self.deep.len().max(other.deep.len()) {
+            let deep = |l: &Leaf| l.deep.get(at).copied().unwrap_or(0);
+            out.deep.push(deep(self).max(deep(other)));
+            let ((mut a, a_end), (mut b, b_end)) = (self.span(at), other.span(at));
+            loop {
+                let x = self.what.get(a).filter(|_| a < a_end).map(|w| w.0);
+                let y = other.what.get(b).filter(|_| b < b_end).map(|w| w.0);
+                let Some(what) = x.into_iter().chain(y).min() else { break };
+                let from = out.pairs.len();
+                if x == Some(what) {
+                    out.pairs.extend_from_slice(self.of(a));
+                    a += 1;
+                }
+                if y == Some(what) {
+                    join(&mut out.pairs, from, other.of(b), &mut room);
+                    b += 1;
+                }
+                out.what.push((what, out.pairs.len() as u32));
+            }
+            out.ends.push(out.what.len() as u32);
+        }
+        out
+    }
+}
+
+/// What a part of a library says of texts read beside it ([`tell`]): of each, place by place,
+/// what a reading looks up in what is held; and once, what followed each run of one and two
+/// signs, and how often it holds each byte, in how many chunks. What two parts say of the same
+/// texts adds ([`Told::add`]), in any order: a library is asked shard by shard, or device by
+/// device, and is never held at once ([`Held::beside`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Told {
+    low: Low,
+    texts: Vec<Leaf>,
+    c0: Vec<u64>,
+    chunks: u64,
+}
+
+impl Told {
+    /// With what `other`, another part, says of the same texts: the counts added (they stop at
+    /// four thousand million), the longest run the longer.
+    pub fn add(&mut self, other: &Told) {
+        self.low.add(&other.low);
+        self.c0.resize(self.c0.len().max(other.c0.len()), 0);
+        for (c, o) in self.c0.iter_mut().zip(&other.c0) {
+            *c = c.saturating_add(*o);
+        }
+        self.chunks = self.chunks.saturating_add(other.chunks);
+        if self.texts.len() < other.texts.len() {
+            self.texts.resize_with(other.texts.len(), Leaf::default);
+        }
+        for (mine, theirs) in self.texts.iter_mut().zip(&other.texts) {
+            *mine = mine.with(theirs);
+        }
+    }
+
+    /// The bytes it takes, about.
+    pub fn bytes(&self) -> usize {
+        let leaf =
+            |l: &Leaf| 2 * l.deep.len() + 4 * l.ends.len() + 8 * (l.what.len() + l.pairs.len());
+        self.low.bytes() + self.texts.iter().map(leaf).sum::<usize>() + 8 * self.c0.len()
+    }
+}
+
+/// `more` into `lists[from..]`, both in the bytes' order, each byte once; how often `more`
+/// counted, in all.
+fn join(
+    lists: &mut Vec<(u8, u32)>,
+    from: usize,
+    more: &[(u8, u32)],
+    room: &mut Vec<(u8, u32)>,
+) -> u32 {
+    let all = more.iter().fold(0u32, |a, m| a.saturating_add(m.1));
+    if lists.len() == from || more.is_empty() {
+        lists.extend_from_slice(more);
+        return all;
+    }
+    room.clear();
+    room.extend(lists.drain(from..));
+    let (mut i, mut j) = (0, 0);
+    loop {
+        let next = match (room.get(i), more.get(j)) {
+            (Some(x), Some(y)) if x.0 == y.0 => {
+                (i, j) = (i + 1, j + 1);
+                (x.0, x.1.saturating_add(y.1))
+            }
+            (Some(x), Some(y)) if x.0 < y.0 => {
+                i += 1;
+                *x
+            }
+            (Some(x), None) => {
+                i += 1;
+                *x
+            }
+            (_, Some(y)) => {
+                j += 1;
+                *y
+            }
+            (None, None) => break,
+        };
+        lists.push(next);
+    }
+    all
+}
+
+/// Each sight of the tables over all that is held, at each place of `text`: the sight's
+/// number, its key, and the byte that stands there.
+fn sights(text: &[u8], mut f: impl FnMut(usize, u32, u8)) {
+    let mut scan = Scan::start();
+    for &b in text {
+        for (i, k) in KINDS.iter().enumerate().filter(|(_, k)| scan.word_len <= k.upto) {
+            if let What::Table(t, true) = k.what {
+                f(i, key(sight(&scan, t, text)), b);
+            }
+        }
+        scan.step(text);
+    }
+}
+
+/// What `ix`, a part of a library, says of the texts `asks`: of each, at each place, how long
+/// the longest run it holds is, and what followed each run and each sight of the tables that a
+/// reading looks at there; and once, what followed each run of one and two signs and how
+/// often it holds each byte. Nothing of the texts is counted, and a text that is a chunk of
+/// `ix` ([`Ask::own`]) is left out of all. It is a function of the part's bytes and the
+/// texts': any holder of the same part says the same, to the bit, so one can check another.
+pub fn tell(ix: &Index, asks: &[Ask]) -> Told {
+    // Only the sights the texts will look at are counted.
+    let mut wanted = Vec::new();
+    asks.iter().for_each(|ask| sights(ask.text, |_, key, _| wanted.push(key)));
+    wanted.sort_unstable();
+    wanted.dedup();
+    let some = |tape: &mut Store, chunk: &[u8], add: bool| {
+        sights(chunk, |_, key, byte| match (wanted.binary_search(&key).is_ok(), add) {
+            (true, true) => tape.add(key, byte),
+            (true, false) => tape.remove(key, byte),
+            _ => (),
+        });
+    };
+    let mut told = Told { low: ix.low(), c0: vec![0; BYTES], ..Told::default() };
+    let mut tape = Store::new(2 * wanted.len());
+    for i in 0..ix.chunks() {
+        let chunk = ix.chunk(i);
+        chunk.iter().for_each(|b| told.c0[usize::from(*b)] += 1);
+        some(&mut tape, chunk, true);
+        told.chunks += 1;
+    }
+    let (mut here, mut depths) = (Here::default(), Vec::new());
+    for ask in asks {
+        let own = ask.own.filter(|i| *i < ix.chunks() && ix.chunk(*i) == ask.text);
+        match own {
+            Some(i) => {
+                some(&mut tape, ask.text, false);
+                here.without(ix, i);
+            }
+            None => here.begin(ix),
+        }
+        let (mut leaf, mut scan) = (Leaf::default(), Scan::start());
+        for &byte in ask.text {
+            here.locate(ix);
+            let deep = here.deep();
+            leaf.deep.push(deep as u16);
+            // The runs a reading looks at here: the longest is this part's own longest.
+            depths.clear();
+            for k in &KINDS {
+                if let What::Run(Src::Tape, depth) = k.what {
+                    depths.push(reach(&scan, ask.text, depth, deep));
+                }
+            }
+            depths.sort_unstable();
+            depths.dedup();
+            for &d in depths.iter().filter(|d| (3..=deep).contains(*d)) {
+                let from = leaf.pairs.len();
+                here.hist(ix, d, Src::Tape, &mut leaf.pairs);
+                if leaf.pairs.len() > from {
+                    leaf.what.push((d as u16, leaf.pairs.len() as u32));
+                }
+            }
+            for (i, k) in KINDS.iter().enumerate().filter(|(_, k)| scan.word_len <= k.upto) {
+                if let What::Table(t, true) = k.what {
+                    let from = leaf.pairs.len();
+                    tape.pairs(key(sight(&scan, t, ask.text)), &mut leaf.pairs);
+                    if leaf.pairs.len() > from {
+                        leaf.what.push((TABLE + i as u16, leaf.pairs.len() as u32));
+                    }
+                }
+            }
+            leaf.ends.push(leaf.what.len() as u32);
+            here.pass(ix, byte);
+            scan.step(ask.text);
+        }
+        here.end();
+        if own.is_some() {
+            some(&mut tape, ask.text, true);
+        }
+        told.texts.push(leaf);
+    }
+    told
+}
+
+/// How far back `depth` looks before the place `s` stands at in `text`; the longest run is
+/// `longest` long.
+fn reach(s: &Scan, text: &[u8], depth: Depth, longest: usize) -> usize {
+    let at = s.at;
+    let back = |from: usize| if from == NONE { 0 } else { at - from + 1 };
+    let d = match depth {
+        O(n) => usize::from(n),
+        Longest => longest,
+        Word => back(if s.in_word { s.word_start } else { s.gap_start }),
+        Prev => back(s.prev_start),
+        Prev2 => back(s.prev2_start),
+        Depth::Line => back(s.line),
+        Above => {
+            if s.line > 0 {
+                back(s.above)
+            } else {
+                0
+            }
+        }
+        Open => {
+            let o = s.open_at[(s.depth as usize).min(7)];
+            if s.depth == 0 || o == NONE {
+                0
+            } else {
+                // With the word before the bracket, if one stands there.
+                let mut from = o;
+                while from > 0 && wordy(text[from - 1]) && o - from < 24 {
+                    from -= 1;
+                }
+                back(from)
+            }
+        }
+    };
+    d.min(at + 1)
 }
 
 /// What the sight `k` sees before the byte at `scan.at` of `t`.
@@ -368,6 +658,7 @@ impl Held {
             lp0: [0.0; BYTES],
             lnint,
             start: Weights::new(),
+            told: None,
         };
         let n = held.ix.chunks();
         for i in 0..n {
@@ -377,7 +668,7 @@ impl Held {
         held.refresh();
         let all: usize = (0..n).map(|i| held.ix.chunk(i).len()).sum();
         let mut r = Reader::new(&held);
-        for i in (0..n).step_by((all / WARM).max(1)) {
+        for i in Held::warms(n, all) {
             let chunk = held.ix.chunk(i).to_vec();
             held.count(&chunk, false);
             held.refresh();
@@ -392,6 +683,67 @@ impl Held {
         held.tape.trim();
         held.start = r.w;
         held
+    }
+
+    /// The chunks [`Held::with`] reads again to learn its weights, of `chunks` chunks that hold
+    /// `bytes` bytes: their numbers.
+    pub fn warms(chunks: usize, bytes: usize) -> impl Iterator<Item = usize> {
+        (0..chunks).step_by((bytes / WARM).max(1))
+    }
+
+    /// What reads beside a library that is never held at once. `told` is what all of it said
+    /// of the texts to be read ([`tell`], part by part, added). The first of those texts are
+    /// `warm`: the chunks of the library that [`Held::warms`] names, in their order, each told
+    /// of with itself left out ([`Ask::own`], by the part that holds it). The weights are
+    /// learned on them as [`Held::with`] learns them, and a [`crate::Recall`] of this then
+    /// reads the `j`th text ([`crate::Recall::of`]) as one of the whole library in memory
+    /// would, to the bit.
+    pub fn beside(told: Told, warm: &[&[u8]]) -> Held {
+        let lnint = (0..4096u32).map(|i| fx::ln(f64::from(i.max(1)))).collect();
+        let mut c0 = [0; BYTES];
+        c0.iter_mut().zip(&told.c0).for_each(|(c, t)| *c = *t);
+        let mut held = Held {
+            ix: Index::default(),
+            tape: Store::new(16),
+            c0,
+            chunks: u32::try_from(told.chunks).unwrap_or(u32::MAX),
+            l0: [0.0; BYTES],
+            p0: [0.0; BYTES],
+            lp0: [0.0; BYTES],
+            lnint,
+            start: Weights::new(),
+            told: Some(told),
+        };
+        held.refresh();
+        let mut r = Reader::new(&held);
+        for (j, text) in warm.iter().enumerate() {
+            held.own(text, false);
+            r.of = Some(j);
+            for &b in *text {
+                r.came(&held, b, true);
+            }
+            r.end();
+            held.own(text, true);
+        }
+        held.start = r.w;
+        held
+    }
+
+    /// A chunk of the library read beside is counted among all it holds, or taken out: the
+    /// counts of bytes and of the shortest runs (its holder left it out of the rest).
+    fn own(&mut self, text: &[u8], add: bool) {
+        for &b in text {
+            let c = &mut self.c0[usize::from(b)];
+            *c = if add { *c + 1 } else { c.saturating_sub(1) };
+        }
+        self.chunks = if add { self.chunks + 1 } else { self.chunks.saturating_sub(1) };
+        if let Some(told) = &mut self.told {
+            match add {
+                true => told.low.add(&Low::of(text)),
+                false => told.low.take(&Low::of(text)),
+            }
+        }
+        self.refresh();
     }
 
     /// Counts `chunk` into the counts of bytes and the tables over all that is held, or takes it
@@ -417,10 +769,10 @@ impl Held {
 
     /// The counts' rows, from the counts.
     fn refresh(&mut self) {
-        let counted: f64 = self.c0.iter().map(|c| f64::from(*c)).sum();
+        let counted: f64 = self.c0.iter().map(|c| *c as f64).sum();
         let n = counted + 0.5 * BYTES as f64;
         for (l, c) in self.l0.iter_mut().zip(&self.c0) {
-            *l = fx::ln((f64::from(*c) + 0.5) / n);
+            *l = fx::ln((*c as f64 + 0.5) / n);
         }
         // The blend's shortest order, as `tiny::Ngram::spread` has it: every byte counted and
         // one end token a text, over 257 tokens.
@@ -430,7 +782,7 @@ impl Held {
         let all = (total + kinds).max(1.0);
         for x in 0..BYTES {
             self.p0[x] = match total > 0.0 {
-                true => kinds / all / 257.0 + f64::from(self.c0[x]) / all,
+                true => kinds / all / 257.0 + self.c0[x] as f64 / all,
                 false => 1.0 / 257.0,
             };
             self.lp0[x] = fx::ln(self.p0[x]);
@@ -439,7 +791,8 @@ impl Held {
 
     /// The bytes it takes, as built.
     pub fn bytes(&self) -> usize {
-        self.ix.bytes() + self.tape.bytes() + self.lnint.capacity() * 8 + self.start.bytes()
+        let told = self.told.as_ref().map_or(0, Told::bytes);
+        self.ix.bytes() + self.tape.bytes() + self.lnint.capacity() * 8 + self.start.bytes() + told
     }
 
     /// How many shards its index is in.
@@ -493,6 +846,8 @@ pub struct Reader {
     more: Store,
     scan: Scan,
     text: Vec<u8>,
+    /// Which of the texts its [`Held`] was told of this is, if one.
+    pub(crate) of: Option<usize>,
     begun: bool,
     again: bool,
     given: bool,
@@ -503,6 +858,7 @@ pub struct Reader {
     // From the chances given to the byte that then comes.
     lists: Vec<(u8, u32)>,
     spare: Vec<(u8, u32)>,
+    room: Vec<(u8, u32)>,
     memo: Vec<(usize, Src, usize, usize, u32)>,
     hits: Vec<Hit>,
     keys: Vec<(u32, bool)>,
@@ -543,6 +899,7 @@ impl Reader {
             more: Store::new(1024),
             scan: Scan::start(),
             text: Vec::new(),
+            of: None,
             begun: false,
             again: false,
             given: false,
@@ -550,6 +907,7 @@ impl Reader {
             chain,
             lists: Vec::new(),
             spare: Vec::new(),
+            room: Vec::new(),
             memo: Vec::new(),
             hits: Vec::new(),
             keys: Vec::new(),
@@ -579,98 +937,70 @@ impl Reader {
 
     /// What followed the last `d` bytes in `src`, onto the lists (once for each `d` and `src`).
     fn look(&mut self, held: &Held, d: usize, src: Src) -> (u32, usize, usize) {
-        if d == 0 || d > self.here.deep() {
+        let told = if src == Tape { self.told(held).1 } else { 0 };
+        if d == 0 || d > self.here.deep().max(told) {
             return (0, 0, 0);
         }
         if let Some(m) = self.memo.iter().find(|m| m.0 == d && m.1 == src) {
             return (m.4, m.2, m.3);
         }
         let from = self.lists.len();
-        let n = self.here.hist(&held.ix, d, src, &mut self.lists);
+        let mut n = self.here.hist(&held.ix, d, src, &mut self.lists);
+        if d <= told {
+            // With what the rest of the library holds after this run.
+            let at = self.text.len();
+            let more = match (held.told.as_ref(), self.told(held).0, d <= 2) {
+                (Some(told), _, true) => {
+                    self.spare.clear();
+                    told.low.hist(&self.text, at, d, &mut self.spare);
+                    &self.spare[..]
+                }
+                (_, Some(leaf), false) => leaf.pairs(at, d as u16),
+                _ => &[],
+            };
+            n = n.saturating_add(join(&mut self.lists, from, more, &mut self.room));
+        }
         let to = self.lists.len();
         self.memo.push((d, src, from, to, n));
         (n, from, to)
     }
 
-    /// What followed the sight `key` in its table, onto the lists: over all held (with this
-    /// text's part), or in this text only.
-    fn tabled(&mut self, held: &Held, key: u32, all: bool) -> u32 {
+    /// What the rest of a library said of the text being read, if anything, and how long the
+    /// longest run it holds before this place is.
+    fn told<'a>(&self, held: &'a Held) -> (Option<&'a Leaf>, usize) {
+        let leaf = held.told.as_ref().zip(self.of).and_then(|(t, j)| t.texts.get(j));
+        let deep = leaf.and_then(|l| l.deep.get(self.text.len()));
+        (leaf, deep.map_or(0, |d| usize::from(*d)))
+    }
+
+    /// What followed the sight `key` (sight `i`'s) in its table, onto the lists: over all held
+    /// (with this text's part), or in this text only.
+    fn tabled(&mut self, held: &Held, i: usize, key: u32, all: bool) -> u32 {
         if !all {
             return self.near.pairs(key, &mut self.lists);
         }
         let from = self.lists.len();
         let mut n = held.tape.pairs(key, &mut self.lists);
-        if self.more.is_empty() {
-            return n;
+        if !self.more.is_empty() {
+            self.spare.clear();
+            n += self.more.pairs(key, &mut self.spare);
+            join(&mut self.lists, from, &self.spare, &mut self.room);
         }
-        self.spare.clear();
-        n += self.more.pairs(key, &mut self.spare);
-        if self.spare.is_empty() {
-            return n;
-        }
-        // Both in the bytes' order: merged, each byte once.
-        let ours: Vec<(u8, u32)> = self.lists.drain(from..).collect();
-        let (mut i, mut j) = (0, 0);
-        while i < ours.len() || j < self.spare.len() {
-            let (a, b) = (ours.get(i), self.spare.get(j));
-            let next = match (a, b) {
-                (Some(x), Some(y)) if x.0 == y.0 => {
-                    (i, j) = (i + 1, j + 1);
-                    (x.0, x.1 + y.1)
-                }
-                (Some(x), Some(y)) if x.0 < y.0 => {
-                    i += 1;
-                    *x
-                }
-                (Some(x), None) => {
-                    i += 1;
-                    *x
-                }
-                (_, Some(y)) => {
-                    j += 1;
-                    *y
-                }
-                (None, None) => break,
-            };
-            self.lists.push(next);
+        if let Some(leaf) = self.told(held).0 {
+            let more = leaf.pairs(self.text.len(), TABLE + i as u16);
+            n = n.saturating_add(join(&mut self.lists, from, more, &mut self.room));
         }
         n
     }
 
     /// How far back `depth` looks, where the text stands.
-    fn reach(&self, src: Src, depth: Depth) -> usize {
-        let at = self.text.len();
-        let s = &self.scan;
-        let back = |from: usize| if from == NONE { 0 } else { at - from + 1 };
-        let d = match depth {
-            O(n) => usize::from(n),
-            Longest => self.here.longest(src),
-            Word => back(if s.in_word { s.word_start } else { s.gap_start }),
-            Prev => back(s.prev_start),
-            Prev2 => back(s.prev2_start),
-            Depth::Line => back(s.line),
-            Above => {
-                if s.line > 0 {
-                    back(s.above)
-                } else {
-                    0
-                }
-            }
-            Open => {
-                let o = s.open_at[(s.depth as usize).min(7)];
-                if s.depth == 0 || o == NONE {
-                    0
-                } else {
-                    // With the word before the bracket, if one stands there.
-                    let mut from = o;
-                    while from > 0 && wordy(self.text[from - 1]) && o - from < 24 {
-                        from -= 1;
-                    }
-                    back(from)
-                }
-            }
+    fn reach(&self, held: &Held, src: Src, depth: Depth) -> usize {
+        let longest = match (depth, src) {
+            (Longest, Tape) => self.here.longest(src).max(self.told(held).1),
+            (Longest, _) => self.here.longest(src),
+            _ => 0,
         };
-        d.min(at + 1)
+        reach(&self.scan, &self.text, depth, longest)
     }
 
     /// Looks every sight up, where the text stands.
@@ -683,7 +1013,7 @@ impl Reader {
         for (i, k) in KINDS.iter().enumerate() {
             let (n, from, to, d) = match k.what {
                 What::Run(src, depth) => {
-                    let d = self.reach(src, depth);
+                    let d = self.reach(held, src, depth);
                     let (n, from, to) = self.look(held, d, src);
                     (n, from, to, d)
                 }
@@ -695,7 +1025,7 @@ impl Reader {
                     } else {
                         let key = key(sight(&self.scan, t, &self.text));
                         self.keys.push((key, all));
-                        n = self.tabled(held, key, all);
+                        n = self.tabled(held, i, key, all);
                     }
                     (n, from, self.lists.len(), 0)
                 }
@@ -930,6 +1260,7 @@ impl Reader {
         self.more.clear();
         self.scan = Scan::start();
         self.text.clear();
+        self.of = None;
         (self.begun, self.again, self.given) = (false, false, false);
     }
 

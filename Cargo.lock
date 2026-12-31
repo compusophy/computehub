@@ -252,6 +252,7 @@ dependencies = [
  "compusophy-look",
  "compusophy-loom",
  "compusophy-recall",
+ "compusophy-sha",
  "compusophy-tiny",
 ]
 

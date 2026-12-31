@@ -21,6 +21,16 @@
 //! `served lists` (and `looks`) left in LISTS, by the model alone and by the pair, as a tab
 //! reads beside a model ([`loom::pair`]). A line a size: what recall spends, and for each model
 //! what it spends alone, what the two spend, and how many fewer bits that is.
+//!
+//! `law shelve CORPUS DIR THREADS SIZE...`: the same libraries as a shelf on disk
+//! (DESIGN.md, "The shelf"): each shard sorted once and kept as a file named by its text, so
+//! libraries that begin alike share files, and `DIR/SIZE.shelf` lists a library's shards.
+//!
+//! `law sweep DIR HELD THREADS SIZE... [-- NAME LISTS]...`: what `read` measures, beside a
+//! library that is never in memory at once. Each shard of `DIR/SIZE.shelf` is opened by itself
+//! (THREADS at a time), says what it holds after each run the texts will look at
+//! ([`recall::tell`]), and is let go; what they said, added, is read beside. The figures are
+//! `read`'s to the last digit, and the memory is a few shards', whatever the library's size.
 
 #![forbid(unsafe_code)]
 
@@ -32,7 +42,8 @@ use std::time::Instant;
 
 use lab::model::{crossing, said};
 use loom::pair::{Bits, Lists, Pair};
-use recall::{Held, Recall};
+use recall::index::{Index, Shard};
+use recall::{Ask, Held, Recall, Told, tell};
 
 /// A library is held as texts of about this many bytes, each ending at a line's end.
 const CHUNK: usize = 64 << 10;
@@ -180,6 +191,175 @@ fn news(
     Ok(())
 }
 
+/// `corpus`'s first `size` bytes, to a line's end: a library.
+fn library(corpus: &str, size: usize) -> Result<Vec<u8>, String> {
+    let mut library = part(corpus, 0, size)?;
+    library.truncate(library.iter().rposition(|b| *b == b'\n').map_or(0, |p| p + 1));
+    Ok(library)
+}
+
+/// A shard's name on a shelf: of its chunks' bytes, so the same text is the same file.
+fn name(group: &[&[u8]]) -> String {
+    let mut all = Vec::new();
+    for chunk in group {
+        all.extend_from_slice(&(chunk.len() as u32).to_le_bytes());
+        all.extend_from_slice(chunk);
+    }
+    sha::hex(&sha::sha256(&all)[..12])
+}
+
+/// Each thread's answer, or the first failure; a thread that fell is one.
+fn joined<T: Send>(
+    threads: usize,
+    work: impl Fn(usize) -> Result<T, String> + Sync,
+) -> Result<Vec<T>, String> {
+    let work = &work;
+    std::thread::scope(|s| {
+        let hands: Vec<_> = (0..threads.max(1)).map(|w| s.spawn(move || work(w))).collect();
+        let fell = || Err("a thread fell".to_string());
+        hands.into_iter().map(|h| h.join().unwrap_or_else(|_| fell())).collect()
+    })
+}
+
+fn shelve(
+    corpus: &str,
+    dir: &str,
+    threads: usize,
+    sizes: &[(String, usize)],
+) -> Result<(), String> {
+    let said = |e: std::io::Error| e.to_string();
+    std::fs::create_dir_all(dir).map_err(said)?;
+    for (word, size) in sizes {
+        let (library, began) = (library(corpus, *size)?, Instant::now());
+        let chunks = chunks(&library);
+        let groups = Index::cut(&chunks, recall::index::MOST);
+        // Thread `w` makes shards `w`, `w + threads`, ...: those not on the shelf yet.
+        let make = |w: usize| -> Result<Vec<(usize, String, bool)>, String> {
+            let mut made = Vec::new();
+            for (i, group) in groups.iter().enumerate().skip(w).step_by(threads.max(1)) {
+                let name = name(group);
+                let file = Path::new(dir).join(format!("{name}.shard"));
+                let new = !file.exists();
+                if new {
+                    let part = Path::new(dir).join(format!("{name}.part"));
+                    std::fs::write(&part, Shard::new(group).save()).map_err(said)?;
+                    std::fs::rename(&part, &file).map_err(said)?;
+                }
+                let bytes: usize = group.iter().map(|c| c.len()).sum();
+                made.push((i, format!("{name} {} {bytes}", group.len()), new));
+            }
+            Ok(made)
+        };
+        let mut made: Vec<_> = joined(threads, make)?.into_iter().flatten().collect();
+        made.sort();
+        let lines: Vec<&str> = made.iter().map(|m| m.1.as_str()).collect();
+        let shelf = Path::new(dir).join(format!("{word}.shelf"));
+        std::fs::write(shelf, lines.join("\n") + "\n").map_err(said)?;
+        println!(
+            "{word}: {} shards, {} of them new, {:.0} s",
+            made.len(),
+            made.iter().filter(|m| m.2).count(),
+            began.elapsed().as_secs_f64()
+        );
+    }
+    Ok(())
+}
+
+/// A library on a shelf: its shards' files, and how many chunks and bytes each holds.
+struct Shelf {
+    files: Vec<std::path::PathBuf>,
+    chunks: Vec<usize>,
+    bytes: usize,
+}
+
+impl Shelf {
+    fn read(dir: &str, word: &str) -> Result<Shelf, String> {
+        let list = Path::new(dir).join(format!("{word}.shelf"));
+        let text =
+            std::fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?;
+        let mut shelf = Shelf { files: Vec::new(), chunks: Vec::new(), bytes: 0 };
+        for line in text.lines() {
+            let mut words = line.split(' ');
+            let (name, n) = (words.next(), words.next().and_then(|w| w.parse().ok()));
+            let bytes = words.next().and_then(|w| w.parse::<usize>().ok());
+            let (Some(name), Some(n), Some(bytes)) = (name, n, bytes) else {
+                return Err(format!("{}: not a shelf's list", list.display()));
+            };
+            shelf.files.push(Path::new(dir).join(format!("{name}.shard")));
+            shelf.chunks.push(n);
+            shelf.bytes += bytes;
+        }
+        Ok(shelf)
+    }
+
+    fn open(&self, k: usize) -> Result<Shard, String> {
+        let file = self.files.get(k).ok_or("no such shard")?;
+        let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        Shard::open(&bytes).ok_or(format!("{}: not whole", file.display()))
+    }
+
+    /// The chunks its weights are learned on: each one's shard, its number there, its text.
+    fn warm(&self) -> Result<Vec<(usize, usize, Vec<u8>)>, String> {
+        let mut before = vec![0];
+        self.chunks.iter().for_each(|n| before.push(before[before.len() - 1] + n));
+        let (mut out, mut open) = (Vec::new(), None);
+        for i in Held::warms(before[before.len() - 1], self.bytes) {
+            let k = before.partition_point(|b| *b <= i).saturating_sub(1);
+            if open.as_ref().is_none_or(|o: &(usize, Shard)| o.0 != k) {
+                open = Some((k, self.open(k)?));
+            }
+            let text = open.as_ref().map_or(Vec::new(), |o| o.1.chunk(i - before[k]).to_vec());
+            out.push((k, i - before[k], text));
+        }
+        Ok(out)
+    }
+}
+
+fn sweep(
+    dir: &str,
+    held: &str,
+    threads: usize,
+    sizes: &[(String, usize)],
+    lists: &[(String, String)],
+) -> Result<(), String> {
+    let (texts, models) = asked(held, lists)?;
+    println!(
+        "library | shards, seconds to sweep, MB what they said takes | recall alone | each model: alone, the two, fewer"
+    );
+    for (word, _) in sizes {
+        let (shelf, began) = (Shelf::read(dir, word)?, Instant::now());
+        let warm = shelf.warm()?;
+        // Thread `w` asks shards `w`, `w + threads`, ..., one in memory at a time.
+        let ask = |w: usize| -> Result<Told, String> {
+            let mut said = Told::default();
+            for k in (w..shelf.files.len()).step_by(threads.max(1)) {
+                let part = Index::of(vec![shelf.open(k)?]);
+                let own = |at: &(usize, usize, Vec<u8>)| (at.0 == k).then_some(at.1);
+                let mut asks: Vec<Ask> =
+                    warm.iter().map(|at| Ask { text: &at.2, own: own(at) }).collect();
+                asks.extend(texts.iter().map(|t| Ask { text: &t.1, own: None }));
+                said.add(&tell(&part, &asks));
+            }
+            Ok(said)
+        };
+        let mut told = Told::default();
+        joined(threads, ask)?.iter().for_each(|said| told.add(said));
+        let swept = began.elapsed().as_secs_f64();
+        let warm_texts: Vec<&[u8]> = warm.iter().map(|at| &at.2[..]).collect();
+        let held = Rc::new(Held::beside(told, &warm_texts));
+        let line = format!(
+            "{:>7.1} MB | {:>3} {:>6.0} {:>6.0} |",
+            shelf.bytes as f64 / (1 << 20) as f64,
+            shelf.files.len(),
+            swept,
+            held.bytes() as f64 / (1 << 20) as f64
+        );
+        let read = measured(&held, warm.len(), &texts, &models)?;
+        println!("{line}{read} ({:.0} s)", began.elapsed().as_secs_f64());
+    }
+    Ok(())
+}
+
 /// `text` as a library holds it: texts of about [`CHUNK`] bytes, each ending at a line's end.
 fn chunks(text: &[u8]) -> Vec<&[u8]> {
     let (mut out, mut at) = (Vec::new(), 0);
@@ -212,13 +392,9 @@ fn model(name: &str, lists: &str, texts: &[(String, Vec<u8>)]) -> Model {
     Model { name: name.into(), read: texts.iter().map(one).collect() }
 }
 
-fn read(
-    corpus: &str,
-    held: &str,
-    threads: usize,
-    sizes: &[usize],
-    lists: &[(String, String)],
-) -> Result<(), String> {
+/// The held-out texts of `held`, and each model's reading of them, said in a line a model.
+type Texts = Vec<(String, Vec<u8>)>;
+fn asked(held: &str, lists: &[(String, String)]) -> Result<(Texts, Vec<Model>), String> {
     let said = |e: std::io::Error| e.to_string();
     let mut files: Vec<String> = std::fs::read_dir(held)
         .map_err(said)?
@@ -227,7 +403,7 @@ fn read(
         .collect();
     files.sort();
     let text = |f: String| std::fs::read(Path::new(held).join(&f)).map(|t| (f, t)).map_err(said);
-    let texts: Vec<(String, Vec<u8>)> = files.into_iter().map(text).collect::<Result<_, _>>()?;
+    let texts: Texts = files.into_iter().map(text).collect::<Result<_, _>>()?;
     let bytes: usize = texts.iter().map(|t| t.1.len()).sum();
     let models: Vec<Model> = lists.iter().map(|(name, dir)| model(name, dir, &texts)).collect();
     println!("{} texts held out, {bytes} bytes", texts.len());
@@ -241,17 +417,80 @@ fn read(
             alone / len.max(1) as f64
         );
     }
+    Ok((texts, models))
+}
+
+/// What the texts cost beside `held`: by recall alone, and for each model what it spends
+/// alone, what the two spend, and how many fewer bits that is. Text `j` is the `base + j`th
+/// that `held` was told of, if it was told of any.
+fn measured(
+    held: &Rc<Held>,
+    base: usize,
+    texts: &[(String, Vec<u8>)],
+    models: &[Model],
+) -> Result<String, String> {
+    let bytes: usize = texts.iter().map(|t| t.1.len()).sum();
+    let mut recall = Recall::new(held.clone());
+    let mut alone = 0.0;
+    for (j, (_, text)) in texts.iter().enumerate() {
+        recall.of(base + j);
+        for &b in text {
+            alone -= recall.chances()[usize::from(b)].log2();
+            recall.came(b);
+        }
+        recall.end();
+    }
+    let mut line = format!(" {:.4} |", alone / bytes.max(1) as f64);
+    for m in models {
+        let (mut pair, mut recall) = (Pair::default(), Recall::new(held.clone()));
+        let (mut sum, mut model) = (Bits::default(), 0.0);
+        for (j, ((file, text), kept)) in texts.iter().zip(&m.read).enumerate() {
+            let Some((lists, own)) = kept else { continue };
+            recall.of(base + j);
+            let bits = pair
+                .read(text, lists, |at, row| {
+                    if let Some(&before) = at.checked_sub(1).and_then(|at| text.get(at)) {
+                        recall.came(before);
+                    }
+                    row.copy_from_slice(recall.chances());
+                })
+                .map_err(|e| format!("{file}: {e:?}"))?;
+            if let Some(&last) = text.last() {
+                recall.came(last);
+            }
+            recall.end();
+            sum += bits;
+            model += own;
+        }
+        let n = sum.bytes.max(1) as f64;
+        line.push_str(&format!(
+            " {} {:.4} {:.4} {:.2}% |",
+            m.name,
+            model / n,
+            sum.multiplied / n,
+            100.0 * (1.0 - sum.multiplied / model.max(1e-9))
+        ));
+    }
+    Ok(line)
+}
+
+fn read(
+    corpus: &str,
+    held: &str,
+    threads: usize,
+    sizes: &[(String, usize)],
+    lists: &[(String, String)],
+) -> Result<(), String> {
+    let (texts, models) = asked(held, lists)?;
     println!(
         "library | shards, seconds to build, MB it takes | recall alone | each model: alone, the two, fewer"
     );
-    for &size in sizes {
-        let mut library = part(corpus, 0, size)?;
-        // A library ends at a line's end.
-        library.truncate(library.iter().rposition(|b| *b == b'\n').map_or(0, |p| p + 1));
+    for (_, size) in sizes {
+        let library = library(corpus, *size)?;
         let began = Instant::now();
         let held = Rc::new(Held::with(&chunks(&library), recall::index::MOST, threads));
         let built = began.elapsed().as_secs_f64();
-        let mut line = format!(
+        let line = format!(
             "{:>7.1} MB | {:>3} {:>6.0} {:>6.0} |",
             library.len() as f64 / (1 << 20) as f64,
             held.shards(),
@@ -259,46 +498,8 @@ fn read(
             held.bytes() as f64 / (1 << 20) as f64
         );
         drop(library);
-        let mut recall = Recall::new(held.clone());
-        let mut alone = 0.0;
-        for (_, text) in &texts {
-            for &b in text {
-                alone -= recall.chances()[usize::from(b)].log2();
-                recall.came(b);
-            }
-            recall.end();
-        }
-        line.push_str(&format!(" {:.4} |", alone / bytes.max(1) as f64));
-        for m in &models {
-            let (mut pair, mut recall) = (Pair::default(), Recall::new(held.clone()));
-            let (mut sum, mut model) = (Bits::default(), 0.0);
-            for ((file, text), kept) in texts.iter().zip(&m.read) {
-                let Some((lists, own)) = kept else { continue };
-                let bits = pair
-                    .read(text, lists, |at, row| {
-                        if let Some(&before) = at.checked_sub(1).and_then(|at| text.get(at)) {
-                            recall.came(before);
-                        }
-                        row.copy_from_slice(recall.chances());
-                    })
-                    .map_err(|e| format!("{file}: {e:?}"))?;
-                if let Some(&last) = text.last() {
-                    recall.came(last);
-                }
-                recall.end();
-                sum += bits;
-                model += own;
-            }
-            let n = sum.bytes.max(1) as f64;
-            line.push_str(&format!(
-                " {} {:.4} {:.4} {:.2}% |",
-                m.name,
-                model / n,
-                sum.multiplied / n,
-                100.0 * (1.0 - sum.multiplied / model.max(1e-9))
-            ));
-        }
-        println!("{line} ({:.0} s)", began.elapsed().as_secs_f64());
+        let read = measured(&held, 0, &texts, &models)?;
+        println!("{line}{read} ({:.0} s)", began.elapsed().as_secs_f64());
     }
     Ok(())
 }
@@ -320,24 +521,33 @@ fn main() {
             }
             _ => Err("TEXTS and BYTES are numbers".into()),
         },
-        (Some("read"), Some(corpus), Some(held)) => {
+        (Some(how @ ("read" | "sweep" | "shelve")), Some(from), Some(to)) => {
             let rest = a.get(4..).unwrap_or_default();
             let cut = rest.iter().position(|w| w == "--").unwrap_or(rest.len());
-            let sizes: Option<Vec<usize>> = rest[..cut].iter().map(|w| size(w)).collect();
+            let sizes: Option<Vec<(String, usize)>> =
+                rest[..cut].iter().map(|w| Some((w.clone(), size(w)?))).collect();
             let lists: Vec<(String, String)> = rest[cut..]
                 .chunks(3)
                 .filter_map(|m| Some((m.get(1)?.clone(), m.get(2)?.clone())))
                 .collect();
-            match (number(3), sizes) {
-                (Some(threads), Some(sizes)) if !sizes.is_empty() => {
-                    read(corpus, held, threads, &sizes, &lists)
+            match (how, number(3), sizes) {
+                ("read", Some(threads), Some(sizes)) if !sizes.is_empty() => {
+                    read(from, to, threads, &sizes, &lists)
+                }
+                ("sweep", Some(threads), Some(sizes)) if !sizes.is_empty() => {
+                    sweep(from, to, threads, &sizes, &lists)
+                }
+                (_, Some(threads), Some(sizes)) if !sizes.is_empty() => {
+                    shelve(from, to, threads, &sizes)
                 }
                 _ => Err("THREADS is a number, and each SIZE one with K, M or G or none".into()),
             }
         }
         _ => Err("usage: law held CORPUS OUT TEXTS BYTES [FROM] | \
                   law news DUMP OUT TEXTS BYTES [YEAR] | \
-                  law read CORPUS HELD THREADS SIZE... [-- NAME LISTS]..."
+                  law read CORPUS HELD THREADS SIZE... [-- NAME LISTS]... | \
+                  law shelve CORPUS DIR THREADS SIZE... | \
+                  law sweep DIR HELD THREADS SIZE... [-- NAME LISTS]..."
             .into()),
     };
     if let Err(e) = done {

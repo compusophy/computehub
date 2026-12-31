@@ -45,7 +45,7 @@ mod tests;
 
 use std::rc::Rc;
 
-pub use read::{BYTES, Held};
+pub use read::{Ask, BYTES, Held, Told, tell};
 
 /// One reading of what a node holds: the chance of each next byte, and what it learns.
 #[derive(Clone, Debug)]
@@ -64,6 +64,13 @@ impl Recall {
     /// The chance of each next byte, where the text stands: 256 that sum to one.
     pub fn chances(&mut self) -> &[f64; BYTES] {
         self.reader.chances(&self.held)
+    }
+
+    /// The text about to be read is the `j`th of those its [`Held`] was told of
+    /// ([`Held::beside`]): what the library said of it is counted with what is held, until the
+    /// text ends.
+    pub fn of(&mut self, j: usize) {
+        self.reader.of = Some(j);
     }
 
     /// `byte` came, given: it learns from it, and the text goes on.

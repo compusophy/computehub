@@ -9,6 +9,9 @@
 //! each text, and a run that reaches the mark matches only other texts' beginnings.
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
+
+use crate::scan::mix;
 
 /// A count of every byte is kept at each `BLOCK` places of the sorted array, so that a long
 /// stretch is counted from two of them and at most two blocks' bytes.
@@ -91,9 +94,11 @@ pub enum Src {
 
 /// One shard of the text held, sorted: the text (a mark before each chunk), which zeros are
 /// marks, where each chunk's mark is; its places sorted, the byte at each, the counts at each
-/// block, and where the places after each sign and each two signs begin.
+/// block, and where the places after each sign and each two signs begin. A shard is its chunks'
+/// alone: it can be kept as bytes ([`Shard::save`]) and opened again without sorting, on the
+/// disk of the device that made it.
 #[derive(Clone, Debug, Default)]
-struct Shard {
+pub struct Shard {
     buf: Vec<u8>,
     marks: Vec<u64>,
     starts: Vec<u32>,
@@ -122,9 +127,23 @@ fn order(sign: impl Fn(usize) -> u16, a: usize, b: usize) -> Ordering {
     a.cmp(&b)
 }
 
+/// What a shard kept as bytes begins with, and a sum of all after it.
+const SAVED: &[u8; 8] = b"shard 1\n";
+
+/// A sum of `bytes` that a changed byte changes: for a file's own keeper, against a disk's
+/// faults, not against anyone's intent.
+fn sum(bytes: &[u8]) -> u64 {
+    let mut words = bytes.chunks_exact(8);
+    let mut h = bytes.len() as u64;
+    for w in &mut words {
+        h = mix(h, u64::from_le_bytes(w.try_into().unwrap_or_default()));
+    }
+    words.remainder().iter().fold(h, |h, b| mix(h, u64::from(*b)))
+}
+
 impl Shard {
     /// The shard of `chunks`, each a text, but those that would take it past [`MOST`] bytes.
-    fn new(chunks: &[&[u8]]) -> Shard {
+    pub fn new(chunks: &[&[u8]]) -> Shard {
         let mut ix = Shard::default();
         let mut sa = Vec::new();
         for chunk in chunks {
@@ -140,10 +159,15 @@ impl Shard {
             sa.extend(at as u32 + 1..ix.buf.len() as u32);
         }
         sa.sort_unstable_by(|&a, &b| order(|i| ix.sym(i), a as usize, b as usize));
-        ix.sa = Places::from(&sa);
-        ix.col = sa.iter().map(|p| ix.buf[*p as usize]).collect();
-        drop(sa);
+        ix.made(Places::from(&sa))
+    }
+
+    /// The shard whose text, marks and chunks are set, from its places sorted: the rest.
+    fn made(self, sa: Places) -> Shard {
+        let mut ix = self;
+        ix.sa = sa;
         let n = ix.sa.len();
+        ix.col = (0..n).map(|r| ix.buf[ix.sa.get(r) as usize]).collect();
         ix.cum.reserve_exact((n / BLOCK + 1) * 256);
         let mut run = [0u32; 256];
         ix.cum.extend_from_slice(&run);
@@ -169,6 +193,80 @@ impl Shard {
         }
         ix.first.resize(258, n as u32);
         ix
+    }
+
+    /// The shard as bytes: its text and its places sorted, from which [`Shard::open`] makes the
+    /// rest. Five bytes for each byte held.
+    pub fn save(&self) -> Vec<u8> {
+        let places = 3 * self.sa.len();
+        let mut out = Vec::with_capacity(24 + 4 * self.starts.len() + self.buf.len() + places);
+        out.extend_from_slice(SAVED);
+        out.extend_from_slice(&[0; 8]);
+        out.extend_from_slice(&(self.starts.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(self.buf.len() as u32).to_le_bytes());
+        self.starts.iter().for_each(|s| out.extend_from_slice(&s.to_le_bytes()));
+        out.extend_from_slice(&self.buf);
+        out.extend_from_slice(&self.sa.b[..places]);
+        let sum = sum(&out[16..]);
+        out[8..16].copy_from_slice(&sum.to_le_bytes());
+        out
+    }
+
+    /// The shard [`Shard::save`] gave these bytes for; none if they are not whole. The sum
+    /// catches a disk's faults, and no more: only bytes this device saved are opened.
+    pub fn open(bytes: &[u8]) -> Option<Shard> {
+        let (head, body) = (bytes.get(..16)?, bytes.get(16..)?);
+        if head[..8] != SAVED[..] || head[8..] != sum(body).to_le_bytes() {
+            return None;
+        }
+        let word = |at: usize| -> Option<usize> {
+            Some(u32::from_le_bytes(body.get(at..at + 4)?.try_into().ok()?) as usize)
+        };
+        let (chunks, len) = (word(0)?, word(4)?);
+        let text = 8 + 4 * chunks;
+        let places = len.checked_sub(chunks)?;
+        if len > MOST || body.len() != text + len + 3 * places {
+            return None;
+        }
+        let mut ix = Shard { buf: body[text..text + len].to_vec(), ..Shard::default() };
+        ix.marks.resize(len.div_ceil(64), 0);
+        for i in 0..chunks {
+            let at = word(8 + 4 * i)?;
+            // Each chunk's mark is a zero, after the one before.
+            let after = ix.starts.last().is_none_or(|s| (*s as usize) < at);
+            if !after || ix.buf.get(at) != Some(&MARK) || (i == 0 && at != 0) {
+                return None;
+            }
+            ix.starts.push(at as u32);
+            ix.marks[at / 64] |= 1 << (at % 64);
+        }
+        let mut sa = Places { b: body[text + len..].to_vec() };
+        sa.b.push(0);
+        // Every place is a byte of a chunk: none is a mark, none past the text.
+        let held = |p: usize| p < len && ix.sym(p) != SIGN;
+        if !(0..places).all(|r| held(sa.get(r) as usize)) {
+            return None;
+        }
+        Some(ix.made(sa))
+    }
+
+    /// What followed each sign and each two signs in it.
+    fn low(&self, into: &mut Low) {
+        let mut tally = |key: u32, s: Span| {
+            let mut all = [0u32; 256];
+            self.col[s.0 as usize..s.1 as usize].iter().for_each(|b| all[usize::from(*b)] += 1);
+            for (b, n) in all.iter().enumerate().filter(|(_, n)| **n > 0) {
+                into.bump(key, b as u8, *n);
+            }
+        };
+        for a in 0..=SIGN {
+            tally(Low::key(a, None), self.after(a));
+        }
+        for (i, &(key, from)) in self.second.iter().enumerate() {
+            let a = (key / 257) as usize;
+            let end = self.second.get(i + 1).map_or(self.first[a + 1], |e| e.1);
+            tally(257 + key, (from, end.min(self.first[a + 1])));
+        }
     }
 
     /// The sign at `i` of the text held: its byte, or the mark.
@@ -247,8 +345,9 @@ struct Spot {
     /// Where the text's mark is, and the place about to come.
     start: usize,
     q: usize,
-    /// Whether it is a chunk held, read again.
+    /// Whether it is a chunk held, read again; and whether all of it is left out, read or not.
     again: bool,
+    apart: bool,
     /// The stretches for each length from 1 up to `at.len()`; past those, the one place left
     /// (and whether it is of this text), matching up to `deep` bytes.
     at: Vec<At>,
@@ -281,12 +380,25 @@ impl Spot {
         self.future = future;
     }
 
+    /// Chunk `i` of `ix` is read with every place of it left out, read or not: what the rest
+    /// of the shard holds after each of its runs. It is passed by [`Spot::skip`].
+    pub fn apart(&mut self, ix: &Shard, i: usize) {
+        self.again(ix, i);
+        self.apart = true;
+    }
+
+    /// The place just looked at, in a chunk read apart, is passed.
+    pub fn skip(&mut self) {
+        debug_assert!(self.apart);
+        self.q += 1;
+    }
+
     /// The text ended.
     pub fn end(&mut self) {
         self.text.clear();
         self.past.clear();
         self.future.clear();
-        self.again = false;
+        (self.again, self.apart) = (false, false);
         self.at.clear();
         self.lone = None;
         self.deep = 0;
@@ -348,11 +460,12 @@ impl Spot {
         }
         // Of the held places, the one that is not yet to come (a chunk read again holds its
         // own places to come among them too).
-        let end = self.q + self.future.len();
-        let to_come = |p: u32| self.again && (p as usize) >= self.q && (p as usize) < end;
+        let from = if self.apart { self.start + 1 } else { self.q };
+        let end = from + self.future.len();
+        let to_come = |p: u32| self.again && (p as usize) >= from && (p as usize) < end;
         let p = (a.held.0..a.held.1).map(|r| ix.sa.get(r as usize)).find(|p| !to_come(*p));
         let p = p.unwrap_or(ix.sa.get(a.held.0 as usize));
-        (p, self.again && (p as usize) > self.start && (p as usize) < self.q)
+        (p, self.again && !self.apart && (p as usize) > self.start && (p as usize) < self.q)
     }
 
     /// Finds the stretches for every length of run before the place about to come.
@@ -560,6 +673,87 @@ impl Spot {
     }
 }
 
+/// What followed each sign, and each two signs, in a part of what is held: the shortest runs,
+/// which every place of every text asks of. They are few, so a part says them whole and once;
+/// and they add, as every count does.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Low {
+    /// A run's key and a byte, to how often the byte followed the run.
+    counts: BTreeMap<u32, u32>,
+}
+
+impl Low {
+    /// The key of the run of the sign `a`, with `b` before it if said.
+    fn key(a: u16, b: Option<u16>) -> u32 {
+        b.map_or(u32::from(a), |b| 257 + u32::from(a) * 257 + u32::from(b))
+    }
+
+    fn bump(&mut self, key: u32, byte: u8, n: u32) {
+        let c = self.counts.entry(key << 8 | u32::from(byte)).or_default();
+        *c = c.saturating_add(n);
+    }
+
+    /// The sign `back` places before place `at` of `text`: its start is the mark.
+    fn sign(text: &[u8], at: usize, back: usize) -> u16 {
+        at.checked_sub(back).and_then(|i| text.get(i)).map_or(SIGN, |b| u16::from(*b))
+    }
+
+    /// A text's own, as an index of it alone counts them.
+    pub fn of(text: &[u8]) -> Low {
+        let mut low = Low::default();
+        for (at, &byte) in text.iter().enumerate() {
+            let a = Low::sign(text, at, 1);
+            low.bump(Low::key(a, None), byte, 1);
+            if a != SIGN {
+                low.bump(Low::key(a, Some(Low::sign(text, at, 2))), byte, 1);
+            }
+        }
+        low
+    }
+
+    /// With what `other` counted.
+    pub fn add(&mut self, other: &Low) {
+        for (&k, &n) in &other.counts {
+            let c = self.counts.entry(k).or_default();
+            *c = c.saturating_add(n);
+        }
+    }
+
+    /// Without what `other` counted.
+    pub fn take(&mut self, other: &Low) {
+        for (k, n) in &other.counts {
+            if let Some(c) = self.counts.get_mut(k) {
+                *c = c.saturating_sub(*n);
+                if *c == 0 {
+                    self.counts.remove(k);
+                }
+            }
+        }
+    }
+
+    /// What followed the last `d` signs (1 or 2) before place `at` of `text`: each byte with
+    /// how often, in the bytes' order, onto `out`; how often in all.
+    pub fn hist(&self, text: &[u8], at: usize, d: usize, out: &mut Vec<(u8, u32)>) -> u32 {
+        let a = Low::sign(text, at, 1);
+        let key = match d {
+            1 => Low::key(a, None),
+            2 if a != SIGN => Low::key(a, Some(Low::sign(text, at, 2))),
+            _ => return 0,
+        };
+        let mut all = 0u32;
+        for (k, &n) in self.counts.range(key << 8..=key << 8 | 255) {
+            out.push((*k as u8, n));
+            all = all.saturating_add(n);
+        }
+        all
+    }
+
+    /// The bytes it takes, about.
+    pub fn bytes(&self) -> usize {
+        self.counts.len() * 16
+    }
+}
+
 /// All the text held, in as many shards as it takes, each sorted by itself. Counts add: what
 /// followed a run in all of it is what followed it in each shard, summed. So text of any length
 /// reads as one index of it would, to the bit, however it is cut into shards; and a shard is
@@ -586,18 +780,7 @@ impl Index {
     /// [`Index::new`], each shard of `most` bytes at most ([`MOST`] at most), sorted on
     /// `threads` threads: the same index whatever the threads.
     pub fn with(chunks: &[&[u8]], most: usize, threads: usize) -> Index {
-        let most = most.clamp(2, MOST);
-        let (mut groups, mut room): (Vec<Vec<&[u8]>>, usize) = (vec![Vec::new()], most);
-        for chunk in chunks.iter().filter(|c| c.len() < most) {
-            if chunk.len() + 1 > room {
-                groups.push(Vec::new());
-                room = most;
-            }
-            room -= chunk.len() + 1;
-            if let Some(group) = groups.last_mut() {
-                group.push(chunk);
-            }
-        }
+        let groups = Index::cut(chunks, most);
         let threads = threads.clamp(1, groups.len());
         let shards: Vec<Shard> = if threads == 1 {
             groups.iter().map(|g| Shard::new(g)).collect()
@@ -615,6 +798,30 @@ impl Index {
             made.sort_unstable_by_key(|m| m.0);
             made.into_iter().map(|m| m.1).collect()
         };
+        Index::of(shards)
+    }
+
+    /// How `chunks` go into shards of `most` bytes at most ([`MOST`] at most): each shard's
+    /// chunks, in their order (one longer than a shard holds is left out). At least one shard.
+    pub fn cut<'a>(chunks: &[&'a [u8]], most: usize) -> Vec<Vec<&'a [u8]>> {
+        let most = most.clamp(2, MOST);
+        let (mut groups, mut room): (Vec<Vec<&[u8]>>, usize) = (vec![Vec::new()], most);
+        for chunk in chunks.iter().filter(|c| c.len() < most) {
+            if chunk.len() + 1 > room {
+                groups.push(Vec::new());
+                room = most;
+            }
+            room -= chunk.len() + 1;
+            if let Some(group) = groups.last_mut() {
+                group.push(chunk);
+            }
+        }
+        groups
+    }
+
+    /// The index of `shards`, in their order: as [`Index::with`] of their chunks cut so.
+    pub fn of(shards: Vec<Shard>) -> Index {
+        let shards = if shards.is_empty() { vec![Shard::new(&[])] } else { shards };
         let mut before = Vec::with_capacity(shards.len());
         let mut chunks = 0;
         for shard in &shards {
@@ -622,6 +829,18 @@ impl Index {
             chunks += shard.chunks();
         }
         Index { shards, before }
+    }
+
+    /// Shard `i`.
+    pub fn shard(&self, i: usize) -> Option<&Shard> {
+        self.shards.get(i)
+    }
+
+    /// What followed each sign and each two signs in all of it.
+    pub fn low(&self) -> Low {
+        let mut low = Low::default();
+        self.shards.iter().for_each(|s| s.low(&mut low));
+        low
     }
 
     /// How many chunks it holds.
@@ -659,6 +878,8 @@ pub struct Here {
     spots: Vec<Spot>,
     /// A chunk held read again: its shard, its number there, and how far it is read.
     again: Option<(usize, usize, usize)>,
+    /// A chunk held read apart: its shard.
+    apart: Option<usize>,
     sum: Vec<u32>,
     part: Vec<(u8, u32)>,
 }
@@ -667,7 +888,7 @@ impl Here {
     /// A text that was never seen begins: its bytes come by [`Here::push`].
     pub fn begin(&mut self, ix: &Index) {
         self.spots.resize_with(ix.shards.len(), Spot::default);
-        self.again = None;
+        (self.again, self.apart) = (None, None);
         for (spot, shard) in self.spots.iter_mut().zip(&ix.shards) {
             spot.begin(shard);
         }
@@ -682,10 +903,31 @@ impl Here {
         self.again = Some((s, i, 0));
     }
 
+    /// Chunk `i` of `ix` is read with all its places left out, read or not: what the rest of
+    /// the index holds after each of its runs. Its bytes come by [`Here::pass`].
+    pub fn without(&mut self, ix: &Index, i: usize) {
+        self.begin(ix);
+        let (s, i) = ix.place(i);
+        self.spots[s].apart(&ix.shards[s], i);
+        self.apart = Some(s);
+    }
+
+    /// `byte` stood at the place just looked at and is read past: nothing of this text is
+    /// counted, now or later. So what [`Here::hist`] gives is what the index holds, and no
+    /// more: what a part of a library says of a text ([`crate::read::tell`]).
+    pub fn pass(&mut self, ix: &Index, byte: u8) {
+        for (k, (spot, shard)) in self.spots.iter_mut().zip(&ix.shards).enumerate() {
+            match self.apart == Some(k) {
+                true => spot.skip(),
+                false => spot.push(shard, byte, false),
+            }
+        }
+    }
+
     /// The text ended.
     pub fn end(&mut self) {
         self.spots.iter_mut().for_each(Spot::end);
-        self.again = None;
+        (self.again, self.apart) = (None, None);
     }
 
     /// Finds the stretches for every length of run before the place about to come.
