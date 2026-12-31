@@ -2181,9 +2181,9 @@ plan"). One question at a time, each step shown before the next is begun, no dep
       spares"): Studio's code offers how the line being written goes on, by recall over the
       apps this device holds, faint after the caret, and Tab types it. Measured on programs
       it had not seen: a quarter of a person's keys spared and nineteen offers in twenty
-      right holding the tape's programs; a sixth and seven in eight holding three examples.
-      Next for it: the tape and a person's linked devices as what it holds (step 3's ask),
-      the nearest first.
+      right holding the tape's programs; as Studio is built, with the tape's first 64 KB,
+      22 keys in a hundred and 94 offers right. Next for it: the tape as the loom holds it
+      and a person's linked devices (step 3's ask), the nearest first.
    What a library may hold: text that is free to hold. The public domain, and what people
    gave on purpose (the tape's rule). Never a person's own files.
 

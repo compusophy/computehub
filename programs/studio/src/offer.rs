@@ -1,14 +1,14 @@
 //! What the code offers: how the line being written goes on.
 //!
 //! This device answers, with no model: [`recall`] over the applang it holds (the language's
-//! example programs, the apps in `/apps` and the person's own) and over the program as written
-//! so far. Where it is sure of what comes next it says so, to the line's end; the desktop shows
+//! example programs, the first programs of the public tape, which Studio is built with, the
+//! apps in `/apps` and the person's own) and over the program as written so far. Where it is sure of what comes next it says so, to the line's end; the desktop shows
 //! that faint after the caret, and Tab types it. A device that holds more is sure more often,
 //! and one that holds nothing still learns the program in front of it.
 //!
-//! Measured on programs it had not seen, a person writing them a key a byte (`docs/loom.md`,
-//! "The keys a memory spares"): holding only the three examples it spares 16 keys in a hundred
-//! and 88 offers in a hundred are right; holding the public tape's programs, 26 and 95.
+//! Measured on later programs of the tape, a person writing them a key a byte (`docs/loom.md`,
+//! "The keys a memory spares"): built as it is, with nothing of the person's, it spares 22 keys
+//! in a hundred and 94 offers in a hundred are right; with the examples alone, 16 and 89.
 
 use std::rc::Rc;
 
@@ -27,6 +27,10 @@ const FEWEST: usize = 3;
 const HELD: usize = 512 << 10;
 const BACK: usize = 2048;
 
+/// The tape's first programs, as `build.rs` cut them, and what parts two of them.
+pub(crate) const TAPE: &str = include_str!(concat!(env!("OUT_DIR"), "/tape.txt"));
+const BREAK: &str = "\n\u{c}\n";
+
 /// The reading that offers: of what the device holds, and of the program up to the caret.
 #[derive(Debug)]
 pub(crate) struct Offers {
@@ -36,10 +40,11 @@ pub(crate) struct Offers {
 }
 
 impl Offers {
-    /// Learns from the examples and from every app on `disk` but the one at `path`, which is
-    /// the one being written.
+    /// Learns from the examples, the tape's first programs and every app on `disk` but the one
+    /// at `path`, which is the one being written.
     pub(crate) fn new(disk: &mut dyn Disk, path: &str) -> Offers {
         let mut texts: Vec<String> = applang::SHOTS.iter().map(|s| s.1.to_string()).collect();
+        texts.extend(TAPE.split(BREAK).filter(|p| !p.is_empty()).map(String::from));
         let mut room = HELD.saturating_sub(texts.iter().map(String::len).sum());
         let dirs = [[HOME, "/apps"].concat(), "/apps".to_string()];
         let files: Vec<String> = dirs.iter().flat_map(|d| disk.list(d)).collect();

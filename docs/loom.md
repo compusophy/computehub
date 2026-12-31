@@ -2676,6 +2676,9 @@ text.
 | the tape's other programs, 329 KB | 2,861 | 94.5% | 25.6% |
 | 64 KB of them | 2,443 | 93.5% | 20.6% |
 | the language's three examples, 5 KB | 2,025 | 87.6% | 15.7% |
+| twenty-four of the tape's later programs, 42,013 bytes: | | | |
+| what Studio is built with: the examples and the tape's first 34 programs, 68 KB | 2,488 | 93.7% | 21.6% |
+| the examples alone | 2,008 | 89.1% | 15.7% |
 
 (The applang rows are every eighth program of `web/tape/seed.txt` held out, on compusophy's
 PC; the rest on the laptop. Offering at 0.8 instead spares 37% of the Rust's keys and is right
@@ -2689,9 +2692,11 @@ it learns the one in front of it as it is written and spares one key in six.
 
 **Built: Studio's code offers how a line goes on.** Where the caret stands at a line's end
 and this device is sure of what comes next, the rest shows faint after the caret, and Tab
-types it (`programs/studio/src/offer.rs`). It reads the language's examples, the apps in
-`/apps` and the person's own, and the program as it is written; no model, no network, and
-nothing leaves the device. In the protocol a Code may now say what it offers
+types it (`programs/studio/src/offer.rs`). It reads the language's examples, the first
+programs of the public tape (34 of them, 64 KB, cut into Studio when it is built:
+`programs/studio/build.rs`), the apps in `/apps` and the person's own, and the program as it
+is written; no model, no network, and nothing leaves the device. So a device that has made
+nothing yet is offered by the table's 21.6%. In the protocol a Code may now say what it offers
 (`uiwire::Offer`, a kind of its own, 32, so that a Code that offers nothing is still the
 kind every desktop reads); the desktop shows it only for the text the program saw, with the
 caret where it was offered (`ui::Code::set_offer`). Tried in a browser on the built page: a
@@ -2700,10 +2705,10 @@ line of another app comes back whole after its first eleven keys.
 **What it does not say.**
 - Keys are not time: an offer asks a look, and a person does not write a byte at a time in
   order. No person was timed.
-- What a device holds here is small: the examples and its own apps. The public tape, which
-  every node of the loom holds, is not yet Studio's to read (it is the pool's); with it the
-  figure is the table's 25.6%. Past half a megabyte of apps it should take the nearest, not
-  the first it finds.
+- What Studio holds of the tape is its first 64 KB, fixed when it is built. The tape a
+  device's loom holds, which grows by what people give, is not yet Studio's to read (it is
+  the pool's); with all of today's the figure is the table's 25.6%. And past half a megabyte
+  of apps it should take the nearest, not the first it finds.
 - Rust's rows are one project, applang's one tape.
 - A phone has no Tab: there the offer shows and cannot yet be taken.
 

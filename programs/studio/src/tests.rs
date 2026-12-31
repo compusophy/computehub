@@ -243,6 +243,25 @@ fn the_caret_is_found_from_what_an_edit_changed() {
     }
 }
 
+/// A device with no app of its own offers by the tape's first programs, which Studio is built
+/// with: whole programs, tens of them.
+#[test]
+fn a_device_with_no_app_offers_by_the_tape() {
+    use crate::offer::{Offers, TAPE};
+    let programs: Vec<&str> = TAPE.split("\n\u{c}\n").filter(|p| !p.is_empty()).collect();
+    assert!(programs.len() >= 20 && TAPE.len() <= 66_000, "{}", programs.len());
+    assert!(programs.iter().all(|p| applang::compile(p).is_ok()));
+    // A program it holds, written again as far as into one of its lines: the line's rest.
+    let program = programs[3];
+    let long = |l: &&str| l.len() >= 40 && l.is_ascii() && !l.trim_start().starts_with("//");
+    let line = program.lines().skip(3).find(long).expect("a long line");
+    let cut = program.find(line).expect("its place") + 30;
+    let mut offers = Offers::new(&mut with(&[]), "");
+    let offer = offers.at(&program[..cut], cut);
+    let whole = [&line[..30], &offer.text].concat();
+    assert!(!offer.text.is_empty() && line.starts_with(&whole), "{line:?} {offer:?}");
+}
+
 /// The code offers how a line goes on by the apps the device holds, at the caret and only at a
 /// line's end; the person's own app teaches it, and the app being written is not read twice.
 #[test]
