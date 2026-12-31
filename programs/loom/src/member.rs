@@ -63,10 +63,13 @@ pub const WHOLE: usize = 200;
 /// A device whose GPU multiplies the larger of [`TIMED`] at least [`TWICE`] as fast as its
 /// CPU (in hundredths) may hold a network this many times larger, the largest shape there
 /// is: if its GPU then trains one faster than its CPU does, in [`STEP`] microseconds a step
-/// at most (the node's own trial of each shape says: `Node::beyond`).
+/// at most (the node's own trial of each shape says: `Node::beyond`). Two seconds: on the
+/// devices measured (docs: DESIGN.md, "A GPU on any device") the largest network by the GPU
+/// moves about half again as many weights a second as the largest a tab's CPU trains, down
+/// to a laptop of 2011 at 1.3 s a step; a device slower than that trains what a tab trains.
 pub const LARGER: usize = 5;
 pub const TWICE: u32 = 200;
-pub const STEP: u64 = 600_000;
+pub const STEP: u64 = 2_000_000;
 /// The products a multiplier is timed on, of the sizes a training step's are, for the
 /// shapes a tab's node trains and for the largest: rows, columns, and the numbers of each that
 /// are multiplied.

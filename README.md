@@ -54,7 +54,8 @@ at a time.
   the OS has, so no device is left out for want of WebGPU. A node times its GPU against its
   CPU on its own work and uses it where it wins. Measured 2026-12-30 on a desktop of 2020 and
   laptops of 2014 and 2011: the largest network a node trains goes 1.3 to 1.5 times as fast
-  with the GPU, the small ones no faster, since each product is still a round trip. Type
+  with the GPU, so a device with one trains that; the small ones go no faster, since each
+  product is still a round trip. Type
   `loom bench` in the Terminal for your own device's figures.
 - **The seed** (`programs/seed`, [`docs/seed.md`](docs/seed.md)). A language of compusophy's
   own, small enough to read whole. Its compiler is written in itself and builds itself to the

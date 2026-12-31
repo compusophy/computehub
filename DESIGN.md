@@ -2017,11 +2017,11 @@ plan"). One question at a time, each step shown before the next is begun, no dep
      the two is faster on that line, timed on the line's own first five steps (`node::TRIAL`);
      the CPU does all else of every step. A GPU twice as fast at the larger product lets the
      node try the networks larger than a tab's, the largest first: it holds a shape of those
-     only if its GPU trains it faster than its CPU and within 600 ms a step, and then trains
-     that, which a device without a GPU cannot (`Node::beyond`); a shape too heavy for the
-     device is tried once and begun no more. So no device trains slower for having a GPU,
-     none is asked what it is, and the division of labor is nobody's to assign: a device with
-     a strong GPU trains the largest networks, the others what they always did. The Loom
+     only if its GPU trains it faster than its CPU and within two seconds a step, and then
+     trains that, which a device without a GPU cannot (`Node::beyond`); a shape too heavy for
+     the device is tried once and begun no more. So a GPU is used only where it beats its own
+     CPU, none is asked what it is, and the division of labor is nobody's to assign: a device
+     with a GPU trains the largest networks, one without what a tab always did. The Loom
      window says what the GPU does; `loom bench` in a Terminal prints a device's own figures.
    - **Measured** (2026-12-30, each device's own browser, a training step of 8 windows):
 
@@ -2036,8 +2036,11 @@ plan"). One question at a time, each step shown before the next is begun, no dep
      network trains 1.3 to 1.5 times as fast with its GPU, the middle ones about as fast, the
      smallest slower; and the loss after the same steps is the same to three places, three
      ways, on all three. The laptops were measured with their node at work beside. By the
-     rule above only the desktop holds the largest network (408 ms a step): in its Loom
-     window, 220 steps of one in 100 seconds, 8,112 products the GPU's.
+     rule above all three hold the largest network, by their GPUs: weights times steps a
+     second, it is about half again what each device's CPU does on the largest network a tab
+     trains (the desktop 914k against 478k, the Alienware 17 472k against 324k, the M14x 278k
+     against 176k). On the desktop's Loom window, live: 272 steps of one in two minutes,
+     9,984 products the GPU's.
    - **What that says.** A GPU of 2011 helps as much as one of 2020 here, because the time is
      not the multiplying: each product is a round trip (numbers out of the program, into
      textures, read back), 15 to 39 of them a step, and attention, the norms and the rest stay
