@@ -2124,14 +2124,16 @@ plan"). One question at a time, each step shown before the next is begun, no dep
       spread (step 4).
       **Bits are not use** (`docs/loom.md`, "Use, not bits", 2026-12-31): what each way of
       writing gets right of the second halves of twenty-four of this project's files, beside
-      a 0.5B (a 3B, which no rule was made on, repeats each figure's sense). The pair's product spends 14% fewer bits than the model and writes no more
-      whole lines. The node knows seven bytes in a hundred that the model does not; letting
-      the surer of the two write mends a fifth of the wrong bytes (beside a 3B and a 4B
-      too) and still adds no lines. Lines come only where the library holds a near copy:
-      there the node writes two and a half times the model's, and the rule that finds it
-      (the node writes where it knows the last 32 bytes and has been right lately) costs
-      nothing elsewhere. Showing the model the project's nearest 4 KB saves 3.4% of its bits
-      where counting the project saves 14.1%, and writes no lines. So the pair that reads
+      a 0.5B (a 3B and a 4B, which no rule was made on, repeat each figure's sense). The
+      pair's product spends 14% fewer bits than the model and writes no more whole lines.
+      The node knows seven bytes in a hundred that the model does not; letting the surer of
+      the two write mends a fifth of the wrong bytes (a seventh beside a 3B or a 4B) and
+      hardly a line. Lines come only where the library holds a near copy: there the node
+      writes two to two and a half times the model's, and the rule that finds it (the node
+      writes where it knows the last 32 bytes and has been right lately) costs nothing
+      elsewhere and adds about three lines in a hundred beside each of the three: a better
+      model does not take them. Showing the model the project's nearest 4 KB saves 3 to 5%
+      of its bits where counting it saves 9 to 14%, and writes no lines. So the pair that reads
       multiplies and the pair that writes chooses who writes (beside a person who writes:
       "right lately" needs the truth as it comes); and what crosses a link is what followed
       and how long a run was known, not text to show a model that knows the language.

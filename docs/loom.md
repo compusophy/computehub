@@ -2513,25 +2513,30 @@ far, its likeliest next. It is the fair row to set the others against, and an ea
 than whole tokens. Every way below it writes the model's byte unless it says otherwise, and
 each learns only from bytes already read.
 
-**The same beside a 3B** (0.6810 alone, 0.6126 as a pair: 10.0% fewer), which no rule here
-was made on:
+**The same beside a 3B and a 4B**, which no rule here was made on (alone 0.6810 and 0.6542
+bits a byte; as pairs 0.6126 and 0.5922, 10.0% and 9.5% fewer):
 
-| who writes | bytes right | tokens | lines |
-| :--- | ---: | ---: | ---: |
-| the model, by its likeliest token | | 66.3% | 24.4% |
-| the model, a byte at a time | 85.5% | 68.2% | 26.4% |
-| the pair's product | 86.2% | 69.1% | 25.5% |
-| the surer of the two | 87.8% | 69.5% | 26.8% |
-| the node where it knows the last 32 bytes | 86.2% | 69.8% | 27.5% |
-| the node where it knows 32 bytes and was right lately | 86.2% | 70.0% | 29.4% |
-| whichever is right | 90.7% | 75.9% | 33.3% |
+| who writes | 3B: bytes | lines | 4B: bytes | lines |
+| :--- | ---: | ---: | ---: | ---: |
+| the model, by its likeliest token | | 24.4% | | 26.2% |
+| the model, a byte at a time | 85.5% | 26.4% | 86.0% | 27.3% |
+| the pair's product | 86.2% | 25.5% | 86.5% | 27.2% |
+| the surer of the two | 87.8% | 26.8% | 88.0% | 27.8% |
+| the node where it knows the last 32 bytes | 86.2% | 27.5% | 86.6% | 27.7% |
+| the node where it knows 32 bytes and was right lately | 86.2% | 29.4% | 86.7% | 30.1% |
+| whichever is right | 90.7% | 33.3% | 90.9% | 34.6% |
 
-Every finding below repeats there: the product writes no more lines (13 gained, 14 lost);
-the surer one mends bytes (14.5 wrong in a hundred to 12.2) and not lines; the last rule
-adds lines (25 gained, 1 lost), in the near copies (24.0% to 47.9%) and nowhere else (26.8%
-to 26.9%); and the nearest pieces shown save 3.0% of the model's bits and no lines (24.5%
-for 24.4%), while pieces drawn blindly save no bits (0.5% more) and cost lines (22.6%: 11
-gained, 25 lost).
+Every finding below repeats beside both: the product writes no more lines (3B: 13 gained,
+14 lost; 4B: 17 and 20); the surer one mends bytes (14.5 wrong in a hundred to 12.2, 14.0
+to 12.0) and hardly a line; the last rule adds lines (25 gained, 1 lost; 25 and 2), in the
+near copies (24.0% to 47.9%, 24.0% to 49.0%) and nowhere else (26.8% to 26.9%, 27.7% to
+27.6%); and the nearest pieces shown save 3.0% and 4.9% of the model's bits and no lines
+(24.5% for 24.4%, 26.2% for 26.2%). Pieces drawn blindly, read beside the 3B, save no bits
+(0.5% more) and cost lines (22.6%: 11 gained, 25 lost).
+
+**A better model does not take the memory's lines.** The larger writes more of them itself
+(23.7%, 26.4% and 27.3% by 0.5B, 3B and 4B), and the last rule still adds about as many on
+top: 3.5, 3.0 and 2.8 in a hundred.
 
 **What it says.**
 
@@ -2596,9 +2601,10 @@ the model knows the language and has the file before it. (Pages that teach a mod
 language it has never seen are another matter: applang's, in "The two write together".)
 
 **What it does not say.**
-- One project, twenty-four files, 817 lines; a 0.5B and a 3B. The 4B is being read.
-- The rules that choose were made on the 0.5B's reading of these files. The 3B's reading of
-  the same files repeats them, so they are not one model's accident; and on the file heads,
+- One project, twenty-four files, 817 lines; a 0.5B, a 3B and a 4B.
+- The rules that choose were made on the 0.5B's reading of these files. The 3B's and the
+  4B's readings of the same files repeat them, so they are not one model's accident; and on
+  the file heads,
   which hold no near copy, the last rule does no harm. That the lines repeat on other
   files, with other near copies, is not shown.
 - Every count is of the next byte or token with the true text before it. What a writer left
