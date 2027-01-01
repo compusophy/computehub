@@ -2109,7 +2109,8 @@ plan"). One question at a time, each step shown before the next is begun, no dep
       Wikipedia as prose, its markup gone: a quarter of a gigabyte of it is worth nothing
       beside a 3B reading another page (-0.2%), so the hard half's curve was the dump's
       markup and one page's other half. A 4B says the same (half a percent on news, 12.0%
-      on the project's code, nothing on prose); a 9B is being read. And news of 2019, which
+      on the project's code, nothing on prose). A 9B takes 11.1% on the project's code, where
+      alone it reads 4.5% better than the 4B; its Wikipedia is being read. And news of 2019, which
       every model here may have read, gains what this year's does (2.1% and 0.4%): it was
       never newness.
       **What that changes below.** The library is not one pile whose worth is its size, and

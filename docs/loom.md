@@ -2370,27 +2370,29 @@ Rust, and after them 16.7 MB of others' Rust: the nineteen crates in the laptop'
 registry (`syn`, `web-sys`, `futures` and the like), none of which this project uses. The
 repository is of 2026: no model here was trained on it.
 
-| library | recall alone | 0.5B coder: 1.2460 alone | fewer | 3B: 1.0989 alone | fewer | 4B: 1.0814 alone | fewer |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 128 KB of the project | 2.1525 | 1.2001 | 3.69% | 1.0777 | 1.93% | 1.0668 | 1.35% |
-| 256 KB | 2.0009 | 1.1856 | 4.85% | 1.0657 | 3.02% | 1.0568 | 2.28% |
-| 512 KB | 1.8312 | 1.1603 | 6.88% | 1.0457 | 4.84% | 1.0362 | 4.18% |
-| 1 MB | 1.7228 | 1.1382 | 8.65% | 1.0285 | 6.41% | 1.0195 | 5.72% |
-| 2 MB | 1.5720 | 1.0978 | 11.90% | 0.9971 | 9.26% | 0.9890 | 8.54% |
-| 4 MB | 1.4266 | 1.0582 | 15.07% | 0.9672 | 11.98% | 0.9597 | 11.26% |
-| 6 MB: the whole project (5.5 MB) and half a megabyte of others' code | 1.3996 | 1.0491 | 15.80% | 0.9596 | 12.67% | 0.9520 | 11.97% |
-| the project and 10 MB of others' code | 1.4212 | 1.0633 | 14.67% | 0.9718 | 11.56% | 0.9642 | 10.83% |
-| the project and all 16.7 MB of it | 1.4434 | 1.0699 | 14.13% | 0.9764 | 11.14% | 0.9687 | 10.42% |
-| others' code alone, 16 MB | 2.4027 | 1.2532 | -0.58% | 1.1177 | -1.72% | | |
+| library | recall alone | 0.5B coder: 1.2460 alone | fewer | 3B: 1.0989 alone | fewer | 4B: 1.0814 alone | fewer | 9B: 1.0327 alone | fewer |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 KB of the project | 2.1525 | 1.2001 | 3.69% | 1.0777 | 1.93% | 1.0668 | 1.35% | 1.0244 | 0.81% |
+| 256 KB | 2.0009 | 1.1856 | 4.85% | 1.0657 | 3.02% | 1.0568 | 2.28% | 1.0132 | 1.89% |
+| 512 KB | 1.8312 | 1.1603 | 6.88% | 1.0457 | 4.84% | 1.0362 | 4.18% | 0.9957 | 3.59% |
+| 1 MB | 1.7228 | 1.1382 | 8.65% | 1.0285 | 6.41% | 1.0195 | 5.72% | 0.9815 | 4.96% |
+| 2 MB | 1.5720 | 1.0978 | 11.90% | 0.9971 | 9.26% | 0.9890 | 8.54% | 0.9527 | 7.75% |
+| 4 MB | 1.4266 | 1.0582 | 15.07% | 0.9672 | 11.98% | 0.9597 | 11.26% | 0.9255 | 10.38% |
+| 6 MB: the whole project (5.5 MB) and half a megabyte of others' code | 1.3996 | 1.0491 | 15.80% | 0.9596 | 12.67% | 0.9520 | 11.97% | 0.9185 | 11.06% |
+| the project and 10 MB of others' code | 1.4212 | 1.0633 | 14.67% | 0.9718 | 11.56% | 0.9642 | 10.83% | 0.9299 | 9.96% |
+| the project and all 16.7 MB of it | 1.4434 | 1.0699 | 14.13% | 0.9764 | 11.14% | 0.9687 | 10.42% | 0.9342 | 9.54% |
+| others' code alone, 16 MB | 2.4027 | 1.2532 | -0.58% | 1.1177 | -1.72% | | | | |
 
 This is the law said plainly. The project's own files: three points for every doubling of
-how much of it is held, up to all of it: 15.8%, 12.7% and 12.0%. Others' code in the same language:
-less than nothing, alone, and it takes a point and a half away when added to the project.
-Fifteen of the sixteen files gain, 6% to 25% beside the smaller model and 6% to 20% beside the
-larger; the one that does not is arithmetic (a font's rasterizer). It is not copying: of the
-texts' windows of 40 bytes the library holds 5.6%, and the three files it holds none of gain
-10%, 15% and 20%. What a project's other files hold is its own names and its own ways, which
-no model has and no other code does.
+how much of it is held, up to all of it: 15.8%, 12.7%, 12.0% and 11.1%. Others' code in the
+same language: less than nothing, alone, and it takes a point and a half away when added to
+the project. Fifteen of the sixteen files gain, 6% to 25% beside the smallest model and 6% to
+20% beside the 4B; the one that does not is arithmetic (a font's rasterizer). Beside the 9B
+all sixteen gain, 1% to 18%, that one least. It is not copying: of the texts' windows of 40
+bytes the library holds 5.6%, and the three files it holds none of gain 10%, 15% and 20%.
+What a project's other files hold is its own names and its own ways, which no model has and no
+other code does. And a stronger model takes a little less, not nothing: the 9B reads this
+code 4.5% better alone than the 4B, and the whole project is worth 11.1% beside it for 12.0%.
 
 **Wikipedia as prose** (`law prose`): the hard half again without what a program wrote. The
 same dump's pages as prose (no links, templates, tables or XML): sixteen pages of its last
@@ -2588,7 +2590,7 @@ top: 3.5, 3.0 and 2.8 in a hundred.
   and is not near is in the way.
 
 **So use obeys the law, more sharply than bits do.** A project's own names and ways lower
-the bits by 12 to 16% and write nothing. A near copy writes lines. What a memory is for,
+the bits by 11 to 16% and write nothing. A near copy writes lines. What a memory is for,
 when it writes, is what it has seen before nearly word for word; and it can tell when that
 is: by how long a run it knows, and by having been right.
 
