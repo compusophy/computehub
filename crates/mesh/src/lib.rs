@@ -79,6 +79,9 @@ impl Relay {
             Request::Link { what } => (7, what.clone()),
             Request::Memory => (8, String::new()),
             Request::Colony { what } => (9, what.clone()),
+            // Only to a pool that runs: with none, no linked device has shared anything, and
+            // writing code starts none.
+            Request::Near { text } if self.pid.is_some() => (10, text.clone()),
             _ => return,
         };
         if let Request::Job { chunks, .. } = r {

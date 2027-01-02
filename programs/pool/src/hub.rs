@@ -303,6 +303,7 @@ impl Hub {
                     7 => Request::Link { what: text },
                     8 => Request::Memory,
                     9 => Request::Colony { what: text },
+                    10 => Request::Near { text },
                     _ => return,
                 };
                 self.ask(f.a, r);
@@ -441,6 +442,11 @@ impl Hub {
                 self.link_ask(&what);
             }
             Request::Memory => self.pool.test_memory(now),
+            Request::Near { text } => {
+                let texts = self.pool.near(text.as_bytes());
+                let ev = Event::Near { texts }.encode();
+                self.send(to_desk::TELL, pid, &ev);
+            }
             Request::Colony { what } => match what.strip_prefix(loom::GIVES) {
                 Some(what) => {
                     self.pool.loom(pid, what, now);

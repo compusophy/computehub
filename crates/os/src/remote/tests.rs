@@ -183,6 +183,25 @@ fn names_open_studio_and_the_first_size_starts_it() {
     assert!(s.asked == [R::Agent(Request::Status { working: false })] && s.r.frame.is_none());
 }
 
+/// What linked devices share is asked for Studio's windows and for no other's.
+#[test]
+fn only_studio_hears_what_linked_devices_share() {
+    let mut s = Sys::new(true);
+    let ask = Request::Near { text: "app".into() };
+    let pump = |s: &mut Sys| {
+        s.r.ai.pump(&mut Ctl::default(), &mut s.k);
+        std::mem::take(&mut s.r.ai.0.borrow_mut().mesh)
+    };
+    for other in ["clock", "loom", "assistant", "files"] {
+        s.r.argv[0] = other.into();
+        s.show(vec![], vec![ask.clone()]);
+        assert!(pump(&mut s).is_empty(), "{other}");
+    }
+    s.r.argv[0] = "studio".into();
+    s.show(vec![], vec![ask.clone()]);
+    assert_eq!(pump(&mut s), [(2, ask)]);
+}
+
 #[test]
 fn clicks_keys_and_requests_go_through() {
     let mut s = Sys::new(true);

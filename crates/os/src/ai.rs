@@ -207,7 +207,8 @@ impl Ai {
                 | Request::Test
                 | Request::Memory
                 | Request::Link { .. }
-                | Request::Colony { .. }) => {
+                | Request::Colony { .. }
+                | Request::Near { .. }) => {
                     h.mesh.push((pid, r));
                     continue;
                 }

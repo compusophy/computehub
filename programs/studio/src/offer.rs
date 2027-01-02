@@ -2,9 +2,11 @@
 //!
 //! This device answers, with no model: [`recall`] over the applang it holds (the language's
 //! example programs, the first programs of the public tape, which Studio is built with, the
-//! apps in `/apps` and the person's own) and over the program as written so far. Where it is sure of what comes next it says so, to the line's end; the desktop shows
-//! that faint after the caret, and Tab types it. A device that holds more is sure more often,
-//! and one that holds nothing still learns the program in front of it.
+//! apps in `/apps` and the person's own, and what the devices linked to it share that is near
+//! the code ([`asked`])) and over the program as written so far. Where it is sure of what comes
+//! next it says so, to the line's end; the desktop shows that faint after the caret, and Tab
+//! types it. A device that holds more is sure more often, and one that holds nothing still
+//! learns the program in front of it.
 //!
 //! Measured on later programs of the tape, a person writing them a key a byte (`docs/loom.md`,
 //! "The keys a memory spares"): built as it is, with nothing of the person's, it spares 22 keys
@@ -14,7 +16,7 @@ use std::rc::Rc;
 
 use coder::ai::HOME;
 use recall::{Held, Recall};
-use uiwire::{MAX_OFFER, Offer};
+use uiwire::{MAX_ASKED, MAX_OFFER, Offer};
 
 use crate::Disk;
 
@@ -26,6 +28,9 @@ const FEWEST: usize = 3;
 /// the bytes before the caret it reads anew when the caret is somewhere else.
 const HELD: usize = 512 << 10;
 const BACK: usize = 2048;
+/// The edits between two askings of what linked devices share: at the first, and again as the
+/// code grows.
+pub(crate) const ASK_EVERY: u32 = 64;
 
 /// The tape's first programs, as `build.rs` cut them, and what parts two of them.
 pub(crate) const TAPE: &str = include_str!(concat!(env!("OUT_DIR"), "/tape.txt"));
@@ -40,9 +45,10 @@ pub(crate) struct Offers {
 }
 
 impl Offers {
-    /// Learns from the examples, the tape's first programs and every app on `disk` but the one
-    /// at `path`, which is the one being written.
-    pub(crate) fn new(disk: &mut dyn Disk, path: &str) -> Offers {
+    /// Learns from the examples, the tape's first programs, every app on `disk` but the one at
+    /// `path` (which is the one being written) and what linked devices share of programs
+    /// (`near`: a text of theirs that does not compile is not learned from).
+    pub(crate) fn new(disk: &mut dyn Disk, path: &str, near: &[String]) -> Offers {
         let mut texts: Vec<String> = applang::SHOTS.iter().map(|s| s.1.to_string()).collect();
         texts.extend(TAPE.split(BREAK).filter(|p| !p.is_empty()).map(String::from));
         let mut room = HELD.saturating_sub(texts.iter().map(String::len).sum());
@@ -55,6 +61,13 @@ impl Offers {
             let Some(text) = disk.read(&file).ok().filter(|t| t.len() <= room) else { continue };
             room -= text.len();
             texts.push(text);
+        }
+        for text in near {
+            if text.len() > room || texts.contains(text) || applang::compile(text).is_err() {
+                continue;
+            }
+            room -= text.len();
+            texts.push(text.clone());
         }
         let chunks: Vec<&[u8]> = texts.iter().map(String::as_bytes).collect();
         Offers { recall: Recall::new(Rc::new(Held::new(&chunks))), read: String::new() }
@@ -92,6 +105,15 @@ impl Offers {
             false => Offer::default(),
         }
     }
+}
+
+/// What linked devices are asked about: the end of the code, [`MAX_ASKED`] bytes at most.
+pub(crate) fn asked(text: &str) -> &str {
+    let mut from = text.len().saturating_sub(MAX_ASKED);
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    text.get(from..).unwrap_or_default()
 }
 
 /// Where the caret stands after the edit that made `new` of `old`: past what was typed, or

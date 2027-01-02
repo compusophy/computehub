@@ -256,7 +256,7 @@ fn a_device_with_no_app_offers_by_the_tape() {
     let long = |l: &&str| l.len() >= 40 && l.is_ascii() && !l.trim_start().starts_with("//");
     let line = program.lines().skip(3).find(long).expect("a long line");
     let cut = program.find(line).expect("its place") + 30;
-    let mut offers = Offers::new(&mut with(&[]), "");
+    let mut offers = Offers::new(&mut with(&[]), "", &[]);
     let offer = offers.at(&program[..cut], cut);
     let whole = [&line[..30], &offer.text].concat();
     assert!(!offer.text.is_empty() && line.starts_with(&whole), "{line:?} {offer:?}");
@@ -289,6 +289,53 @@ fn the_code_offers_how_a_line_goes_on_by_what_the_device_holds() {
     s.offer = (1, uiwire::Offer { at: 3, text: "old".into() });
     s.replace("label 1;\n".into(), &mut with(&[]));
     assert_eq!((s.version, s.offer.1.text.as_str()), (1, ""));
+}
+
+/// The code asks what linked devices share at its first edit and again every so often, and
+/// learns from the answer what compiles and nothing else: a device with no app of its own then
+/// offers a line only another's program has.
+#[test]
+fn the_code_asks_linked_devices_and_offers_by_what_they_share() {
+    use crate::offer::ASK_EVERY;
+    let line = "button \"Count the sheep\" { sheep = sheep + 1; }\n";
+    let theirs = ["state sheep = 0;\n", &line.repeat(30)].concat();
+    let secret = "the password is hunter2\nthe password is hunter2\n".repeat(30);
+    let mut w = Win::new(&["edit", "new.app"], with(&[("/apps/new.app", COUNTER)]));
+    let id = code(&w.last(&[click(TOGGLE)])).0;
+    let near = |f: &Frame| {
+        f.requests.iter().find_map(|r| match r {
+            Request::Near { text } => Some(text.clone()),
+            _ => None,
+        })
+    };
+    // The first edit asks, about the end of the code, in a frame of its own.
+    let begun = [COUNTER, "button \"Count the sh"].concat();
+    let frames = w.frames(&[change(id, 1, &begun)]);
+    assert_eq!(frames.iter().filter_map(near).collect::<Vec<_>>(), std::slice::from_ref(&begun));
+    assert!(frames.iter().all(|f| f.requests.len() <= 1), "{frames:?}");
+    let offer = |frames: &[Frame]| {
+        let (at, text) = offered(frames.last().expect("a frame"));
+        (at, text.to_string())
+    };
+    // Nothing here has the line: nothing of it is offered.
+    assert!(!offer(&frames).1.starts_with("eep\" {"));
+    // The answer draws no frame; the next edit offers by it, and what is no program teaches
+    // nothing.
+    assert!(w.send(&[Event::Near { texts: vec![theirs, secret] }]).is_none());
+    let on = [COUNTER, "button \"Count the she"].concat();
+    let frames = w.frames(&[change(id, 2, &on)]);
+    assert!(frames.iter().filter_map(near).next().is_none());
+    let (at, text) = offer(&frames);
+    assert!(at == on.len() as u32 && text.starts_with("ep\" {"), "{at} {text:?}");
+    let leak = [COUNTER, "the password is hun"].concat();
+    assert_eq!(offer(&w.frames(&[change(id, 3, &leak)])).1, "");
+    // It asks again after so many edits.
+    let mut asked = 0;
+    for n in 4..=ASK_EVERY + 1 {
+        let grown = [COUNTER, &" ".repeat(n as usize)].concat();
+        asked += w.frames(&[change(id, n, &grown)]).iter().filter_map(near).count();
+    }
+    assert_eq!(asked, 1);
 }
 
 #[test]

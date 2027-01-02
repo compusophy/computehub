@@ -491,6 +491,31 @@ fn linked_devices_that_both_say_so_share_the_text_they_hold_and_no_other_does() 
 }
 
 #[test]
+fn an_asker_is_told_the_nearest_of_what_linked_devices_share_and_nothing_else() {
+    let mut w = World::new(2, &[(0, 1)]);
+    for d in 0..2 {
+        assert!(w.devices[d].pool.loom(7, "watch", w.now));
+        w.devices[d].pool.loom.seeded(Some("state sheep = 0;\nthe seed says sheep too\n"));
+        assert!(w.devices[d].pool.loom(7, "share on", w.now));
+    }
+    w.settle();
+    let (sheep, ducks) = ("state sheep = 0;\nbutton \"count\" {}\n", "label ducks;\n");
+    let mine = "state sheep = 0;\nthis device's own sheep\n";
+    assert!(w.devices[0].pool.loom(7, &format!("text {ducks}"), w.now));
+    assert!(w.devices[0].pool.loom(7, &format!("text {sheep}"), w.now));
+    assert!(w.devices[1].pool.loom(7, &format!("text {mine}"), w.now));
+    (0..=2 * TELL / 1000).for_each(|_| w.tick());
+    // The other device's text, the one near it alone: not the ducks (nothing shared), not
+    // what this device holds of its own, not the seed every device has.
+    assert_eq!(w.devices[1].pool.near(b"state sheep = "), [sheep]);
+    assert_eq!(w.devices[0].pool.near(b"this device's own sheep"), [mine]);
+    assert!(w.devices[1].pool.near(b"zzzzzzzzzz").is_empty());
+    // No more of theirs once this device shares no longer.
+    assert!(w.devices[1].pool.loom(7, "share off", w.now));
+    assert!(w.devices[1].pool.near(b"state sheep = ").is_empty());
+}
+
+#[test]
 fn a_slow_link_a_late_part_and_many_texts_lose_nothing() {
     let mut w = World::new(2, &[(0, 1)]);
     assert!(w.devices[0].pool.loom(7, "watch", w.now));

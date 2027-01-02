@@ -102,6 +102,8 @@ fn events() -> Vec<Event> {
         Event::Key { id: 0, key: Key::F, mods: 0, ch: '\u{c}' },
         Event::Pool { data: vec![1, 2] },
         Event::Done { index: 7, node: 1, out: "10 ab 0121".into() },
+        Event::Near { texts: vec!["app Counter".into(), String::new()] },
+        Event::Near { texts: Vec::new() },
     ]
 }
 
@@ -153,6 +155,7 @@ fn every_kind_round_trips_and_nothing_else_decodes() {
         Request::Link { what: "unlink sha-256 AB:CD".into() },
         Request::Memory,
         Request::Colony { what: "cores 4".into() },
+        Request::Near { text: "app Counter\n".into() },
     ];
     [pref, Request::Reset]
         .iter()

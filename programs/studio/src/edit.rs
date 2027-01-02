@@ -2,7 +2,7 @@
 //! make, [`crate::view`] draws it.
 
 use crate::make::Making;
-use crate::offer::{Offers, caret};
+use crate::offer::{ASK_EVERY, Offers, asked, caret};
 use crate::report::Report;
 use crate::{Disk, Live, View};
 use applang::Span;
@@ -64,6 +64,10 @@ pub struct Studio {
     /// first edited), and its last offer with the version of the text it is for.
     offers: Option<Offers>,
     pub(crate) offer: (u32, Offer),
+    /// What linked devices last said they share near the code, and the edits of the code since
+    /// the ask (it asks at 0).
+    near: Vec<String>,
+    since: u32,
     /// The prompt being typed, and how many times Studio set it.
     pub(crate) prompt: String,
     pub(crate) set: u32,
@@ -151,8 +155,9 @@ impl Studio {
     pub(crate) fn replace(&mut self, text: String, disk: &mut dyn Disk) {
         self.edits = self.edits.wrapping_add(1);
         (self.version, self.dirty, self.lost, self.mark) = (1, false, false, None);
-        // Another text: what was offered for the last one is not for it.
+        // Another text: what was offered for the last one is not for it, nor what was near it.
         self.offer = (0, Offer::default());
+        self.since = 0;
         self.preview(Live::new(&text, &self.path, disk));
         self.caption = about(&text);
         self.text = text;
@@ -234,7 +239,12 @@ impl Studio {
         } else {
             // How the line the caret is on may go on, by what this device has seen.
             let at = caret(&self.text, text);
-            let offers = self.offers.get_or_insert_with(|| Offers::new(disk, &self.path));
+            if self.since == 0 {
+                self.requests.push(Request::Near { text: asked(text).into() });
+            }
+            self.since = (self.since + 1) % ASK_EVERY;
+            let offers =
+                self.offers.get_or_insert_with(|| Offers::new(disk, &self.path, &self.near));
             self.offer = (*version, offers.at(text, at));
             (self.text, self.version, self.lost, self.dirty) =
                 (text.clone(), *version, false, true);
@@ -304,6 +314,14 @@ impl View for Studio {
             }
             Some(Event::Config { model }) => {
                 self.model.clone_from(model);
+                return fresh;
+            }
+            // Read anew at the next edit, with what is near; the screen stays as it is.
+            Some(Event::Near { texts }) => {
+                if *texts != self.near {
+                    self.near.clone_from(texts);
+                    self.offers = None;
+                }
                 return fresh;
             }
             Some(&Event::Click { id: MAKE }) => self.make(disk),

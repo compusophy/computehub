@@ -24,7 +24,7 @@ mod view;
 pub use edit::{MAX_TEXT, Studio};
 pub use run::{APP, AppHost, INPUT, Live};
 use std::io::{self, ErrorKind, Read, Write};
-use uiwire::{Event, Frame, Node, Style, client::Client};
+use uiwire::{Event, Frame, Node, Request, Style, client::Client};
 
 /// A window's program: events in, frames out.
 pub trait View {
@@ -130,7 +130,16 @@ pub fn serve<R: Read, W: Write>(
         };
         let mut changed = view.event(ev.as_ref(), disk);
         while changed {
-            ui.show(&Frame { seq, ..view.frame() })?;
+            let mut f = Frame { seq, ..view.frame() };
+            // An ask of linked devices goes alone in a frame of its own: a desktop older than
+            // it drops that frame alone.
+            let (ask, rest): (Vec<_>, _) =
+                f.requests.into_iter().partition(|r| matches!(r, Request::Near { .. }));
+            f.requests = rest;
+            for a in ask {
+                ui.show(&Frame { requests: vec![a], ..f.clone() })?;
+            }
+            ui.show(&f)?;
             seq = seq.wrapping_add(1);
             changed = view.step(disk);
         }

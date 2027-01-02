@@ -2166,6 +2166,11 @@ plan"). One question at a time, each step shown before the next is begun, no dep
       with how long a run the holder knew at each place (a shelf's part tells both), mixed
       by a weight the asker learns, and when it writes a holder's byte stands where the
       holder is copying and has been right ("Use, not bits"). Two laptops first.
+      Its first use, 2027-01-01 (`docs/loom.md`, "Asked of linked devices"): between a
+      person's devices sharing already brings the text, so the ask stops at the device's own
+      pool, which answers Studio with what the others hold nearest the code; nothing of what
+      is being written crosses a link. A question sent over a link is needed once a device
+      holds more than sharing carries (2 MB).
    4. **The spread.** Shards cross links rarest first, into the room each owner gives. No
       device is told what to hold; the library outlives any of them.
    5. **The receipt.** An answer is checked by another holder of the same shard, and a
@@ -2186,8 +2191,8 @@ plan"). One question at a time, each step shown before the next is begun, no dep
       apps this device holds, faint after the caret, and Tab types it. Measured on programs
       it had not seen: a quarter of a person's keys spared and nineteen offers in twenty
       right holding the tape's programs; as Studio is built, with the tape's first 64 KB,
-      22 keys in a hundred and 94 offers right. Next for it: the tape as the loom holds it
-      and a person's linked devices (step 3's ask), the nearest first.
+      22 keys in a hundred and 94 offers right. Since 2027-01-01 it reads a person's linked
+      devices too, the nearest first (step 3). Next for it: the tape as the loom holds it.
    What a library may hold: text that is free to hold. The public domain, and what people
    gave on purpose (the tape's rule). Never a person's own files.
 

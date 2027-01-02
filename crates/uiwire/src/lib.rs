@@ -578,7 +578,15 @@ pub enum Request {
     /// <n>`: how many cores this device gives it; `free on` and `free off`: whether this device
     /// keeps it going with no one watching. Its state comes in the [`pool`] snapshots.
     Colony { what: String },
+    /// Studio's windows only: what the devices linked to this one share, nearest `text` (the
+    /// code being written, [`MAX_ASKED`] bytes at most), to offer its lines by; answered by
+    /// [`Event::Near`] when this tab's mesh runs, else not at all. Sent alone in a frame, so a
+    /// desktop older than it drops that frame alone.
+    Near { text: String },
 }
+
+/// The most bytes of the text a [`Request::Near`] asks about.
+pub const MAX_ASKED: usize = 2048;
 
 /// Something that happened in the window, host to program.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -643,6 +651,9 @@ pub enum Event {
     /// (its fuel, its SHA-256, then its result), by device `node` (0 this tab, as [`pool::Snap`]
     /// lists them).
     Done { index: u32, node: u8, out: String },
+    /// Studio's windows only, to its [`Request::Near`]: whole texts the devices linked to this
+    /// one share, the nearest first (none: nothing near, or nothing shared).
+    Near { texts: Vec<String> },
 }
 
 impl Event {
@@ -1074,6 +1085,7 @@ impl Request {
             Self::Link { what } => o.u8(25).str(what),
             Self::Memory => o.u8(26),
             Self::Colony { what } => o.u8(27).str(what),
+            Self::Near { text } => o.u8(28).str(text),
         }
     }
 
@@ -1115,6 +1127,7 @@ impl Request {
             25 => Self::Link { what: r.str()? },
             26 => Self::Memory,
             27 => Self::Colony { what: r.str()? },
+            28 => Self::Near { text: r.str()? },
             _ => return None,
         })
     }
@@ -1220,6 +1233,7 @@ impl Event {
             Self::Ended { status } => o.u8(22).u32(*status as u32),
             Self::Pool { data } => o.u8(23).bytes(data),
             Self::Done { index, node, out } => o.u8(24).u32(*index).u8(*node).str(out),
+            Self::Near { texts } => texts.iter().fold(o.u8(25).len(texts.len()), |o, t| o.str(t)),
         }
     }
 
@@ -1259,6 +1273,12 @@ impl Event {
             22 => Self::Ended { status: r.u32()? as i32 },
             23 => Self::Pool { data: r.bytes()?.to_vec() },
             24 => Self::Done { index: r.u32()?, node: r.u8()?, out: r.str()? },
+            25 => {
+                let n = r.count()?;
+                // Each text is at least its length's 4 bytes: a count past that is malformed.
+                let n = Some(n).filter(|n| *n <= r.0.len() / 4)?;
+                Self::Near { texts: (0..n).map(|_| r.str()).collect::<Option<_>>()? }
+            }
             _ => return None,
         })
     }

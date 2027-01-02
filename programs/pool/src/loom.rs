@@ -79,6 +79,9 @@ pub const TEXT: usize = 2 << 20;
 /// for the one it is sending before the next is asked for.
 const WAITING: usize = 64;
 const STALL: u64 = 20_000;
+/// The most bytes of text an ask is answered with: a message of a link, and what the measure of
+/// the ask says is worth a megabyte held blindly (`docs/loom.md`, "What to ask for").
+pub const NEAR: usize = 64 << 10;
 /// The most texts a link is told of at a time, and the name that asks for all of them: a
 /// device that begins to share text says it lacks `ALL`, and is told anew what its link holds.
 const TOLD: usize = 32;
@@ -161,6 +164,9 @@ pub struct Loom {
     pub share: bool,
     names: Vec<u64>,
     seeds: BTreeSet<u64>,
+    /// The names of the texts held that came from linked devices, and from nowhere here: what
+    /// an asker on this device is told of ([`Pool::near`]), since its own it reads itself.
+    theirs: BTreeSet<u64>,
     shown: BTreeMap<u32, BTreeSet<u64>>,
     reading: Fetch,
     /// The public tape here: what this person gave, and what its node keeps of others' gifts.
@@ -399,20 +405,30 @@ impl Loom {
         self.hold(text, false);
     }
 
+    /// A linked device's text: held as this device's own is, and remembered as theirs.
+    fn lent(&mut self, text: &[u8]) {
+        if self.hold(text, false) {
+            self.theirs.insert(name(text));
+        }
+    }
+
     /// Text for the node, of this device's own or (`seed`) of what every device has: kept if
     /// it is new and there is room among its kind, [`TEXT`] bytes of each. The two kinds
     /// share no room: however much a device holds of its own, the text every device has is
     /// all here.
-    fn hold(&mut self, text: &[u8], seed: bool) {
+    fn hold(&mut self, text: &[u8], seed: bool) -> bool {
         let kind = |n: &&u64| self.seeds.contains(n) == seed;
         let held = self.names.iter().zip(&self.texts).filter(|t| kind(&t.0));
         let held: usize = held.map(|t| t.1.len()).sum();
-        if !text.is_empty() && held + text.len() <= TEXT && self.named.insert(sha::sha256(text)) {
+        let new = !text.is_empty() && held + text.len() <= TEXT;
+        let new = new && self.named.insert(sha::sha256(text));
+        if new {
             self.texts.push(text.to_vec());
             self.names.push(name(text));
             // A text this person gave is here to give again.
             self.tape.stale |= self.tape.gave.contains(&name(text));
         }
+        new
     }
 
     /// The seed text came, or could not be had.
@@ -710,6 +726,26 @@ impl Pool {
         l.said.sent += text.len() as u64;
     }
 
+    /// What linked devices share that is nearest `query`: whole texts, the nearest first, [`NEAR`]
+    /// bytes at most. Only what came from them and is no seed's, only text that is a string, and
+    /// only while this device shares text: switched off, nothing of theirs is told.
+    pub(crate) fn near(&self, query: &[u8]) -> Vec<String> {
+        let l = &self.loom;
+        let theirs: Vec<&[u8]> = (l.names.iter().zip(&l.texts))
+            .filter(|(n, _)| l.share && l.theirs.contains(n) && !l.seeds.contains(n))
+            .map(|(_, text)| text.as_slice())
+            .collect();
+        let mut room = NEAR;
+        loom::pages::nearest(query, theirs.iter().copied())
+            .into_iter()
+            .filter_map(|(at, _)| {
+                let text = std::str::from_utf8(theirs.get(at)?).ok()?;
+                room = room.checked_sub(text.len())?;
+                Some(text.to_string())
+            })
+            .collect()
+    }
+
     /// A part of the text `link` is sending. Whole and rightly named, it is held for the node
     /// to learn from; then the next text the link said it holds is asked for.
     pub(crate) fn loom_piece(&mut self, link: u32, name: u64, at: u32, part: &[u8], now: u64) {
@@ -721,7 +757,7 @@ impl Pool {
         let Some(done) = l.reading.part(link, name, at, part, now) else { return };
         if let Some(text) = done.filter(|t| self::name(t) == name) {
             l.said.got += text.len() as u64;
-            l.text(&text);
+            l.lent(&text);
         }
         self.loom_read(link, now);
     }

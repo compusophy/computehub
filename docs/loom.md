@@ -2733,6 +2733,29 @@ kind every desktop reads); the desktop shows it only for the text the program sa
 caret where it was offered (`ui::Code::set_offer`). Tried in a browser on the built page: a
 line of another app comes back whole after its first eleven keys.
 
+**Asked of linked devices** (2027-01-01). Between one person's devices the text is already
+there: a device that shares tells each linked device what it holds, and the other takes it
+for its node to learn from ("In the OS", above). What was missing is that Studio never saw
+it. So now, as code is written, Studio asks its own device's pool what the linked devices
+hold nearest it (`uiwire::Request::Near`, at the first edit and every 64 after), and the
+pool answers with whole texts of theirs, the nearest first, 64 KB at most (`Pool::near`, by
+`loom::pages::nearest`); Studio learns from those that compile and from nothing else. So a
+phone with no app of its own offers by what a desktop wrote.
+
+- Both devices have "Share text with linked devices" on, as for the node; it is off again
+  when a page loads. With it off nothing of theirs is told; a Studio already open keeps
+  what it was told until it asks again or is closed.
+- Tried in two browser tabs linked by a code: an app written on one, and in the other's
+  Studio, on a counter of its own, the rest of one of its lines offered in grey and typed
+  by Tab.
+- Nothing of what is being written crosses a link: the question stops at the device's own
+  pool (step 7's matter does not arise).
+- Only what came from linked devices is answered, never the seed, never a stranger's (text
+  does not cross a public link) and never a gift. Only Studio's windows are answered.
+- A friend's device that is linked and shares can make Studio offer a line its owner
+  wrote. applang reaches nothing outside its window, and a line is typed only by Tab or a
+  press.
+
 **What it does not say.**
 - Keys are not time: an offer asks a look, and a person does not write a byte at a time in
   order. No person was timed.

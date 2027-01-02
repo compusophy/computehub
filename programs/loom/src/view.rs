@@ -831,7 +831,8 @@ a stranger's device. It is off again when the page loads anew.";
 
 const SHARES: &str = "This device then gives the devices linked to it the text it learns from \
 (the text files of its home folder, and what they gave it), and takes theirs, where they \
-chose the same: each then reads by what all of them hold. A way of looking travels by \
+chose the same: each then reads by what all of them hold, and Studio offers how a line of \
+code goes on by their programs. A way of looking travels by \
 itself; what a text says only travels with the text. Never to the public loom. It is off \
 again when the page loads anew.";
 

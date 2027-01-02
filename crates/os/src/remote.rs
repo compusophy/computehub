@@ -260,6 +260,9 @@ pub struct Remote {
 /// ask is dropped: it has no control for either, so one would be none of the person's doing.
 const REPORTS: [&str; 3] = ["feedback", "studio", "assistant"];
 const ASKS_AI: [&str; 2] = ["studio", "assistant"];
+/// The program whose windows hear what linked devices share ([`Request::Near`]): Studio's, which
+/// offers lines by it. Any other's ask is dropped, unanswered.
+const ASKS_NEAR: &str = "studio";
 /// How long after a key or a press in its window a program's report still goes (ms): the
 /// press of its Send, or the yes typed to the Assistant, comes just before it.
 const FRESH_MS: f64 = 30_000.0;
@@ -478,6 +481,7 @@ impl Remote {
                         cx.kernel.post_event(pid, &end.encode());
                     }
                 }
+                Request::Near { .. } if self.name() != ASKS_NEAR => {}
                 r if r.overlay() => cx.agent(r),
                 // The OS's own windows' alone (Watch and End go to the hub); others', dropped.
                 r if self.own.is_none() && r.own() => {}
